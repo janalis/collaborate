@@ -26,6 +26,7 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Entity\Draft;
@@ -51,6 +52,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 #[UsesClass(DraftText::class)]
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(DraftLocks::class)]
 #[CoversClass(DraftView::class)]

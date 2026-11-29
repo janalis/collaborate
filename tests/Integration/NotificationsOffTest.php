@@ -12,6 +12,7 @@ use Janalis\Collaborate\Draft\Dialect\JournalDialect;
 use Janalis\Collaborate\Draft\Dialect\MySqlDialect;
 use Janalis\Collaborate\Draft\DraftLocks;
 use Janalis\Collaborate\Draft\DraftView;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
@@ -67,6 +68,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(DraftLocks::class)]
 #[UsesClass(DraftView::class)]
 #[UsesClass(JournalStore::class)]
+#[UsesClass(FieldEvents::class)]
 #[UsesClass(FieldNames::class)]
 final class NotificationsOffTest extends ApplicationTestCase
 {

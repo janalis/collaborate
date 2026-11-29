@@ -20,6 +20,7 @@ use Janalis\Collaborate\Draft\DraftLocks;
 use Janalis\Collaborate\Draft\DraftSave;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
@@ -88,6 +89,7 @@ use Symfony\Component\Messenger\Worker;
 #[UsesClass(DraftJournal::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(CollaborateFormExtension::class)]
 #[UsesClass(Grant::class)]

@@ -158,8 +158,9 @@ final readonly class HeadlessDraft
             $state = $this->journal->replay(
                 $scope['id'],
                 $scope['fields'],
+                // Only the snapshot is compared: from the acknowledged revision a current draft has no event to decode.
                 // @infection-ignore-all: checkpoint consumes snapshot state, which is independent of the event cursor.
-                0,
+                $revision,
             );
             if (
                 $state['generation'] !== $generation

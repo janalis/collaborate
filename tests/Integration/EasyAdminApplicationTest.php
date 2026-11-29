@@ -36,6 +36,7 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldKeyResolver;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
@@ -91,6 +92,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[CoversClass(DraftJournal::class)]
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
+#[CoversClass(FieldEvents::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[CoversClass(DraftSave::class)]
 #[CoversClass(DraftText::class)]

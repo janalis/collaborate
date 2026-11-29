@@ -26,6 +26,7 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordAlreadyCreatedException;
@@ -49,6 +50,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 #[CoversClass(RecordAlreadyCreatedException::class)]
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
+#[CoversClass(FieldEvents::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[UsesClass(DraftText::class)]
 #[UsesClass(DraftSource::class)]

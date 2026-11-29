@@ -37,46 +37,46 @@ class DraftJournal implements ResetInterface
     ];
 
     /** The largest update, in stored UTF-8 bytes. */
-    private int $maxUpdateBytes;
+    private readonly int $maxUpdateBytes;
 
-    private int $maxSourceUpdateBytes;
+    private readonly int $maxSourceUpdateBytes;
 
-    private int $maxSourceDraftBytes;
+    private readonly int $maxSourceDraftBytes;
 
     /** The largest journal of one draft, in stored UTF-8 bytes. */
-    private int $maxDraftBytes;
+    private readonly int $maxDraftBytes;
 
     /** Field rows of one draft: a Discard or a compaction empties the journal and keeps them. */
-    private int $maxFields;
+    private readonly int $maxFields;
 
     /** The longest label a choice event names for one of its ids, and the longest name a draft keeps of its saver. */
-    private int $labelLength;
+    private readonly int $labelLength;
 
-    /** Checks what an event brings to a field against the nesting and label limits. */
-    private EventValidator $validator;
+    /** What an event does to its field, checked against the nesting and label limits. */
+    private readonly FieldEvents $events;
 
     /** Journal bytes past which Join compacts a saved, idle draft. */
-    private int $compactBytes;
+    private readonly int $compactBytes;
 
     /** Field rows past which Join compacts a draft whose removed collection entries it can drop. */
-    private int $compactFields;
+    private readonly int $compactFields;
 
     /** A page sends its edits within a second: a draft nobody wrote to for this long holds none unsent. */
-    private int $compactIdle;
+    private readonly int $compactIdle;
 
     /** Seconds a Save waits for another Save. */
-    private int $lockSeconds;
+    private readonly int $lockSeconds;
 
     /** Appends take milliseconds: a writer other than Save that waits longer is behind a save, and backs off instead of holding a worker. */
-    private int $writerLockSeconds;
+    private readonly int $writerLockSeconds;
 
-    private int $cleanDays;
+    private readonly int $cleanDays;
 
-    private int $unsavedDays;
+    private readonly int $unsavedDays;
 
-    private JournalStore $store;
+    private readonly JournalStore $store;
 
-    private DraftLocks $locks;
+    private readonly DraftLocks $locks;
 
     /**
      * @param string $systemLabel the name of the writes no editor made (a compaction, a reconciliation)
@@ -98,9 +98,9 @@ class DraftJournal implements ResetInterface
         $this->maxDraftBytes = $limits['max_draft_bytes'] ?? $defaults['max_draft_bytes'];
         $this->maxFields = $limits['max_fields'] ?? $defaults['max_fields'];
         $this->labelLength = $limits['label_length'] ?? $defaults['label_length'];
-        $this->validator = new EventValidator(
-            $limits['max_value_depth'] ?? $defaults['max_value_depth'],
-            $this->labelLength,
+        $this->events = new FieldEvents(
+            new EventValidator($limits['max_value_depth'] ?? $defaults['max_value_depth'], $this->labelLength),
+            $this->text,
         );
         $this->compactBytes = $limits['compact']['bytes'] ?? $defaults['compact']['bytes'];
         $this->compactFields = $limits['compact']['fields'] ?? $defaults['compact']['fields'];
@@ -147,7 +147,7 @@ class DraftJournal implements ResetInterface
                     $rebased,
                     static fn(array $field, string $name): bool => (
                         !DraftView::removed($removed, $field['formName'] ?? $name)
-                        && !('member' === $field['type'] && false === ($field['value']['alive'] ?? null))
+                        && !(FieldType::MEMBER === $field['type'] && false === ($field['value']['alive'] ?? null))
                     ),
                     \ARRAY_FILTER_USE_BOTH,
                 );
@@ -289,7 +289,7 @@ class DraftJournal implements ResetInterface
         if (null === $definition) {
             throw new InvalidDraftEventException(\sprintf('Collaborate field "%s" is not in this form.', $field));
         }
-        $updateLimit = 'source' === $definition['type'] ? $this->maxSourceUpdateBytes : $this->maxUpdateBytes;
+        $updateLimit = FieldType::SOURCE === $definition['type'] ? $this->maxSourceUpdateBytes : $this->maxUpdateBytes;
         if ($size > $updateLimit) {
             throw new DraftTooLargeException('Collaborate update is too large.');
         }
@@ -355,7 +355,7 @@ class DraftJournal implements ResetInterface
             $version = $state['version'];
             if (null === $version) {
                 $version = $event['version'];
-                if ($version < 0 || $version > 100_000 || 'source' === $state['type'] && 0 !== $version) {
+                if ($version < 0 || $version > 100_000 || FieldType::SOURCE === $state['type'] && 0 !== $version) {
                     throw new InvalidDraftEventException('Invalid initial model version.');
                 }
                 $state['initialVersion'] = $version;
@@ -363,59 +363,7 @@ class DraftJournal implements ResetInterface
             if ($event['version'] !== $version) {
                 throw new DraftConflictException('Collaborate model revision changed.');
             }
-            if ('operations' === ($event['kind'] ?? null) && 'source' === $state['type']) {
-                $operations = $this->validator->operations($event['operations'] ?? null, $version);
-                // @infection-ignore-all: without the stored text DraftSource rebuilds, which renders the same text (DraftSourceTest pins the indexed path).
-                $rendered = \is_string($state['value']) ? $state['value'] : null;
-                $result = new DraftSource()->apply(
-                    (string) $state['initial'],
-                    $state['sourceEvents'] ?? [],
-                    $operations,
-                    $userId,
-                    $state['sourceIndex'] ?? null,
-                    $rendered,
-                );
-                if (\strlen($result['text']) > min($maxTextBytes ?? DraftSource::MAX_BYTES, DraftSource::MAX_BYTES)) {
-                    throw new DraftTooLargeException('Collaborate source exceeds its source limit.');
-                }
-                $state['value'] = $result['text'];
-                $state['sourceEvents'] = $result['events'];
-                $state['sourceIndex'] = $result['index'];
-                $state['version'] = $version + \count($operations);
-                $payload = ['operations' => $result['operations']];
-            } elseif ('operations' === ($event['kind'] ?? null) && \in_array($state['type'], ['text', 'rich'], true)) {
-                $operations = $this->validator->operations($event['operations'] ?? null, $version);
-                if ('text' === $state['type']) {
-                    $result = $this->text->apply((string) $state['value'], $state['graveyardLength'] ?? 0, $operations);
-                    if (null !== $maxTextBytes && \strlen($result['text']) > $maxTextBytes) {
-                        throw new DraftTooLargeException('Collaborate text exceeds its source limit.');
-                    }
-                    $state['value'] = $result['text'];
-                    $state['graveyardLength'] = $result['graveyard'];
-                }
-                $payload = ['operations' => $operations];
-                $state['version'] = $version + \count($operations);
-            } elseif (
-                'value' === ($event['kind'] ?? null)
-                && \array_key_exists('value', $event)
-                && \in_array($state['type'], ['value', 'member'], true)
-            ) {
-                $payload = $this->validator->value($event, $state['type']);
-                if ('member' === $state['type']) {
-                    // A removed entry is a tombstone; a concurrent reorder cannot resurrect it.
-                    if (
-                        \is_array($state['value'])
-                        && false === ($state['value']['alive'] ?? null)
-                        && null !== $state['version']
-                    ) {
-                        $payload['value'] = $state['value'];
-                    }
-                }
-                $state['value'] = $payload['value'];
-                $state['version'] = $version + 1;
-            } else {
-                throw new InvalidDraftEventException('Unknown Collaborate event kind.');
-            }
+            $payload = $this->events->apply($state, $event, $version, $userId, $maxTextBytes);
             $clean = $draft['savedRevision'] === $draft['revision'];
             /** @var Batch $accepted */
             $accepted = $payload
@@ -430,7 +378,7 @@ class DraftJournal implements ResetInterface
             ];
             // The journal grows by the batch it stores, with its revision and author: not by what the page sent.
             $stored = JournalStore::encode($accepted);
-            $journalLimit = 'source' === $state['type'] ? $this->maxSourceDraftBytes : $this->maxDraftBytes;
+            $journalLimit = FieldType::SOURCE === $state['type'] ? $this->maxSourceDraftBytes : $this->maxDraftBytes;
             if (($draft['bytes'] + \strlen($stored)) > $journalLimit) {
                 throw new DraftTooLargeException('Collaborate draft is full. Save or discard before continuing.');
             }
@@ -493,7 +441,11 @@ class DraftJournal implements ResetInterface
             }
 
             $field = &$draft['fields'][$name];
-            if ('text' === $field['type'] && \is_string($values[$name]) && $field['value'] !== $values[$name]) {
+            if (
+                FieldType::TEXT === $field['type']
+                && \is_string($values[$name])
+                && $field['value'] !== $values[$name]
+            ) {
                 $version = $field['version'] ?? ('' === $field['initial'] ? 1 : 2);
                 $operations = $this->text->diff((string) $field['value'], $values[$name], $version);
                 $result = $this->text->apply((string) $field['value'], $field['graveyardLength'] ?? 0, $operations);
@@ -512,7 +464,7 @@ class DraftJournal implements ResetInterface
                     'operations' => $operations,
                 ]);
             } elseif (
-                'value' === $field['type']
+                FieldType::VALUE === $field['type']
                 && !DraftValues::same($field['value'], $values[$name])
                 && !FieldNames::isMode($name)
             ) {
@@ -537,7 +489,7 @@ class DraftJournal implements ResetInterface
         }
         $removed = DraftView::removedEntries($draft);
         foreach ($draft['fields'] as $name => &$state) {
-            if ('member' === $state['type'] && !\array_key_exists($name, $values)) {
+            if (FieldType::MEMBER === $state['type'] && !\array_key_exists($name, $values)) {
                 $member = FieldNames::parseMember($name);
                 if (null !== $member && \array_key_exists(FieldNames::collection($member[0]), $values)) {
                     $state['saved'] = ['alive' => false, 'order' => 0, 'recordId' => null];
@@ -629,7 +581,7 @@ class DraftJournal implements ResetInterface
     public function listKeys(string $id): array
     {
         $keys = [];
-        foreach ($this->store->fieldsOfType($id, 'collection') as $name => $field) {
+        foreach ($this->store->fieldsOfType($id, FieldType::COLLECTION) as $name => $field) {
             $path = FieldNames::collectionPath($name);
             if (null === $path || !\is_array($field['saved']) || !array_is_list($field['saved'])) {
                 continue;
@@ -650,7 +602,7 @@ class DraftJournal implements ResetInterface
         // record, beside the draft's own key for it, and show it twice.
         $this->locks->waitForSave($id);
         $aliases = [];
-        foreach ($this->store->fieldsOfType($id, 'member') as $name => $field) {
+        foreach ($this->store->fieldsOfType($id, FieldType::MEMBER) as $name => $field) {
             if (!\is_array($field['saved']) || !\is_scalar($field['saved']['recordId'] ?? null)) {
                 continue;
             }

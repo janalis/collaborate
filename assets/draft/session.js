@@ -1,11 +1,13 @@
 import { bridge } from '../bridge.js';
 import { hasPendingUpload } from '../ckeditor5/source.js';
-import { backgroundFetch, HttpError, isAccepted, isDenied, NetworkError, postJson, reach, statusOf } from '../http.js';
+import { backgroundFetch, HttpError, NetworkError, postJson, statusOf } from '../http.js';
 import { hubFor } from '../hub.js';
 import { CollaborateBar, confirmAction, STATES } from './bar.js';
 import { initializeCollections } from './collections.js';
 import { renderConflicts } from './conflicts.js';
 import { initializeText, initializeValue, valueAdapter } from './fields.js';
+import { DraftHistory } from './history.js';
+import { grantScope, refreshRecord, renewGrant, request, wireGrant } from './transport.js';
 
 /**
  * What a form's `data-collaborate` attribute holds (FormDraft's Configuration).
@@ -107,12 +109,6 @@ import { initializeText, initializeValue, valueAdapter } from './fields.js';
 /** @type {WeakMap<HTMLFormElement, DraftSession>} */
 const sessions = new WeakMap();
 
-/** What a grant signs, its first part: the draft, the user and the field schema, as base64 JSON. */
-/** @param {string} grant */
-const grantScope = (grant) =>
-  JSON.parse(
-    new TextDecoder().decode(Uint8Array.from(atob(grant.split('.')[0]), (character) => character.charCodeAt(0)))
-  );
 // How many times a field's editor may be asked for, none ready since, before the draft takes the host for one
 // re-creating it in a loop: enough for slow plugin loading and a few rebuilds of a widget meanwhile.
 const EDITOR_ASKS = 10;
@@ -172,8 +168,7 @@ export class DraftSession {
     this.hub = hub;
     /** @type {Map<string, Adapter>} */
     this.adapters = new Map();
-    /** @type {Map<string, DraftEvent[]>} */
-    this.history = new Map();
+    this.history = new DraftHistory();
     /** @type {Set<string>} */
     this.reported = new Set();
     // What editors gone held unsent (a format switched, their last ~150 ms), until the field's next editor takes it
@@ -197,6 +192,10 @@ export class DraftSession {
     // The highest revision a notice announced while a replay was under way (Infinity: unknown).
     this.awaited = 0;
     this.abort = new AbortController();
+    /** @type {string | null} the grant the server verified: requests send its signature alone */
+    this.acknowledged = null;
+    /** @type {Promise<boolean> | null} the renewal of a refused grant every request it failed awaits */
+    this.renewal = null;
     /** @type {(() => void)[]} */
     this.removers = [];
     /** @type {HTMLInputElement[]} the save fields this session added to the form */
@@ -383,41 +382,8 @@ export class DraftSession {
    * @param {boolean} [renewed]
    * @returns {Promise<any>} the server's JSON answer, or null for 204
    */
-  async request(action, body = {}, renewed = false) {
-    if (this.suspended) throw new DOMException('Collaborate session suspended.', 'AbortError');
-    const signal = this.abort.signal;
-    const grant = this.configuration.grant;
-    // Once the server has verified this grant, its signature stands for the whole field schema.
-    const short = this.acknowledged === grant;
-    const response = await reach(() =>
-      postJson(
-        this.fetcher,
-        this.configuration.url.replace('__action__', action),
-        this.configuration.csrf,
-        { grant: short ? grant.split('.')[1] : grant, ...body },
-        { signal }
-      )
-    );
-    signal.throwIfAborted();
-    if (short && response.status === 412) {
-      if (this.acknowledged === grant) this.acknowledged = null;
-      return this.request(action, body, renewed);
-    }
-    if (response.ok) {
-      /** @type {string | null} the grant the server verified: requests send its signature alone */
-      this.acknowledged = grant;
-    }
-    if (isDenied(response)) {
-      // A grant expires after 10 h: the form's action signs another one, unless the editor lost the right to it.
-      if (!response.redirected && !renewed && (await this.renewGrant(grant))) return this.request(action, body, true);
-      if (!this.stopped) this.halt('denied');
-      throw new Error('Collaborate permission expired.');
-    }
-    if (!response.ok) {
-      if (response.status === 413) this.halt('full');
-      throw new HttpError(`Collaborate ${action}: ${response.status}`, response.status);
-    }
-    return response.status === 204 ? null : reach(() => response.json());
+  request(action, body = {}, renewed = false) {
+    return request(this, action, body, renewed);
   }
 
   async start() {
@@ -842,7 +808,7 @@ export class DraftSession {
       .map((retired) => this.remaining(name, retired.held));
     this.retiring = this.retiring.filter((retired) => retired.field !== name);
     try {
-      for (const event of this.history.get(name) || []) buffer.receive(event);
+      for (const event of this.history.events(name)) buffer.receive(event);
       helds.every((held) => this.takeOver(name, buffer, held));
     } catch (error) {
       this.incompatible('replay', name, messageOf(error));
@@ -898,15 +864,7 @@ export class DraftSession {
    * @returns {Held}
    */
   remaining(name, held) {
-    let kept = held;
-    for (const event of this.history.get(name) || []) {
-      const batch = /** @type {{ id?: string, version: number, operations: unknown[] }} */ (
-        /** @type {unknown} */ (event)
-      );
-      if (kept.groups[0]?.id === batch.id)
-        kept = { version: batch.version + batch.operations.length, groups: kept.groups.slice(1) };
-    }
-    return kept;
+    return this.history.remaining(name, held);
   }
 
   /** @param {string} name a field whose editor gone held edits no editor could take over */
@@ -943,10 +901,7 @@ export class DraftSession {
     // Made on a version the editor has passed: rebased over the draft's edits since, and its own pending ones.
     const version = /** @type {number} */ (buffer.version);
     if (buffer.hold && version >= held.version) {
-      const since = (this.history.get(name) || []).flatMap((event) => {
-        const batch = /** @type {{ version: number, operations: unknown[] }} */ (/** @type {unknown} */ (event));
-        return batch.version >= held.version && batch.version < version ? batch.operations : [];
-      });
+      const since = this.history.since(name, held.version, version);
       buffer.hold(held, since);
       return;
     }
@@ -959,10 +914,7 @@ export class DraftSession {
    * @param {DraftEvent} event
    */
   remember(event) {
-    if (event.kind === 'discard') return;
-    const events = this.history.get(event.field);
-    if (event.kind === 'value' || !events) this.history.set(event.field, [event]);
-    else events.push(event);
+    this.history.remember(event);
   }
 
   // Save stays paused, but the page must remain readable so unsent content can be copied.
@@ -990,9 +942,8 @@ export class DraftSession {
     if (this.reported.has(key)) return;
     this.reported.add(key);
     console.error(`Collaborate: this page stopped following the shared draft (${cause}).`, { field, status, detail });
-    const grant = this.configuration.grant;
     const body = {
-      grant: this.acknowledged === grant ? grant.split('.')[1] : grant,
+      grant: wireGrant(this),
       cause,
       field,
       status,
@@ -1197,71 +1148,13 @@ export class DraftSession {
     await this.pull();
   }
 
-  /**
-   * Renews a refused grant once for every request it failed: whether they may go again with the new one.
-   *
-   * @param {string} grant
-   */
-  async renewGrant(grant) {
-    if (this.stopped || !this.initialized) return false;
-    if (this.configuration.grant !== grant) return true;
-    // The request it failed may be the replay a pull waits for: the retry, or the next replay, reads the draft.
-    // A refresh that fails renews nothing: a sign-in on another origin fails as the network would, and the draft
-    // stops as denied rather than retrying for good. One failing while the browser knows it is offline is the
-    // network's: the request says offline, and is retried.
-    this.renewal ??= this.refreshRecord(false)
-      .then(
-        () => true,
-        (error) => {
-          // A refusal, or a failure as the network's while online (a sign-in on another origin), renews nothing;
-          // the server busy or failing, a body the network cut, or the browser offline, is retried.
-          const status = /** @type {{ status?: number }} */ (error)?.status ?? 0;
-          const cut = error instanceof NetworkError && error.cause instanceof SyntaxError;
-          const transient = status === 429 || status >= 500 || cut || navigator.onLine === false;
-          return transient ? Promise.reject(error) : false;
-        }
-      )
-      .finally(() => {
-        /** @type {Promise<boolean> | null} */
-        this.renewal = null;
-      });
-    return (await this.renewal) && !this.stopped && this.configuration.grant !== grant;
+  /** @param {string} grant */
+  renewGrant(grant) {
+    return renewGrant(this, grant);
   }
 
-  async refreshRecord(pull = true) {
-    if (this.stopped) return;
-    // The action the form posts to answers its grant and CSRF tokens alone (the `X-Collaborate-Refresh` header);
-    // a new-record form's action carries the draft key its grant names.
-    const response = await reach(() =>
-      this.fetcher(this.form.action, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: this.abort.signal,
-        headers: { Accept: 'application/json', 'X-Collaborate-Refresh': '1' },
-      })
-    );
-    // A transient failure keeps the session; Save retries the refresh.
-    if (!response.ok && !response.redirected && ![401, 403, 404].includes(response.status)) {
-      throw new HttpError(`Collaborate record refresh: ${response.status}`, response.status);
-    }
-    // A sign-in page, or a form no longer shared, reads as no configuration.
-    // A JSON answer the network cut is the network's failure: offline, the Save retried.
-    const refreshed = isAccepted(response)
-      ? await response
-          .json()
-          .catch((error) =>
-            response.headers.get('Content-Type')?.includes('json') ? Promise.reject(new NetworkError(error)) : null
-          )
-      : null;
-    if (!refreshed?.configuration) {
-      this.halt('denied');
-      throw new Error('Collaborate record is unavailable.');
-    }
-    for (const [name, value] of Object.entries(refreshed.tokens || {})) {
-      const current = this.form.elements.namedItem(name);
-      if (current) /** @type {HTMLInputElement} */ (current).value = value;
-    }
-    await this.refreshConfiguration(refreshed.configuration, pull);
+  refreshRecord(pull = true) {
+    return refreshRecord(this, pull);
   }
 
   /**
@@ -1624,11 +1517,7 @@ export class DraftSession {
     this.leaveHub = this.hub.join({
       channel: 'draft',
       draft: grantScope(this.configuration.grant).id,
-      // Once the server has verified this grant, its signature stands for the whole field schema.
-      grant: (full) => {
-        const grant = this.configuration.grant;
-        return !full && this.acknowledged === grant ? grant.split('.')[1] : grant;
-      },
+      grant: (full) => wireGrant(this, full),
       receive: (_message, event) => this.received(event),
       opened: () => {
         this.live = true;

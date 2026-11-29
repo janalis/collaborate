@@ -1,3 +1,5 @@
+// @ts-check
+
 // The module's page script: Drupal's bridge profile, presence and cursors, refreshed listings and the bell on
 // every page of a collaborator; on a shared entity form, its draft, with Drupal's CKEditor 5 editors created
 // on the draft's content and the bundle's `Collaborate` plugin.

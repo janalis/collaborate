@@ -1,3 +1,5 @@
+// @ts-check
+
 // `bootstrap/js/src/modal.js` for the bundle's confirmations under Drupal, on a native <dialog>: the subset of
 // Bootstrap's modal the state bar uses (show, hide, and its show/shown/hide/hidden events), so that no Bootstrap
 // is loaded beside Claro or Gin.

@@ -1,3 +1,5 @@
+// @ts-check
+
 import { bridge } from '../bridge.js';
 import { hasPendingUpload } from '../ckeditor5/source.js';
 import { backgroundFetch, HttpError, NetworkError, postJson, statusOf } from '../http.js';

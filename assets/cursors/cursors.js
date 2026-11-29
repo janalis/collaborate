@@ -1,3 +1,5 @@
+// @ts-check
+
 import { backgroundFetch, isDenied, postJson } from '../http.js';
 import { hubFor, layerConfig } from '../hub.js';
 import { rowOf } from '../markup.js';

@@ -12,7 +12,7 @@ keep it current when you change one.
 | Path | Contents |
 |---|---|
 | `src/CollaborateBundle.php` | The container parameters (`collaborate.<path>`), the service aliases, the service files it loads and the prepended Doctrine, Twig and AssetMapper configuration. |
-| `src/DependencyInjection/Configuration.php` | The configuration tree, its defaults and its validation. |
+| `src/DependencyInjection/Configuration.php` | The configuration tree: its root options, and one builder per branch in `Section\` (defaults and validation). |
 | `config/services/*.php` | Explicit service definitions, no autowiring of the bundle's namespace. |
 | `config/routes.php` | The session, cursor-event and draft routes, imported by the application under its own prefix. |
 | `config/routes/notifications.php` | The notification, topic and push routes, imported by the application next to them; they answer 404 while notifications are off. |
@@ -59,8 +59,8 @@ built: it must be a boolean, not an environment variable.
 | `Hub\Server\` | The ReactPHP server, never a container service: `ServerConfig`, `ServerFactory`, `Server` (listeners, signals, shutdown, the shared timer), `BrowserEndpoint` (handshake and subscribe protocol), `PublishEndpoint` (`/publish`, `/subscriptions`, `/health`), `Router` (topic to connections), `Connection`, `ClientAddress`, `Sockets`, `Limits`, `Timings`. |
 | `Cursor\` | `PageGrant` (rooms and page grants), `CursorEvent` and `CursorPosition` (validation of what clients send). |
 | `Controller\` | `HubController` (session), `CursorController` (events), `DraftController` (draft actions), `NotificationController` (the bell, the page, topics), `PushController` (push subscriptions, the service worker). |
-| `Draft\` | `DraftAccess` (field grants and their cache), `DraftJournal` (the journal: one class per protocol), `DraftLocks` (its named locks, re-entrant within a process), `JournalStore` (its SQL: the draft, field-state and batch rows), `DraftView` (what a form reads of a draft: its fields, the batches to replay, the conflicts with its record), `FieldNames` (the names a draft gives collections, their entries and source modes, which every bridge builds through it), `Dialect\` (its SQL where MariaDB and MySQL, PostgreSQL and SQLite differ: upserts, row and named locks), `DraftText` (plain-text operations on the server), `DraftSave` (the locked save), field-key resolvers. |
-| `Form\` | `CollaborateFormExtension` (the field schema of a Symfony form, stable collection keys, the save hooks) and `FormContextInterface`. |
+| `Draft\` | `DraftAccess` (field grants and their cache), `DraftJournal` (the journal: one class per protocol), `FieldEvents` (what an accepted event does to its field, by `FieldType`), `DraftSource` (headless source provenance, and the index that places a typed edit without a replay), `DraftLocks` (its named locks, re-entrant within a process), `JournalStore` (its SQL: the draft, field-state and batch rows), `DraftView` (what a form reads of a draft: its fields, the batches to replay, the conflicts with its record), `FieldNames` (the names a draft gives collections, their entries and source modes, which every bridge builds through it), `Dialect\` (its SQL where MariaDB and MySQL, PostgreSQL and SQLite differ: upserts, row and named locks), `DraftText` (plain-text operations on the server), `DraftSave` (the locked save), field-key resolvers. |
+| `Form\` | `CollaborateFormExtension` (stable collection keys, the save hooks), `FormSchemaDescriber` (the field schema of a Symfony form) and `FormContextInterface`. |
 | `Doctrine\` | `ChangeCollector` (the `onFlush` half of saved-view updates), `RecordIdentifier`, `TranslationMapperInterface`. |
 | `Bridge\` | `Bridge`: the bridges, their default regions, how `collaborate.bridge` resolves. `Bridge\EasyAdmin\`: EasyAdmin's services. `EasyAdmin\` holds the deprecated names of before 0.5. |
 | `Updates\` | `UpdatesSubscriber`: the response half of saved-view updates. |
@@ -68,7 +68,7 @@ built: it must be a boolean, not an environment variable.
 | `Gedmo\` | Per-locale field keys and the translation-to-record mapping. |
 | `Entity\` | `Draft`, `DraftField`, `DraftEvent`: the mapping of the three draft tables. |
 | `Notification\` | `Notifier` (stores and announces a notification), `Preferences` (a user's topics), `NotificationRepository`, `NotificationAccess`, `NotificationCatalog`; `Entity\` (`Notification`, `NotificationPreference`, `PushSubscription`), `Messenger\` (the messages and their handlers), `Push\` (VAPID keys, the web push sender and dispatcher, subscriptions). |
-| `DependencyInjection\` | `Configuration`, the configuration tree. |
+| `DependencyInjection\` | `Configuration`, the configuration tree, and its branches in `Section\`. |
 | `Command\` | `collaborate:purge`, `collaborate:push:setup`, `collaborate:hub:serve` (checks the server's packages, then builds and runs it). |
 | `Twig\` | `collaborate_layer()`, `collaborate_presence()`, `collaborate_enabled()`, `collaborate_grant()`; `NotificationRuntime`, the bell and the notification pages. |
 
@@ -85,7 +85,9 @@ built: it must be a boolean, not an environment variable.
 | `cursors/cursors.js`, `carets.js`, `geometry.js`, `presence.js`, `marks.js`, `turn.js` | Pointers, carets, field marks, header avatars or menu, markers, edge arrows, popup lines, the turn of a tab. |
 | `cursors/shapes.js` | The platform cursor shapes, re-exported by `geometry.js`. |
 | `updates.js` | Saved-list and saved-detail refresh. |
-| `draft/session.js` | `DraftSession`: one ordered network queue per form, join, replay, save, discard, conflicts, grant renewal; `sessionFor()`. |
+| `draft/session.js` | `DraftSession`: one ordered network queue per form, join, replay, save, discard, conflicts; `sessionFor()`. |
+| `draft/transport.js`, `history.js` | The draft requests (retry, grant renewal, record refresh), and each field's sent operations for a handover. |
+| `draft/adapter.js`, `text-adapter.js`, `source-adapter.js`, `text-utils.js` | The field `Adapter` contract, plain text, headless source provenance, and the splice and surrogate-pair checks they share. |
 | `draft/fields.js`, `collections.js`, `conflicts.js`, `bar.js`, `hooks.js` | Field adapters, collection rows, the conflict review, the state bar and dialogs, `addRowInitializer()`. |
 | `notifications/bell.js`, `page.js`, `topics.js`, `push-worker.js` | The bell, the page of all notifications, the topic switches, the push service worker. |
 | `ckeditor5/collaborate.js` | The `Collaborate` CKEditor plugin. |

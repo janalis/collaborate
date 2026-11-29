@@ -7,6 +7,7 @@ declare(strict_types=1);
  * the bare import they expect.
  */
 return [
+    '@janalis/collaborate/draft/headless-session.js' => ['path' => '@janalis/collaborate/draft/headless-session.js'],
     '@janalis/collaborate/draft/source-adapter.js' => ['path' => '@janalis/collaborate/draft/source-adapter.js'],
     '@janalis/collaborate/ckeditor5/text-change.js' => ['path' => '@janalis/collaborate/ckeditor5/text-change.js'],
     'headless' => ['path' => './assets/headless.js', 'entrypoint' => true],

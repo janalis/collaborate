@@ -23,7 +23,9 @@ field's batches, which hold every operation: the field row keeps no copy. Replay
 ship `sourceIndex`, and read `sourceEvents` from the batches only for a page whose digest
 differs (the digest names the history by its last operation). The browser
 imports `SourceAdapter` from `@janalis/collaborate/draft/source-adapter.js` for
-run-provenance transactions, tracked ranges, captured edits and selective undo.
+run-provenance transactions, tracked ranges, captured edits and selective undo, and
+`HeadlessSession` from `@janalis/collaborate/draft/headless-session.js` for the loop that
+replays and appends them through the host's endpoints.
 Native form fields keep their `text` protocol through the extracted
 `TextAdapter` in `@janalis/collaborate/draft/text-adapter.js`.
 

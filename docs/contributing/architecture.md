@@ -88,6 +88,7 @@ built: it must be a boolean, not an environment variable.
 | `draft/session.js` | `DraftSession`: one ordered network queue per form, join, replay, save, discard, conflicts; `sessionFor()`. |
 | `draft/transport.js`, `history.js` | The draft requests (retry, grant renewal, record refresh), and each field's sent operations for a handover. |
 | `draft/adapter.js`, `text-adapter.js`, `source-adapter.js`, `text-utils.js` | The field `Adapter` contract, plain text, headless source provenance, and the splice and surrogate-pair checks they share. |
+| `draft/headless-session.js` | `HeadlessSession`: a headless source's replay and append loop against the host's endpoints. |
 | `draft/fields.js`, `collections.js`, `conflicts.js`, `bar.js`, `hooks.js` | Field adapters, collection rows, the conflict review, the state bar and dialogs, `addRowInitializer()`. |
 | `notifications/bell.js`, `page.js`, `topics.js`, `push-worker.js` | The bell, the page of all notifications, the topic switches, the push service worker. |
 | `ckeditor5/collaborate.js` | The `Collaborate` CKEditor plugin. |

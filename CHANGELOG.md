@@ -17,6 +17,25 @@ versions follow [Semantic Versioning](https://semver.org/).
   increasing ordinary form limits, plus a two-view host integration example.
 - Explicit headless reconciliation of external storage changes, with storage-read
   timestamps and digest-based replay to omit unchanged source snapshots.
+- `HeadlessDraft` is a service of the bundle, and `HeadlessSession`
+  (`draft/headless-session.js`) runs a headless source's replay and append loop
+  against the host's endpoints.
+- The Drupal module checks the account's update access to the record a draft
+  grant signs on every draft request, and so admits headless sessions on
+  Drupal entities.
+- `make bench` times the journal; pull requests mutation-test their changed lines.
+
+### Changed
+
+- A typed source edit is placed through an index of the history instead of
+  replaying it: 0.5 ms instead of 23-25 ms of PHP, and 0.2 ms instead of 8-11 ms
+  in the browser, at 6,000-9,000 edits. A source field's row no longer copies its
+  history, which its journal batches hold: a MariaDB append at 3,000-4,000 edits
+  takes 10 ms instead of 29-31 ms.
+- Peers' carets in a text control are measured from one copy of it a frame (3
+  layouts instead of 2N+1), a WebSocket notice is parsed once, joins during a
+  session request share the next one, and a stalled session request is given up
+  after 10 seconds.
 
 ### Fixed
 

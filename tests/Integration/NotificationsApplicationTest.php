@@ -14,6 +14,15 @@ use Janalis\Collaborate\Cursor\CursorEvents;
 use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -77,6 +86,15 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 #[CoversClass(CollaborateBundle::class)]
 #[CoversClass(Bridge::class)]
 #[CoversClass(Configuration::class)]
+#[CoversClass(CursorsSection::class)]
+#[CoversClass(DraftsSection::class)]
+#[CoversClass(HubSection::class)]
+#[CoversClass(NamedMap::class)]
+#[CoversClass(NotificationsSection::class)]
+#[CoversClass(TopicsSection::class)]
+#[CoversClass(TypesSection::class)]
+#[CoversClass(UpdatesSection::class)]
+#[CoversClass(WebPushSection::class)]
 #[CoversClass(NotificationController::class)]
 #[CoversClass(PushController::class)]
 #[CoversClass(HubController::class)]

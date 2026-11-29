@@ -17,6 +17,15 @@ use Janalis\Collaborate\Command\PurgeDraftsCommand;
 use Janalis\Collaborate\Controller\DraftController;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -71,6 +80,15 @@ use Symfony\Component\Console\Command\LazyCommand;
 #[CoversClass(EasyAdminFormContext::class)]
 #[UsesClass(CollaborateBundle::class)]
 #[UsesClass(Configuration::class)]
+#[UsesClass(CursorsSection::class)]
+#[UsesClass(DraftsSection::class)]
+#[UsesClass(HubSection::class)]
+#[UsesClass(NamedMap::class)]
+#[UsesClass(NotificationsSection::class)]
+#[UsesClass(TopicsSection::class)]
+#[UsesClass(TypesSection::class)]
+#[UsesClass(UpdatesSection::class)]
+#[UsesClass(WebPushSection::class)]
 #[UsesClass(RoleDraftAccessChecker::class)]
 #[UsesClass(PurgeDraftsCommand::class)]
 #[UsesClass(DraftController::class)]

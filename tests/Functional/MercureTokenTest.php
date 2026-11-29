@@ -12,6 +12,15 @@ use Janalis\Collaborate\Cursor\CursorEvents;
 use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
 use Janalis\Collaborate\Draft\DraftAccess;
@@ -72,6 +81,15 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 #[CoversClass(CollaborateExtension::class)]
 #[UsesClass(CollaborateBundle::class)]
 #[UsesClass(Configuration::class)]
+#[UsesClass(CursorsSection::class)]
+#[UsesClass(DraftsSection::class)]
+#[UsesClass(HubSection::class)]
+#[UsesClass(NamedMap::class)]
+#[UsesClass(NotificationsSection::class)]
+#[UsesClass(TopicsSection::class)]
+#[UsesClass(TypesSection::class)]
+#[UsesClass(UpdatesSection::class)]
+#[UsesClass(WebPushSection::class)]
 #[UsesClass(PageGrant::class)]
 #[UsesClass(DraftAccess::class)]
 #[UsesClass(Grant::class)]

@@ -26,7 +26,15 @@ final class DraftView
      */
     public static function of(array $draft, FieldDefinitions $allowed, array $journal, float $requestedAt): array
     {
-        $fields = self::allowedFields($draft, $allowed);
+        // The source index is the journal's own: pages rebuild their projection from the events.
+        $fields = array_map(
+            static function (array $field): array {
+                unset($field['sourceIndex']);
+
+                return $field;
+            },
+            self::allowedFields($draft, $allowed),
+        );
         $clean = [] === array_filter($fields, self::unsaved(...));
         [$events, $rebasedFrom] = $journal;
 

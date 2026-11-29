@@ -11,7 +11,7 @@ use Symfony\Contracts\Service\ResetInterface;
  * PHP orders opaque editor operations; CKEditor performs their model-level transformations.
  *
  * @phpstan-type SchemaField array{type: string, initial: mixed, schema?: string, formName?: string, unordered?: bool}
- * @phpstan-type Field array{type: string, initial: mixed, version: int|null, value: mixed, saved: mixed, initialVersion?: int, schema?: string, formName?: string, unordered?: bool, savedVersion?: int|null, savedAt?: float, graveyardLength?: int, sourceEvents?: list<array<string, mixed>>, discardedAt?: int}
+ * @phpstan-type Field array{type: string, initial: mixed, version: int|null, value: mixed, saved: mixed, initialVersion?: int, schema?: string, formName?: string, unordered?: bool, savedVersion?: int|null, savedAt?: float, graveyardLength?: int, sourceEvents?: list<array<string, mixed>>, sourceIndex?: array<string, mixed>, discardedAt?: int}
  * @phpstan-type Batch array{id: string, field: string, kind: string, version: int, revision: int, userId: int, label: string, operations?: list<array<string, mixed>>, value?: mixed, labels?: array<array-key, string>, fields?: list<string>}
  * @phpstan-type Actor array{userId: int, label: string}
  * @phpstan-type Draft array{id: string, generation: int, revision: int, savedRevision: int, bytes: int, recordId: string|null, updatedAt: string, fields: array<string, Field>, savedBy?: Actor|null}
@@ -187,6 +187,7 @@ class DraftJournal implements ResetInterface
                         $state['initialVersion'],
                         $state['graveyardLength'],
                         $state['sourceEvents'],
+                        $state['sourceIndex'],
                     );
                     $state['version'] = null;
                     $state['savedVersion'] = null;
@@ -364,17 +365,22 @@ class DraftJournal implements ResetInterface
             }
             if ('operations' === ($event['kind'] ?? null) && 'source' === $state['type']) {
                 $operations = $this->validator->operations($event['operations'] ?? null, $version);
+                // @infection-ignore-all: without the stored text DraftSource rebuilds, which renders the same text (DraftSourceTest pins the indexed path).
+                $rendered = \is_string($state['value']) ? $state['value'] : null;
                 $result = new DraftSource()->apply(
                     (string) $state['initial'],
                     $state['sourceEvents'] ?? [],
                     $operations,
                     $userId,
+                    $state['sourceIndex'] ?? null,
+                    $rendered,
                 );
                 if (\strlen($result['text']) > min($maxTextBytes ?? DraftSource::MAX_BYTES, DraftSource::MAX_BYTES)) {
                     throw new DraftTooLargeException('Collaborate source exceeds its source limit.');
                 }
                 $state['value'] = $result['text'];
                 $state['sourceEvents'] = $result['events'];
+                $state['sourceIndex'] = $result['index'];
                 $state['version'] = $version + \count($operations);
                 $payload = ['operations' => $result['operations']];
             } elseif ('operations' === ($event['kind'] ?? null) && \in_array($state['type'], ['text', 'rich'], true)) {
@@ -833,7 +839,7 @@ class DraftJournal implements ResetInterface
         $field['value'] = $field['saved'];
         $field['version'] = null;
         $field['savedVersion'] = null;
-        unset($field['initialVersion'], $field['graveyardLength'], $field['sourceEvents']);
+        unset($field['initialVersion'], $field['graveyardLength'], $field['sourceEvents'], $field['sourceIndex']);
 
         return $field;
     }

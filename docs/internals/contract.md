@@ -15,7 +15,11 @@ reads storage. External persisted-source changes appear in `conflicts`; reconcil
 keeps the shared source or replaces its provenance with the persisted source.
 `replay()` accepts an optional prior `digest` to omit unchanged field snapshots.
 
-`Draft\DraftSource` validates and renders the `source` event protocol. The browser
+`Draft\DraftSource` validates and renders the `source` event protocol. The journal
+keeps the index it returns in the field state as `sourceIndex` (the runs' pieces in
+document order), so a transaction that follows on from the latest clock is placed
+without replaying the history; toggles and concurrent transactions rebuild it. Replays
+never ship `sourceIndex`: pages rebuild their projection from `sourceEvents`. The browser
 imports `SourceAdapter` from `@janalis/collaborate/draft/source-adapter.js` for
 run-provenance transactions, tracked ranges, captured edits and selective undo.
 Native form fields keep their `text` protocol through the extracted

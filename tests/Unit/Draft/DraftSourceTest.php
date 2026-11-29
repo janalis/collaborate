@@ -381,4 +381,383 @@ final class DraftSourceTest extends TestCase
         $this->expectException(DraftTooLargeException::class);
         new DraftSource()->apply('a', [], $events, 1);
     }
+
+    /** @return iterable<string, array{int}> */
+    public static function seeds(): iterable
+    {
+        foreach ([1, 2, 3, 5, 8, 13, 21, 34] as $seed) {
+            yield "seed {$seed}" => [$seed];
+        }
+    }
+
+    /** Appending through the stored index renders what a rebuild of the whole history renders. */
+    #[DataProvider('seeds')]
+    public function testIndexedAppendsMatchAFullRebuild(int $seed): void
+    {
+        mt_srand($seed);
+        $source = new DraftSource();
+        $initial = 'héllo';
+        $lengths = ['initial' => 5];
+        $transactions = [];
+        $clock = 0;
+        $chained = $source->apply($initial, [], [], 1);
+        for ($n = 0; $n < 300; ++$n) {
+            $id = sprintf('op-%04d-%011d', $n, $seed);
+            $clock = 0 === mt_rand(0, 4) && $clock > 0 ? mt_rand(1, $clock) : $clock + 1;
+            if ([] !== $transactions && 0 === mt_rand(0, 6)) {
+                $operation = [
+                    '__className' => 'SourceToggle',
+                    'id' => $id,
+                    'target' => $transactions[mt_rand(0, \count($transactions) - 1)],
+                    'active' => 0 === mt_rand(0, 1),
+                    'clock' => $clock,
+                ];
+            } else {
+                $inserts = [];
+                $anchors = [];
+                for ($i = mt_rand(0, 2); $i > 0; --$i) {
+                    $runs = array_keys(array_filter($lengths));
+                    $after = 0 === mt_rand(0, 9)
+                        ? null
+                        : (static function () use ($runs, $lengths): array {
+                            $run = $runs[mt_rand(0, \count($runs) - 1)];
+
+                            return ['run' => $run, 'offset' => mt_rand(0, $lengths[$run] - 1)];
+                        })();
+                    $anchors[] = $after;
+                    $inserts[] = [
+                        'id' => $id . ':' . \count($inserts),
+                        'text' => ['a', 'bc', 'é', '😀d'][mt_rand(0, 3)],
+                        'after' => $after,
+                    ];
+                }
+                $deletes = [];
+                for ($i = [] === $inserts ? 1 : mt_rand(0, 1); $i > 0; --$i) {
+                    $runs = array_keys(array_filter($lengths));
+                    $run = $runs[mt_rand(0, \count($runs) - 1)];
+                    $start = mt_rand(0, $lengths[$run] - 1);
+                    $deletes[] = ['run' => $run, 'start' => $start, 'end' => mt_rand($start + 1, $lengths[$run])];
+                }
+                $operation = [
+                    '__className' => 'SourceTransaction',
+                    'id' => $id,
+                    'clock' => $clock,
+                    'inserts' => $inserts,
+                    'deletes' => $deletes,
+                ];
+                foreach ($inserts as $insert) {
+                    $lengths[$insert['id']] = mb_strlen($insert['text']);
+                }
+                $transactions[] = $id;
+            }
+            $expected = $source->apply($initial, $chained['events'], [$operation], 1);
+            $chained = $source->apply(
+                $initial,
+                $chained['events'],
+                [$operation],
+                1,
+                $chained['index'],
+                $chained['text'],
+            );
+            self::assertSame($expected['text'], $chained['text'], "operation {$n}");
+            self::assertSame(
+                self::canonical($expected['index']['pieces']),
+                self::canonical($chained['index']['pieces']),
+                "operation {$n}",
+            );
+            self::assertSame($expected['index']['count'], $chained['index']['count']);
+            self::assertSame($expected['index']['clock'], $chained['index']['clock']);
+            self::assertEqualsCanonicalizing(
+                array_keys($expected['index']['ids']),
+                array_keys($chained['index']['ids']),
+            );
+            self::assertSame($expected['index']['lengths'], $chained['index']['lengths']);
+            $clock = $chained['index']['clock'];
+        }
+        self::assertSame($chained['text'], $source->apply($initial, $chained['events'], [], 1)['text']);
+    }
+
+    public function testIndexedAppendPlacesTheNewestRunFirstAmongItsSiblings(): void
+    {
+        $source = new DraftSource();
+        $first = $source->apply('ab', [], [$this->insert(self::A, 'X', ['run' => 'initial', 'offset' => 0])], 1);
+        $second = $source->apply(
+            'ab',
+            $first['events'],
+            [$this->insert(self::B, 'Y', ['run' => 'initial', 'offset' => 0], 2)],
+            1,
+            $first['index'],
+            $first['text'],
+        );
+        self::assertSame('aYXb', $second['text']);
+        self::assertSame(
+            [
+                ['initial', 0, 1, true],
+                [self::B . ':0', 0, 1, true],
+                [self::A . ':0', 0, 1, true],
+                ['initial', 1, 2, true],
+            ],
+            $second['index']['pieces'],
+        );
+    }
+
+    public function testIndexedAppendIgnoresAnIndexOfAnotherHistory(): void
+    {
+        $source = new DraftSource();
+        $first = $source->apply('ab', [], [$this->insert(self::A, 'X', null)], 1);
+        $stale = $source->apply('ab', [], [$this->insert(self::B, 'Y', null)], 1, $first['index'], 'stale');
+        self::assertSame('Yab', $stale['text']);
+        $version = $source->apply(
+            'ab',
+            $first['events'],
+            [$this->insert(self::B, 'Y', null, 2)],
+            1,
+            ['v' => 0] + $first['index'],
+            'stale',
+        );
+        self::assertSame('YXab', $version['text']);
+    }
+
+    /** @return iterable<string, array{string, list<array<string, mixed>>, string}> */
+    public static function sharedHistories(): iterable
+    {
+        /** @var list<array{name: string, initial: string, events: list<array<string, mixed>>, text: string}> $cases */
+        $cases = json_decode(
+            (string) file_get_contents(\dirname(__DIR__, 2) . '/Fixtures/wire/source-histories.json'),
+            true,
+            flags: \JSON_THROW_ON_ERROR,
+        );
+        foreach ($cases as $case) {
+            yield $case['name'] => [$case['initial'], $case['events'], $case['text']];
+        }
+    }
+
+    /** The browser's SourceAdapter renders these same histories (tests/vitest/draft/source-wire.test.js).
+     * @param list<array<string, mixed>> $events
+     */
+    #[DataProvider('sharedHistories')]
+    public function testSharedHistoriesRenderAsTheBrowserRendersThem(string $initial, array $events, string $text): void
+    {
+        $source = new DraftSource();
+        self::assertSame($text, $source->apply($initial, $events, [], 0)['text']);
+        $appended = ['events' => [], 'index' => null, 'text' => null];
+        foreach ($events as $event) {
+            $actor = \is_int($event['actor'] ?? null) ? $event['actor'] : 0;
+            unset($event['actor']);
+            $appended = $source->apply(
+                $initial,
+                $appended['events'],
+                [$event],
+                $actor,
+                $appended['index'],
+                $appended['text'],
+            );
+        }
+        self::assertSame($text, $appended['text']);
+    }
+
+    /** A page-rendered text of the right length that no rebuild renders: only the indexed path carries it forward. */
+    private const string SENTINEL = 'qrs';
+
+    /** @return array{text: string, events: list<array<string, mixed>>, operations: list<array<string, mixed>>, index: array<string, mixed>} */
+    private function indexed(): array
+    {
+        return new DraftSource()->apply('ab', [], [$this->insert(self::A, 'X', [
+            'run' => 'initial',
+            'offset' => 0,
+        ])], 1);
+    }
+
+    public function testIndexedAppendCarriesTheStoredTextForward(): void
+    {
+        $base = $this->indexed();
+        self::assertSame('aXb', $base['text']);
+        $result = new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [
+                $this->insert(self::B, 'Y', ['run' => self::A . ':0', 'offset' => 0], 2),
+                $this->insert(self::C, 'Z', ['run' => 'initial', 'offset' => 1], 3),
+            ],
+            1,
+            $base['index'],
+            self::SENTINEL,
+        );
+        self::assertSame('qrYsZ', $result['text']);
+        self::assertCount(3, $result['events']);
+        self::assertSame(3, $result['index']['count']);
+        self::assertSame(3, $result['index']['clock']);
+        self::assertSame([self::A, self::B, self::C], array_keys($result['index']['ids']));
+    }
+
+    public function testIndexedAppendLeavesOlderClocksTogglesAndSharedAnchorsToARebuild(): void
+    {
+        $base = $this->indexed();
+        $older = new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [$this->insert(self::B, 'Y', null, 1)],
+            1,
+            $base['index'],
+            self::SENTINEL,
+        );
+        self::assertSame('YaXb', $older['text']);
+        $toggle = new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [$this->toggle(self::B, self::A, false, 2)],
+            1,
+            $base['index'],
+            self::SENTINEL,
+        );
+        self::assertSame('ab', $toggle['text']);
+        $shared = [
+            '__className' => 'SourceTransaction',
+            'id' => self::B,
+            'clock' => 2,
+            'inserts' => [
+                ['id' => self::B . ':0', 'after' => ['run' => 'initial', 'offset' => 1], 'text' => 'Y'],
+                ['id' => self::B . ':1', 'after' => ['run' => 'initial', 'offset' => 1], 'text' => 'Z'],
+            ],
+            'deletes' => [],
+        ];
+        self::assertSame(
+            'aXbYZ',
+            new DraftSource()->apply('ab', $base['events'], [$shared], 1, $base['index'], self::SENTINEL)['text'],
+        );
+    }
+
+    public function testIndexedAppendTellsAnchorsApartByRunAndByOffset(): void
+    {
+        $base = $this->indexed();
+        $operation = [
+            '__className' => 'SourceTransaction',
+            'id' => self::B,
+            'clock' => 2,
+            'inserts' => [
+                ['id' => self::B . ':0', 'after' => ['run' => 'initial', 'offset' => 0], 'text' => '1'],
+                ['id' => self::B . ':1', 'after' => ['run' => self::A . ':0', 'offset' => 0], 'text' => '2'],
+                ['id' => self::B . ':2', 'after' => ['run' => 'initial', 'offset' => 1], 'text' => '3'],
+                ['id' => self::B . ':3', 'after' => null, 'text' => '4'],
+            ],
+            'deletes' => [],
+        ];
+        $result = new DraftSource()->apply('ab', $base['events'], [$operation], 1, $base['index'], self::SENTINEL);
+        self::assertSame('4q1r2s3', $result['text']);
+    }
+
+    public function testAnIndexWithoutItsTextRebuilds(): void
+    {
+        $base = $this->indexed();
+        $result = new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [$this->insert(self::B, 'Y', null, 2)],
+            1,
+            $base['index'],
+        );
+        self::assertSame('YaXb', $result['text']);
+    }
+
+    public function testIndexedAppendLeavesTwoRunsAtTheStartToARebuild(): void
+    {
+        $base = $this->indexed();
+        $operation = [
+            '__className' => 'SourceTransaction',
+            'id' => self::B,
+            'clock' => 2,
+            'inserts' => [
+                ['id' => self::B . ':0', 'after' => null, 'text' => '1'],
+                ['id' => self::B . ':1', 'after' => null, 'text' => '2'],
+            ],
+            'deletes' => [],
+        ];
+        self::assertSame(
+            '12aXb',
+            new DraftSource()->apply('ab', $base['events'], [$operation], 1, $base['index'], self::SENTINEL)['text'],
+        );
+    }
+
+    public function testIndexedAppendStillBoundsTheClock(): void
+    {
+        $base = $this->indexed();
+        $this->expectException(InvalidDraftEventException::class);
+        new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [$this->insert(self::B, 'Y', null, 3)],
+            1,
+            $base['index'],
+            self::SENTINEL,
+        );
+    }
+
+    public function testIndexedDeletionsRemoveTheirVisibleTextOnly(): void
+    {
+        $base = new DraftSource()->apply(
+            'abcdef',
+            [],
+            [[
+                '__className' => 'SourceTransaction',
+                'id' => self::A,
+                'clock' => 1,
+                'inserts' => [['id' => self::A . ':0', 'after' => ['run' => 'initial', 'offset' => 2], 'text' => 'XY']],
+                'deletes' => [['run' => 'initial', 'start' => 1, 'end' => 2]],
+            ]],
+            1,
+        );
+        self::assertSame('acXYdef', $base['text']);
+        // The deletion crosses the hidden "b", the inserted run between "c" and "d", and ends inside "e".
+        $delete = [
+            '__className' => 'SourceTransaction',
+            'id' => self::B,
+            'clock' => 2,
+            'inserts' => [],
+            'deletes' => [['run' => 'initial', 'start' => 0, 'end' => 5]],
+        ];
+        $result = new DraftSource()->apply('abcdef', $base['events'], [$delete], 1, $base['index'], 'ACXYDEF');
+        self::assertSame('XYF', $result['text']);
+        self::assertSame(
+            [
+                ['initial', 0, 1, false],
+                ['initial', 1, 2, false],
+                ['initial', 2, 3, false],
+                [self::A . ':0', 0, 2, true],
+                ['initial', 3, 5, false],
+                ['initial', 5, 6, true],
+            ],
+            $result['index']['pieces'],
+        );
+    }
+
+    public function testARebuildRecordsNoEmptyPiece(): void
+    {
+        $result = new DraftSource()->apply('', [], [$this->insert(self::A, 'X', null)], 1);
+        self::assertSame([[self::A . ':0', 0, 1, true]], $result['index']['pieces']);
+        self::assertSame(DraftSource::INDEX_VERSION, $result['index']['v']);
+    }
+
+    /** Adjacent pieces of one run with one visibility are one piece.
+     * @param list<array{0: string, 1: int, 2: int, 3: bool}> $pieces
+     * @return list<array{0: string, 1: int, 2: int, 3: bool}>
+     */
+    private static function canonical(array $pieces): array
+    {
+        $merged = [];
+        foreach ($pieces as $piece) {
+            $last = array_key_last($merged);
+            if (
+                null !== $last
+                && $merged[$last][0] === $piece[0]
+                && $merged[$last][2] === $piece[1]
+                && $merged[$last][3] === $piece[3]
+            ) {
+                $merged[$last][2] = $piece[2];
+            } else {
+                $merged[] = $piece;
+            }
+        }
+
+        return $merged;
+    }
 }

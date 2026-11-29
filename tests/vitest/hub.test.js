@@ -112,6 +112,41 @@ test('members joining while the session is asked share one more session, asked o
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
+test('a stalled session is given up, and the members that joined meanwhile are asked for at once', async () => {
+  /** @type {((response: Response) => void)[]} */
+  const answers = [];
+  // A request that never answers, until its signal aborts it.
+  const fetcher = vi.fn(
+    (_url, init) =>
+      new Promise((resolve, fail) => {
+        answers.push(resolve);
+        init.signal.addEventListener('abort', () => fail(new DOMException('Aborted', 'AbortError')));
+      })
+  );
+  const hub = new CollaborateHub(layer, fetcher, transports);
+  hub.join(member('cursors'));
+  await vi.advanceTimersByTimeAsync(0);
+  hub.join(member('updates'));
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(body(fetcher)).toMatchObject({ updates: true });
+  answers[1](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(subscribe).toHaveBeenCalledOnce();
+  // An answered session clears its timer: nothing is given up later.
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  // A replaced attempt aborts the session it was asking.
+  hub.close();
+  hub.join(member('cursors'));
+  await vi.advanceTimersByTimeAsync(0);
+  const third = fetcher.mock.calls.at(-1)[1].signal;
+  hub.close();
+  expect(third.aborted).toBe(true);
+});
+
 test('a session asked and then closed, or replaced, leaves the next joins to reconnect at once', async () => {
   /** @type {((response: Response) => void)[]} */
   const answers = [];

@@ -65,6 +65,8 @@ export const sources = {
 
 // The longest wait between two attempts; a client error (close code 1008) waits it at once.
 const MAX_BACKOFF = 30_000;
+/** A session asked for longer is given up: the members that joined meanwhile wait on no stalled request. */
+const SESSION_TIMEOUT = 10_000;
 // Handshakes failing in a row before the console names the likely cause.
 const HINTED_HANDSHAKES = 3;
 
@@ -215,16 +217,29 @@ export class CollaborateHub {
     try {
       // The layer always names its session URL.
       const url = /** @type {string} */ (this.layer.dataset.sessionUrl);
-      const asked = postJson(this.fetcher, url, this.layer.dataset.csrf, {
-        grant: this.layer.dataset.grant,
-        updates: members.some((member) => member.channel === 'updates'),
-        // The user's own notifications topic is granted to a page that asks for it alone.
-        notifications: members.some((member) => member.channel === 'notifications'),
-        // A draft session always signs its topic.
-        drafts: drafts.map((member) => /** @type {NonNullable<Member['grant']>} */ (member.grant)(full)),
-      });
+      // Aborted with its attempt, or once it took too long: a failed ask with members changed is asked again at once.
+      const ask = new AbortController();
+      const giveUp = () => ask.abort();
+      signal.addEventListener('abort', giveUp, { once: true });
+      const timeout = setTimeout(giveUp, SESSION_TIMEOUT);
+      const asked = postJson(
+        this.fetcher,
+        url,
+        this.layer.dataset.csrf,
+        {
+          grant: this.layer.dataset.grant,
+          updates: members.some((member) => member.channel === 'updates'),
+          // The user's own notifications topic is granted to a page that asks for it alone.
+          notifications: members.some((member) => member.channel === 'notifications'),
+          // A draft session always signs its topic.
+          drafts: drafts.map((member) => /** @type {NonNullable<Member['grant']>} */ (member.grant)(full)),
+        },
+        { signal: ask.signal }
+      );
       this.asking = true;
       const response = await asked.finally(() => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', giveUp);
         if (this.controller === controller) this.asking = false;
       });
       if (signal.aborted) return;

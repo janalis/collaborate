@@ -56,6 +56,7 @@ use Janalis\Collaborate\Entity\DraftEvent;
 use Janalis\Collaborate\Entity\DraftField;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -123,6 +124,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[CoversClass(DraftEvent::class)]
 #[CoversClass(DraftField::class)]
 #[CoversClass(CollaborateFormExtension::class)]
+#[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(TranslatableFieldKeyResolver::class)]
 #[CoversClass(TranslationMapper::class)]
 #[CoversClass(Grant::class)]

@@ -131,6 +131,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 #[UsesClass(RenewSubscriber::class)]
 #[UsesClass(SecurityCollaboratorProvider::class)]
 #[UsesClass(\Janalis\Collaborate\Form\CollaborateFormExtension::class)]
+#[UsesClass(\Janalis\Collaborate\Form\FormSchemaDescriber::class)]
 #[CoversClass(\Janalis\Collaborate\Notification\Push\PushEndpoints::class)]
 #[UsesClass(Notice::class)]
 #[UsesClass(HubSessions::class)]

@@ -48,6 +48,7 @@ use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -105,6 +106,7 @@ use Symfony\Component\Console\Command\LazyCommand;
 #[UsesClass(SaveSubscriber::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(TranslatableFieldKeyResolver::class)]
 #[UsesClass(Grant::class)]
 #[UsesClass(HubPublisher::class)]

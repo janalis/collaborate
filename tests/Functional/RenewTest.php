@@ -33,6 +33,7 @@ use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\HubPublisher;
 use Janalis\Collaborate\Hub\HubSession;
@@ -57,6 +58,7 @@ use Symfony\Component\HttpFoundation\Session\SessionFactoryInterface;
 /** A page renewing its page grant in the background leaves the flash messages to the page the user sees next. */
 #[UsesClass(ChangeCollector::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(DraftJournal::class)]

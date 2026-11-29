@@ -43,6 +43,7 @@ use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -99,6 +100,7 @@ use Symfony\Component\DomCrawler\Crawler;
 #[CoversClass(ChangeCollector::class)]
 #[CoversClass(DraftAccess::class)]
 #[CoversClass(CollaborateFormExtension::class)]
+#[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(Grant::class)]
 #[CoversClass(Admission::class)]
 #[CoversClass(HubGuard::class)]

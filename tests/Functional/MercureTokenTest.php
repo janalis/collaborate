@@ -37,6 +37,7 @@ use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -68,6 +69,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
  */
 #[UsesClass(ChangeCollector::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(DraftJournal::class)]

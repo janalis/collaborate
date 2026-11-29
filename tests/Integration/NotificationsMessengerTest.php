@@ -35,6 +35,7 @@ use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\HubPublisher;
 use Janalis\Collaborate\Hub\HubSession;
@@ -110,6 +111,7 @@ use Symfony\Component\Messenger\Worker;
 #[UsesClass(FieldEvents::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(Grant::class)]
 #[UsesClass(RenewSubscriber::class)]
 #[UsesClass(Topics::class)]

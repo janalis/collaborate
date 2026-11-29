@@ -61,6 +61,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(\Janalis\Collaborate\DependencyInjection\Section\UpdatesSection::class)]
 #[UsesClass(\Janalis\Collaborate\DependencyInjection\Section\WebPushSection::class)]
 #[UsesClass(\Janalis\Collaborate\Form\CollaborateFormExtension::class)]
+#[UsesClass(\Janalis\Collaborate\Form\FormSchemaDescriber::class)]
 #[UsesClass(\Janalis\Collaborate\Notification\Push\PushEndpoints::class)]
 #[UsesClass(Notice::class)]
 #[UsesClass(HubSessions::class)]

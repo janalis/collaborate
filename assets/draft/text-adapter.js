@@ -3,11 +3,14 @@ import { Model, ModelLivePosition } from 'ckeditor5';
 import { OperationBuffer } from '../ckeditor5/operation-buffer.js';
 import { checkRange, orderSplices } from './text-utils.js';
 
+/** @typedef {import('./adapter.js').Adapter} Adapter */
 /** @typedef {import('./text-utils.js').TextSplice} TextSplice */
 
 /**
  * Shared plain text independent of any DOM control. Offsets are UTF-16; transactions address
  * the current local revision, not the acknowledged journal version. One transaction is one batch.
+ *
+ * @implements {Adapter}
  */
 export class TextAdapter extends OperationBuffer {
   /** @param {string} [initial] @param {() => void} [schedule] */

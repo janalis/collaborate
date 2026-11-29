@@ -70,21 +70,7 @@ import { grantScope, refreshRecord, renewGrant, request, wireGrant } from './tra
 
 /** @typedef {{ label?: string, userId?: string | number } | null | undefined} Actor */
 
-/**
- * A field's model as the session drives it: an OperationBuffer, or a value adapter (fields.js).
- *
- * @typedef {object} Adapter
- * @property {() => object | null} next the batch to send, marked as sent
- * @property {() => Held} [held] what its editor holds unsent, for the field's next editor should it go
- * @property {(held: Held, since?: unknown[]) => void} [hold] takes over what an editor gone held, rebased over
- *   the draft's operations since it was made
- * @property {(event: any) => void} receive
- * @property {number} [version]
- * @property {() => boolean} [hasPending]
- * @property {(value: any) => void} [adopt]
- * @property {() => void} [destroy]
- */
-
+/** @typedef {import('./adapter.js').Adapter} Adapter */
 /** @typedef {import('../ckeditor5/operation-buffer.js').Held} Held */
 
 /**

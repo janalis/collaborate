@@ -1,6 +1,7 @@
 // @ts-check
 import { checkRange, codepoints, hasPairs, orderSplices, sliceCodepoints } from './text-utils.js';
 
+/** @typedef {import('./adapter.js').Adapter} Adapter */
 /** @typedef {{run: string, offset: number}} Anchor */
 /** @typedef {{id: string, after: Anchor|null, text: string}} SourceInsert */
 /** @typedef {{run: string, start: number, end: number}} SourceDelete */
@@ -23,6 +24,8 @@ const utf8 = (text) => encoder.encode(text).length;
 /**
  * Source sessions retain insertion and deletion provenance, so undo cannot erase unseen peer text
  * or resurrect a peer's overlapping deletion. The journal orders events; run identities survive it.
+ *
+ * @implements {Adapter}
  */
 export class SourceAdapter {
   /** @param {string|Snapshot} [source] @param {()=>void} [schedule] */
@@ -38,7 +41,8 @@ export class SourceAdapter {
     this.pending = [];
     /** @type {WeakMap<SourceEvent, number>} encoded bytes of a pending event, without its baseVersion */
     this.sizes = new WeakMap();
-    this.schedule = schedule;
+    // Named as OperationBuffer names it: local operations await delivery.
+    this.changed = schedule;
     this.version = this.events.length;
     this.revision = 0;
     this.clock = this.events.reduce((clock, event) => Math.max(clock, event.clock), 0);
@@ -78,8 +82,8 @@ export class SourceAdapter {
     return () => this.listeners.delete(listener);
   }
 
-  /** @param {boolean} schedule */
-  changed(schedule) {
+  /** Tells the listeners, and, when `schedule`, the callback. @param {boolean} schedule */
+  notify(schedule) {
     this.revision++;
     const errors = [];
     for (const listener of [...this.listeners]) {
@@ -91,7 +95,7 @@ export class SourceAdapter {
     }
     if (schedule) {
       try {
-        this.schedule();
+        this.changed();
       } catch (error) {
         errors.push(error);
       }
@@ -247,7 +251,7 @@ export class SourceAdapter {
     if (acknowledged.size) this.pending = this.pending.filter((own) => !acknowledged.has(own.id));
     this.projection = projection;
     this.version += batch.operations.length;
-    this.changed(this.pending.length > 0);
+    this.notify(this.pending.length > 0);
   }
 
   /** @param {import('./text-utils.js').TextSplice[]} splices @param {number} [revision] */
@@ -309,7 +313,7 @@ export class SourceAdapter {
       this.redoStack = redo;
       throw error;
     }
-    this.changed(true);
+    this.notify(true);
   }
 
   undo() {
@@ -331,7 +335,7 @@ export class SourceAdapter {
       from.push(target);
       throw error;
     }
-    this.changed(true);
+    this.notify(true);
   }
 
   /**

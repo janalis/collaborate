@@ -24,7 +24,11 @@ if (!is_string($url) || '' === $url) {
     fwrite(STDERR, "Set COLLABORATE_DATABASE_URL.\n");
     exit(1);
 }
-$db = DriverManager::getConnection(new DsnParser(['mysql' => 'pdo_mysql', 'mariadb' => 'pdo_mysql'])->parse($url));
+$db = DriverManager::getConnection(new DsnParser([
+    'mysql' => 'pdo_mysql',
+    'mariadb' => 'pdo_mysql',
+    'postgresql' => 'pdo_pgsql',
+])->parse($url));
 $journal = new DraftJournal($db, firstGeneration: 1, limits: ['max_draft_bytes' => 1 << 30]);
 $id = 'bench-append-' . bin2hex(random_bytes(4));
 

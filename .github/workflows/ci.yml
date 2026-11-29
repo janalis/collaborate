@@ -220,6 +220,9 @@ jobs:
       COLLABORATE_POSTGRES_URL: postgresql://postgres:postgres@127.0.0.1:5432/collaborate_test?serverVersion=16
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request mutates only the lines it changes: the diff needs its base branch.
+          fetch-depth: 0
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
@@ -235,8 +238,14 @@ jobs:
           cache: npm
       - run: composer install --no-interaction --prefer-dist
       - run: npm ci && node tests/Application/bin/setup-assets.mjs
-      # minMsi and minCoveredMsi in infection.json5.dist fail the job below the measured scores.
-      - run: make infection ARGS="--no-progress --logger-github"
+      # minMsi and minCoveredMsi in infection.json5.dist fail the job below the measured scores. A pull request
+      # mutates the lines it adds or modifies; main still mutates every line, catching what a diff run cannot.
+      - run: make infection ARGS="--no-progress --logger-github $DIFF"
+        env:
+          DIFF: >-
+            ${{ github.event_name == 'pull_request'
+            && format('--git-diff-lines --git-diff-base=origin/{0} --ignore-msi-with-no-mutations', github.base_ref)
+            || '' }}
 
   e2e:
     name: Browser scenarios (Playwright)

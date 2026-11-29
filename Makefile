@@ -26,7 +26,7 @@ ACTIONLINT ?= go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 BUMP ?= patch
 
 .PHONY: help install fmt fmt-check lint analyze validate test test-unit test-functional test-integration test-js lint-js coverage coverage-php infection app-setup e2e screenshots verify clean
-.PHONY: docs docs-dev lint-md fmt-md lint-editorconfig lint-actions test-tools release-notes
+.PHONY: docs docs-dev lint-md fmt-md lint-editorconfig lint-actions test-tools release-notes bench
 .PHONY: drupal-assets drupal-install drupal-quality drupal-test drupal-e2e
 
 help: ## List the targets
@@ -98,6 +98,11 @@ e2e: app-setup ## Run the Playwright scenarios against the three applications un
 
 screenshots: app-setup ## Retake the screenshots of the docs and the README (docs/public/screenshots/) that changed
 	npx playwright test -c playwright.screenshots.config.js --update-snapshots=changed $(ARGS)
+
+bench: ## Time journal appends: source edits in PHP alone, then source and value edits on COLLABORATE_DATABASE_URL (tests/bench; hub-fanout.php runs on its own)
+	$(PHP) tests/bench/source-append.php --pure --appends=9000 --bucket=3000
+	$(PHP) tests/bench/source-append.php --appends=2000 --bucket=500
+	$(PHP) tests/bench/journal-append.php
 
 verify: validate fmt-check lint analyze test lint-js test-js ## Everything CI checks, but the browser and mutation runs
 

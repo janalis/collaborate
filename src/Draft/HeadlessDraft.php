@@ -134,7 +134,10 @@ final readonly class HeadlessDraft
     private static function validateSource(string $source): void
     {
         if (\strlen($source) > self::MAX_SOURCE_BYTES || !mb_check_encoding($source, 'UTF-8')) {
-            throw new DraftTooLargeException('Headless source must be UTF-8 text of at most 2 MiB.');
+            throw new DraftTooLargeException(\sprintf(
+                'Headless source must be UTF-8 text of at most %d MiB.',
+                self::MAX_SOURCE_BYTES >> 20,
+            ));
         }
     }
 
@@ -184,7 +187,7 @@ final readonly class HeadlessDraft
     private function scope(string $grant, UserInterface $user): array
     {
         $scope = $this->access->verify($grant, $user, $this->clock->now()->getTimestamp());
-        if (true !== ($scope['headless'] ?? false)) {
+        if (!DraftAccess::headless($scope)) {
             throw new AccessDeniedHttpException('A headless session grant is required.');
         }
 

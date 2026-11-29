@@ -1,9 +1,11 @@
 # Headless text sessions
 
 `Janalis\Collaborate\Draft\HeadlessDraft` shares one UTF-8 text source between custom interfaces.
-The host constructs the service with its `DraftAccess`, `DraftJournal`, collaborator provider and clock.
-It must configure a `RecordDraftAccessCheckerInterface` that checks the current user's rights to the
-signed record identity; the default role-only checker cannot authorize headless grants.
+The bundle registers it as a service on its own `DraftAccess`, `DraftJournal`, collaborator provider and
+clock; a host with a separate policy (another secret or checker) constructs one on its own `DraftAccess`.
+Either way, the checker must implement `RecordDraftAccessCheckerInterface` and check the current user's
+rights to the signed record identity; the default role-only checker cannot authorize headless grants.
+The Drupal module does not open headless sessions: its checker authorizes form drafts only.
 
 The host's authenticated endpoint resolves the resource, captures `$sourceReadStartedAt = microtime(true)`
 before reading its persisted source, then calls

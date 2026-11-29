@@ -96,11 +96,20 @@ final readonly class DraftAccess
         return $scope;
     }
 
+    /** Whether a grant opens a headless session ({@see HeadlessDraft}), which form draft endpoints refuse.
+     *
+     * @param SignedScope $scope
+     */
+    public static function headless(array $scope): bool
+    {
+        return true === ($scope['headless'] ?? false);
+    }
+
     /** @param SignedScope $scope */
     private function recordAllowed(array $scope, UserInterface $user): bool
     {
         if (!$this->checker instanceof RecordDraftAccessCheckerInterface) {
-            return !($scope['headless'] ?? false);
+            return !self::headless($scope);
         }
         // Old grants cannot acquire record-level authority merely because the host upgrades its checker.
         if (!array_key_exists('record', $scope)) {

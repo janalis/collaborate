@@ -160,6 +160,7 @@ final class HeadlessDraftTest extends TestCase
             new SecurityCollaboratorProvider(),
         );
         $this->expectException(DraftTooLargeException::class);
+        $this->expectExceptionMessage('Headless source must be UTF-8 text of at most 2 MiB.');
         $subject->open($this->user(), \stdClass::class, '1', str_repeat('x', HeadlessDraft::MAX_SOURCE_BYTES + 1));
     }
 

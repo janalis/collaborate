@@ -1797,6 +1797,28 @@ final class DraftJournalBoundariesTest extends TestCase
         self::assertCount(2, $changed['fields']['source']['sourceEvents'] ?? []);
     }
 
+    public function testAReplayWithoutFieldsOrWithoutHistoryReadsNoBatchOfTheSource(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-flags', $fields);
+        $this->journal->append('source-flags', $fields, $this->typed(0), 1, 'Alice');
+        $this->db->queries = [];
+        $events = $this->journal->replay('source-flags', $fields, 0, fields: false);
+        self::assertSame([], $events['fields']);
+        self::assertCount(1, $events['events']);
+        $snapshot = $this->journal->replay('source-flags', $fields, 0, history: false)['fields']['source'];
+        self::assertSame('0', $snapshot['value']);
+        self::assertArrayNotHasKey('sourceEvents', $snapshot);
+        self::assertSame([], array_filter($this->db->queries, static fn(string $query): bool => str_contains(
+            $query,
+            'AND field = ?',
+        )));
+        self::assertCount(
+            1,
+            $this->journal->replay('source-flags', $fields, 0)['fields']['source']['sourceEvents'] ?? [],
+        );
+    }
+
     public function testARowWrittenWithItsHistoryReplaysItAndDropsItOnTheNextAppend(): void
     {
         $fields = ['source' => ['type' => 'source', 'initial' => '']];

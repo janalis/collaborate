@@ -241,6 +241,8 @@ class DraftJournal implements ResetInterface
     /** Field states the client already holds, named by `$digest`, are not sent again.
      *
      * @param array<string, SchemaField> $allowed
+     * @param bool $fields false sends no field state, for a client that follows the events alone
+     * @param bool $history false sends a source field without its operations, which its batches hold
      *
      * @return View
      */
@@ -250,6 +252,8 @@ class DraftJournal implements ResetInterface
         int $since,
         float $requestedAt = 0.0,
         ?string $digest = null,
+        bool $fields = true,
+        bool $history = true,
     ): array {
         // One transaction, one snapshot: an append committed between the two reads would
         // otherwise return events newer than the revision, and the client would replay them twice.
@@ -259,8 +263,10 @@ class DraftJournal implements ResetInterface
             $since,
             $requestedAt,
             $digest,
+            // No field state is sent without fields: no history is read for one.
+            $fields && $history,
         ));
-        if ($digest === $view['digest']) {
+        if (!$fields || $digest === $view['digest']) {
             $view['fields'] = [];
         }
 
@@ -814,13 +820,14 @@ class DraftJournal implements ResetInterface
         int $since,
         float $requestedAt = 0.0,
         ?string $digest = null,
+        bool $history = true,
     ): array {
         return DraftView::of(
             $draft,
             $allowed,
             $this->store->events($draft['id'], $since),
             $requestedAt,
-            fn(string $field): array => $this->store->sourceEvents($draft['id'], $field),
+            $history ? fn(string $field): array => $this->store->sourceEvents($draft['id'], $field) : null,
             $digest,
         );
     }

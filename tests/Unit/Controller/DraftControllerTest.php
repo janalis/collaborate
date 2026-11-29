@@ -164,7 +164,7 @@ final class DraftControllerTest extends TestCase
         $this->access = new DraftAccess('secret', true, new Topics(), new SecurityCollaboratorProvider(), $checker);
         $this->grant = $this->access->issue(
             [
-                'id' => $this->access->draftId(TestUser::class, '7'),
+                'id' => $this->access->draftId(TestUser::class, 'headless:7'),
                 'entity' => TestUser::class,
                 'record' => '7',
                 'permission' => 'update',

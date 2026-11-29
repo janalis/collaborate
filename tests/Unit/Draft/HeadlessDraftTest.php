@@ -37,24 +37,28 @@ final class HeadlessDraftTest extends TestCase
         $checker = $this->createMock(RecordDraftAccessCheckerInterface::class);
         $checker->method('canEdit')->willReturn(true);
         $checker
-            ->expects($this->exactly(3))
+            ->expects($this->exactly(4))
             ->method('canEditRecord')
             ->with($user, 'update', \stdClass::class, 'document-1')
             ->willReturn(true);
         $access = $this->access(checker: $checker);
         $journal = $this->createMock(DraftJournal::class);
         $source = str_repeat('x', HeadlessDraft::MAX_SOURCE_BYTES);
-        $id = $access->draftId(\stdClass::class, 'document-1');
+        $id = $access->draftId(\stdClass::class, 'headless:document-1');
         $journal
             ->expects($this->once())
             ->method('join')
             ->with($id, ['source' => ['type' => 'source', 'initial' => $source]], 123.5)
             ->willReturn([]);
+        $replays = [];
         $journal
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('replay')
-            ->with($id, ['source' => ['type' => 'source', 'initial' => '']], 5, 0.0, 'known-digest')
-            ->willReturn([]);
+            ->willReturnCallback(static function (mixed ...$arguments) use (&$replays): array {
+                $replays[] = $arguments;
+
+                return [];
+            });
         $journal
             ->expects($this->once())
             ->method('append')
@@ -77,6 +81,16 @@ final class HeadlessDraftTest extends TestCase
         self::assertLessThan(2048, \strlen($opened['grant']));
         self::assertSame([], $opened['state']);
         self::assertSame([], $subject->replay($opened['grant'], $user, 5, 'known-digest'));
+        // A session following the events asks for no snapshot, so for no history either.
+        self::assertSame([], $subject->replay($opened['grant'], $user, 5, 'known-digest', fields: false));
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        self::assertSame(
+            [
+                [$id, $fields, 5, 0.0, 'known-digest', true,  true],
+                [$id, $fields, 5, 0.0, 'known-digest', false, true],
+            ],
+            $replays,
+        );
         self::assertSame([], $subject->append($opened['grant'], $user, ['field' => 'source']));
     }
 
@@ -93,7 +107,7 @@ final class HeadlessDraftTest extends TestCase
             ->expects($this->once())
             ->method('reconcile')
             ->with(
-                $access->draftId(\stdClass::class, '1'),
+                $access->draftId(\stdClass::class, 'headless:1'),
                 1,
                 2,
                 ['source' => ['type' => 'source', 'initial' => 'external source']],
@@ -197,7 +211,7 @@ final class HeadlessDraftTest extends TestCase
         $checker->method('canEditRecord')->willReturn(true);
         $access = $this->access(checker: $checker);
         $scope = [
-            'id' => $access->draftId(\stdClass::class, '1'),
+            'id' => $access->draftId(\stdClass::class, 'headless:1'),
             'entity' => \stdClass::class,
             'record' => '1',
             'permission' => 'update',
@@ -209,9 +223,19 @@ final class HeadlessDraftTest extends TestCase
         $grant = $access->issue($scope, 7, 100, $user->getRoles());
         $journal = $this->createMock(DraftJournal::class);
         $journal->expects($this->once())->method('lock')->with($scope['id']);
+        // The checkpoint compares the value alone: it reads no source history.
         $journal
             ->expects($this->once())
             ->method('replay')
+            ->with(
+                $scope['id'],
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                $this->anything(),
+                true,
+                false,
+            )
             ->willReturn(['generation' => 1, 'revision' => 2, 'fields' => ['source' => ['value' => 'saved']]]);
         $journal
             ->expects($this->once())
@@ -241,7 +265,7 @@ final class HeadlessDraftTest extends TestCase
         $checker->method('canEditRecord')->willReturn(true);
         $access = $this->access(checker: $checker);
         $scope = [
-            'id' => $access->draftId(\stdClass::class, '1'),
+            'id' => $access->draftId(\stdClass::class, 'headless:1'),
             'entity' => \stdClass::class,
             'record' => '1',
             'permission' => 'update',

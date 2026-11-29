@@ -194,6 +194,24 @@ describe('resolveCaret', () => {
     expect(layer.children).toHaveLength(0);
   });
 
+  test('measures a marker where the character after the caret has no box, and puts the copy back', () => {
+    const textarea = document.querySelector('textarea');
+    textarea.value = 'abc\ndef';
+    const markerBox = box(44, 25, 0, 16);
+    Range.prototype.getBoundingClientRect = function () {
+      return this.startContainer.data[this.startOffset] === '\n' ? box(0, 0, 0, 0) : spanBox;
+    };
+    Element.prototype.getBoundingClientRect.mockImplementation(function () {
+      return this.textContent === '\u200b' ? markerBox : fieldBox;
+    });
+    const mirrors = new Map();
+    expect(resolveCaret(caret({ start: 3, end: 3 }), layer, mirrors).bar.x).toBe(44);
+    expect(mirrors.get(textarea).textContent).toBe('abc\ndef\u200b');
+    expect(mirrors.get(textarea).childNodes).toHaveLength(1);
+    expect(resolveCaret(caret({ start: 1, end: 1 }), layer, mirrors).bar.x).toBe(30);
+    for (const mirror of mirrors.values()) mirror.remove();
+  });
+
   test('centres a single-line input and pads for a scrollbar', () => {
     const input = document.querySelector('input');
     input.value = 'title';

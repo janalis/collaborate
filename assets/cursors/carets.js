@@ -253,7 +253,19 @@ function controlRanges(field, layer, from, to, focus, mirrors) {
   // The character after the caret: its box starts where the caret stands.
   range.setStart(text, focus);
   range.setEnd(text, focus + 1);
-  const bar = range.getBoundingClientRect();
+  let bar = range.getBoundingClientRect();
+  if (!bar.height) {
+    // An engine may give a lone line break no box: a zero-width marker at the caret has one. The copy's text is
+    // put back whole for the other carets of the frame.
+    const after = text.splitText(focus);
+    const marker = document.createElement('span');
+    marker.textContent = '\u200b';
+    after.before(marker);
+    bar = marker.getBoundingClientRect();
+    marker.remove();
+    text.appendData(after.data);
+    after.remove();
+  }
   if (!mirrors) /** @type {HTMLElement} */ (text.parentNode).remove();
   return { rects, bar };
 }

@@ -12,6 +12,7 @@ import { anchorPath, isTextControl, resolvePath, sharesCaret } from './geometry.
  *   | { container?: undefined, index?: undefined, text: Text, offset: number }} WalkPoint
  */
 /** @typedef {{ end: number, node?: undefined }} WalkEnd the text length, when no step ended the walk */
+/** @typedef {Map<Element, HTMLElement>} Mirrors the copy of each text control that a frame lays out once */
 
 export const MAX_CARET_OFFSET = 10485760;
 const MAX_RECTS = 64;
@@ -65,11 +66,32 @@ function walk(root, step) {
  * @returns {number}
  */
 export function textOffset(root, node, nodeOffset) {
+  return textOffsets(root, [[node, nodeOffset]])[0];
+}
+
+/**
+ * The text offsets of several boundary points, found in one walk.
+ *
+ * @param {Node} root
+ * @param {[Node | null, number][]} points
+ * @returns {number[]}
+ */
+function textOffsets(root, points) {
+  /** @type {(number | undefined)[]} */
+  const found = points.map(() => undefined);
+  let left = points.length;
   const result = walk(root, ({ container, index, text, offset }) => {
-    if (text === node) return offset + visibleLength(/** @type {Text} */ (node).data.slice(0, nodeOffset));
-    if (container === node && index === nodeOffset) return offset;
+    for (let at = 0; at < points.length; at++) {
+      const [node, nodeOffset] = points[at];
+      if (found[at] !== undefined) continue;
+      if (text === node) found[at] = offset + visibleLength(/** @type {Text} */ (node).data.slice(0, nodeOffset));
+      else if (container === node && index === nodeOffset) found[at] = offset;
+      else continue;
+      left--;
+    }
+    return left ? undefined : true;
   });
-  return typeof result === 'number' ? result : result.end;
+  return found.map((offset) => offset ?? /** @type {WalkEnd} */ (result).end);
 }
 
 /**
@@ -114,8 +136,10 @@ export function captureCaret(element = document.activeElement) {
     const selection = getSelection();
     if (!selection?.rangeCount || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode))
       return null;
-    start = textOffset(element, selection.anchorNode, selection.anchorOffset);
-    end = textOffset(element, selection.focusNode, selection.focusOffset);
+    [start, end] = textOffsets(element, [
+      [selection.anchorNode, selection.anchorOffset],
+      [selection.focusNode, selection.focusOffset],
+    ]);
   } else return null;
   const path = anchorPath(element);
   // A field of a region the host keeps to its reader (a search box, say) shares no caret.
@@ -164,16 +188,18 @@ const MIRRORED = /** @type {const} */ ([
 ]);
 
 /**
- * Text controls expose no geometry for their content: lay the value out again in an invisible copy.
+ * Text controls expose no geometry for their content: lay the value out again in an invisible copy. A frame
+ * that measures several carets in one field lays it out once, in the copy `mirrors` keeps until the frame
+ * removes it: a copy added and removed for each caret would lay the page out again for each.
  *
  * @param {HTMLInputElement | HTMLTextAreaElement} field
  * @param {Element} layer
- * @param {number} from
- * @param {number} to
- * @param {number} focus
- * @returns {{ rects: DOMRect[], bar: DOMRect }}
+ * @param {Mirrors} [mirrors]
+ * @returns {Text}
  */
-function controlRanges(field, layer, from, to, focus) {
+function mirrorOf(field, layer, mirrors) {
+  const kept = mirrors?.get(field);
+  if (kept) return /** @type {Text} */ (kept.firstChild);
   const box = field.getBoundingClientRect();
   const style = getComputedStyle(field);
   const mirror = document.createElement('div');
@@ -196,20 +222,39 @@ function controlRanges(field, layer, from, to, focus) {
     const inner = field.clientHeight - px(style.paddingTop) - px(style.paddingBottom);
     if (inner > 0) mirror.style.lineHeight = `${inner}px`;
   }
-  const value = field.value;
-  const selected = document.createElement('span');
-  selected.textContent = value.slice(from, to);
-  const marker = document.createElement('span');
-  marker.textContent = '​';
-  const parts = [value.slice(0, from), selected, value.slice(to)];
-  parts.splice(focus === from ? 1 : 2, 0, marker);
-  mirror.append(...parts);
+  // One character past the value gives a caret at its end, after a last line break, a box to measure.
+  const text = document.createTextNode(`${field.value}\u200b`);
+  mirror.append(text);
   layer.append(mirror);
   mirror.scrollTop = field.scrollTop;
   mirror.scrollLeft = field.scrollLeft;
-  const rects = from === to ? [] : [...selected.getClientRects()];
-  const bar = marker.getBoundingClientRect();
-  mirror.remove();
+  mirrors?.set(field, mirror);
+  return text;
+}
+
+/**
+ * The selection's boxes and the caret's in the copy, measured on its text without changing it: the carets of
+ * several peers are read from one layout.
+ *
+ * @param {HTMLInputElement | HTMLTextAreaElement} field
+ * @param {Element} layer
+ * @param {number} from
+ * @param {number} to
+ * @param {number} focus
+ * @param {Mirrors} [mirrors]
+ * @returns {{ rects: DOMRect[], bar: DOMRect }}
+ */
+function controlRanges(field, layer, from, to, focus, mirrors) {
+  const text = mirrorOf(field, layer, mirrors);
+  const range = document.createRange();
+  range.setStart(text, from);
+  range.setEnd(text, to);
+  const rects = from === to ? [] : [...range.getClientRects()];
+  // The character after the caret: its box starts where the caret stands.
+  range.setStart(text, focus);
+  range.setEnd(text, focus + 1);
+  const bar = range.getBoundingClientRect();
+  if (!mirrors) /** @type {HTMLElement} */ (text.parentNode).remove();
   return { rects, bar };
 }
 
@@ -249,13 +294,15 @@ function editableRanges(field, from, to, focus) {
 }
 
 /**
- * Viewport geometry of a peer's caret, or null when its field is gone, hidden, clipped or covered.
+ * Viewport geometry of a peer's caret, or null when its field is gone, hidden, clipped or covered. A frame that
+ * measures several passes them the same `mirrors`, and removes those once it measured every caret.
  *
  * @param {Caret | null | undefined} caret
  * @param {Element} layer
+ * @param {Mirrors} [mirrors]
  * @returns {{ bar: CaretBar, rects: CaretRect[] } | null}
  */
-export function resolveCaret(caret, layer) {
+export function resolveCaret(caret, layer, mirrors = undefined) {
   const field = /** @type {HTMLElement | null | undefined} */ (caret && resolvePath(caret));
   if (!field || !(isTextControl(field) || field.isContentEditable)) return null;
   const box = field.getBoundingClientRect();
@@ -265,7 +312,7 @@ export function resolveCaret(caret, layer) {
   const end = Math.min(caret.end, length);
   const [from, to] = start < end ? [start, end] : [end, start];
   const { rects, bar } = isTextControl(field)
-    ? controlRanges(field, layer, from, to, end)
+    ? controlRanges(field, layer, from, to, end, mirrors)
     : editableRanges(field, from, to, end);
   const height = Math.min(bar.height, box.height);
   const x = bar.left;

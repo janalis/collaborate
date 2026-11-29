@@ -30,20 +30,20 @@ beforeEach(() => {
   vi.stubGlobal('CSS', { escape: (value) => value });
   spanBox = box(30, 25, 0, 16);
   mirrorStyles = [];
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
-    if (this.localName === 'span') {
-      const { whiteSpace, lineHeight, paddingRight } = this.parentElement.style;
-      mirrorStyles.push({ whiteSpace, lineHeight, paddingRight });
-      return spanBox;
-    }
-    return fieldBox;
-  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(fieldBox);
+  // The caret's box: the character after it, in the copy of the control.
+  Range.prototype.getBoundingClientRect = function () {
+    const { whiteSpace, lineHeight, paddingRight } = this.startContainer.parentElement.style;
+    mirrorStyles.push({ whiteSpace, lineHeight, paddingRight, at: [this.startOffset, this.endOffset] });
+    return spanBox;
+  };
   document.elementFromPoint = vi.fn(() => document.querySelector('textarea'));
 });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete Range.prototype.getClientRects;
+  delete Range.prototype.getBoundingClientRect;
 });
 
 describe('editable text offsets', () => {
@@ -153,7 +153,7 @@ describe('resolveCaret', () => {
     const textarea = document.querySelector('textarea');
     textarea.value = 'hello world';
     const rects = [box(0, 30, 50, 16), box(400, 30, 20, 16), ...Array.from({ length: 70 }, () => box(40, 40, 10, 16))];
-    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue(rects);
+    Range.prototype.getClientRects = vi.fn(() => rects);
     const geometry = resolveCaret(caret(), layer);
     expect(geometry.bar).toEqual({ x: 30, y: 25, height: 16 });
     expect(geometry.rects[0]).toEqual({ left: 10, top: 30, width: 40, height: 16 });
@@ -162,6 +162,36 @@ describe('resolveCaret', () => {
     expect(mirrorStyles[0].whiteSpace).toBe('pre-wrap');
     expect(resolveCaret(caret({ start: 50, end: 50 }), layer).rects).toEqual([]);
     expect(resolveCaret(caret({ start: 5, end: 2 }), layer).bar.x).toBe(30);
+    // The caret is the focus, where the selection ends: past the value, the copy has a character to measure.
+    expect(mirrorStyles.map(({ at }) => at)).toEqual([
+      [5, 6],
+      [11, 12],
+      [2, 3],
+    ]);
+    expect(layer.children).toHaveLength(0);
+  });
+
+  test('measures the carets of one frame in one copy of each control, which the frame removes', () => {
+    const textarea = document.querySelector('textarea');
+    textarea.value = 'hello world';
+    const input = document.querySelector('input');
+    input.value = 'title';
+    Range.prototype.getClientRects = function () {
+      return [box(20 + this.startOffset, 30, this.endOffset - this.startOffset, 16)];
+    };
+    const append = vi.spyOn(layer, 'append');
+    const mirrors = new Map();
+    const first = resolveCaret(caret(), layer, mirrors);
+    const second = resolveCaret(caret({ start: 0, end: 4 }), layer, mirrors);
+    resolveCaret(caret({ selector: 'input[name="title"]', start: 1, end: 1 }), layer, mirrors);
+    expect(append).toHaveBeenCalledTimes(2);
+    expect([...mirrors.keys()]).toEqual([textarea, input]);
+    expect(layer.children).toHaveLength(2);
+    expect(mirrors.get(textarea).textContent).toBe('hello world\u200b');
+    expect(first.rects[0].left).toBe(22);
+    expect(second.rects[0].left).toBe(20);
+    for (const mirror of mirrors.values()) mirror.remove();
+    expect(layer.children).toHaveLength(0);
   });
 
   test('centres a single-line input and pads for a scrollbar', () => {
@@ -201,7 +231,7 @@ describe('resolveCaret', () => {
   test('hides carets whose field is gone, empty, scrolled away or covered', () => {
     const textarea = document.querySelector('textarea');
     textarea.value = 'hello';
-    vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([]);
+    Range.prototype.getClientRects = () => [];
     expect(resolveCaret(null, layer)).toBeNull();
     expect(resolveCaret(caret({ selector: 'textarea[name="missing"]' }), layer)).toBeNull();
     expect(resolveCaret(caret({ selector: 'select[name="kind"]' }), layer)).toBeNull();

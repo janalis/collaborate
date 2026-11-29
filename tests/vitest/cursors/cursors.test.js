@@ -75,6 +75,9 @@ beforeEach(() => {
     right: 200,
     bottom: 100,
   });
+  // A text control's caret is measured on its copy's text, which jsdom lays out nowhere.
+  Range.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100 });
+  Range.prototype.getClientRects = () => [];
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.stubGlobal('requestAnimationFrame', (callback) =>
     setTimeout(() => {
@@ -97,6 +100,8 @@ beforeEach(() => {
 afterEach(() => {
   instance?.stop();
   instance = null;
+  delete Range.prototype.getBoundingClientRect;
+  delete Range.prototype.getClientRects;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -807,9 +812,7 @@ test('draws peer carets with a selection tint and a fading name flag, independen
   await start();
   const textarea = notes();
   document.elementFromPoint = vi.fn(() => textarea);
-  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([
-    { left: 10, top: 10, width: 30, height: 16, right: 40, bottom: 26 },
-  ]);
+  Range.prototype.getClientRects = vi.fn(() => [{ left: 10, top: 10, width: 30, height: 16, right: 40, bottom: 26 }]);
   receive({ caret });
   await vi.advanceTimersByTimeAsync(20);
   const view = document.querySelector('.collaborate-caret');
@@ -826,7 +829,7 @@ test('draws peer carets with a selection tint and a fading name flag, independen
   receive({ sequence: 3, kind: 'hide', anchor: null, caret: { ...caret, start: 3 } });
   expect(view.classList.contains('collaborate-caret--labelled')).toBe(true);
   expect(document.querySelector('.collaborate-cursor')).toBeNull();
-  Element.prototype.getClientRects.mockReturnValue([]);
+  Range.prototype.getClientRects.mockReturnValue([]);
   receive({ sequence: 4, anchor: null, caret: { ...caret, start: 3, end: 3 } });
   await vi.advanceTimersByTimeAsync(20);
   expect(view.querySelector('.collaborate-caret__selection').children).toHaveLength(0);

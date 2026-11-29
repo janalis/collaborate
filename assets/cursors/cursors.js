@@ -214,6 +214,8 @@ export function initCursors(
   let leave;
   /** @type {number | null | undefined} */
   let animation;
+  /** @type {number | null} */
+  let selecting = null;
   let stopped = false;
   // The server refused the page's grant: nothing is shared until the host enters a place again.
   let denied = false;
@@ -462,11 +464,13 @@ export function initCursors(
   function markFields() {
     /** @type {Map<Element, Peer[]>} */
     const marked = new Map();
+    // Queried once for every peer, and only while one is in a field.
+    /** @type {HTMLFormElement[] | null} */
+    let forms = null;
     for (const peer of peers.values()) {
       if (!peer.field) continue;
-      for (const form of /** @type {NodeListOf<HTMLFormElement>} */ (
-        document.querySelectorAll('form[data-collaborate]')
-      )) {
+      forms ??= [.../** @type {NodeListOf<HTMLFormElement>} */ (document.querySelectorAll('form[data-collaborate]'))];
+      for (const form of forms) {
         const found = form.elements.namedItem(peer.field);
         const control = found instanceof RadioNodeList ? found[0] : found;
         const group = rowOf(control) || control;
@@ -481,10 +485,12 @@ export function initCursors(
         element.removeAttribute('data-peer-focus-label');
       }
     }
-    // Rows and controls, which the HTML forms hold.
+    // Rows and controls, which the HTML forms hold. A frame writes only what changed: the same outline set again
+    // would restyle the page for nothing.
     for (const [group, list] of /** @type {Map<HTMLElement, Peer[]>} */ (marked)) {
-      group.dataset.peerFocus = list[0].color;
-      group.dataset.peerFocusLabel = list.map((peer) => peer.label).join(', ');
+      const label = list.map((peer) => peer.label).join(', ');
+      if (group.dataset.peerFocus !== list[0].color) group.dataset.peerFocus = list[0].color;
+      if (group.dataset.peerFocusLabel !== label) group.dataset.peerFocusLabel = label;
     }
   }
 
@@ -658,15 +664,25 @@ export function initCursors(
     if (!shown) return;
     // Every peer is measured before any is drawn: a write between two reads lays the page out again. A peer that
     // only glides on to where it was going measures nothing.
-    const measured = [...peers.values()].map((peer) => {
+    const pointed = [...peers.values()].map((peer) => {
       const fresh = layout || peer.dirty;
-      const caret = peer.caretView && (layout || peer.caretDirty) ? resolveCaret(peer.caret, layer) : undefined;
       const target = peer.cursor && (fresh || !peer.to ? resolveAnchor(peer.anchor) : peer.to);
       const edge = peer.cursor && fresh ? marks.edgeOf(peer, !!target) : undefined;
       peer.dirty = false;
-      peer.caretDirty = false;
-      return { peer, caret, target, edge };
+      return { peer, target, edge };
     });
+    // Carets come last: the copy of a text control they are measured in is laid out once, for every peer in it,
+    // and goes before the frame writes.
+    /** @type {import('./carets.js').Mirrors} */
+    const mirrors = new Map();
+    const measured = pointed.map((entry) => {
+      const { peer } = entry;
+      const caret =
+        peer.caretView && (layout || peer.caretDirty) ? resolveCaret(peer.caret, layer, mirrors) : undefined;
+      peer.caretDirty = false;
+      return { ...entry, caret };
+    });
+    for (const mirror of mirrors.values()) mirror.remove();
     for (const { peer, caret, target, edge } of measured) {
       // A caret is measured for a peer that shows one.
       if (caret !== undefined) drawCaret(/** @type {CaretView} */ (peer.caretView), caret);
@@ -806,7 +822,13 @@ export function initCursors(
   }
   listen(document, 'scroll', refreshLayout, { capture: true, passive: true });
   listen(window, 'resize', refreshLayout);
-  listen(document, 'selectionchange', updateCaret);
+  // A drag that selects changes the selection on every pointer event: it is read once a frame.
+  listen(document, 'selectionchange', () => {
+    selecting ??= requestAnimationFrame(() => {
+      selecting = null;
+      updateCaret();
+    });
+  });
   listen(document, 'focusin', updateCaret);
   // Focus has not moved on yet while focusout runs.
   listen(document, 'focusout', () => queueMicrotask(updateCaret));
@@ -1052,6 +1074,7 @@ export function initCursors(
     for (const timer of fadeTimers) clearTimeout(timer);
     for (const timer of [sendTimer, touchTimer]) clearTimeout(timer);
     cancelAnimationFrame(/** @type {number} */ (animation));
+    cancelAnimationFrame(/** @type {number} */ (selecting));
     observer.disconnect();
     resizer.disconnect();
     for (const remove of removers) remove();

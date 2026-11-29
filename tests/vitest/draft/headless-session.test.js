@@ -1,4 +1,4 @@
-import { GenerationChanged, HeadlessSession } from '../../../assets/draft/headless-session.js';
+import { GenerationChanged, HeadlessSession, OutOfStep } from '../../../assets/draft/headless-session.js';
 
 const sessions = [];
 beforeEach(() => vi.useFakeTimers());
@@ -46,7 +46,7 @@ test('sends a local edit at once, and replays every interval', async () => {
   const session = open({ request, interval: 500, onStatus });
   await vi.advanceTimersByTimeAsync(0);
   expect(request).toHaveBeenCalledTimes(1);
-  expect(request).toHaveBeenLastCalledWith('replay', { since: 3, digest: 'd0' });
+  expect(request).toHaveBeenLastCalledWith('replay', { since: 3, digest: 'd0', fields: false });
   expect(onStatus).toHaveBeenLastCalledWith('saved');
   session.adapter.transact([{ start: 1, end: 1, text: 'X' }]);
   await vi.advanceTimersByTimeAsync(0);
@@ -148,6 +148,8 @@ test.each([
     'a Discard of the field',
     async () => state({ revision: 4, events: [{ kind: 'discard', field: '', fields: ['source'], revision: 4 }] }),
   ],
+  ['an append too large', () => Promise.reject(Object.assign(new Error('HTTP 413'), { status: 413 }))],
+  ['an invalid event', () => Promise.reject(Object.assign(new Error('HTTP 400'), { status: 400 }))],
 ])('%s stops the session', async (_, answer) => {
   const request = vi.fn(answer);
   const onStatus = vi.fn();
@@ -185,4 +187,68 @@ test('defaults: the field is source, peers are applied as they come, and the sta
   });
   sessions.push(reopened);
   expect(reopened.adapter.value).toBe('x');
+});
+
+test.each([408, 409, 429, 500])('an HTTP %i is retried at the next replay', async (status) => {
+  const request = vi.fn(() => Promise.reject(Object.assign(new Error(`HTTP ${status}`), { status })));
+  const onStatus = vi.fn();
+  const session = open({ request, onStatus, interval: 100 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.stopped).toBe(false);
+  expect(onStatus).toHaveBeenLastCalledWith('offline', expect.objectContaining({ status }));
+  await vi.advanceTimersByTimeAsync(100);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test('a batch the adapter cannot take stops the session at the revision before it', async () => {
+  const gap = { kind: 'operations', field: 'source', version: 5, revision: 4, id: 'b1', operations: [] };
+  const request = vi.fn(async () => state({ revision: 4, events: [gap] }));
+  const onStatus = vi.fn();
+  const session = open({ request, onStatus });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.stopped).toBe(true);
+  expect(session.revision).toBe(3);
+  const [status, error] = onStatus.mock.lastCall;
+  expect(status).toBe('stopped');
+  expect(error).toBeInstanceOf(OutOfStep);
+  expect(error.cause).toBeInstanceOf(Error);
+});
+
+test('a session destroyed while a request is out reports nothing more', async () => {
+  /** @type {((value: unknown) => void)[]} */
+  const answers = [];
+  /** @type {((error: unknown) => void)[]} */
+  const failures = [];
+  const request = vi.fn(
+    () =>
+      new Promise((resolve, fail) => {
+        answers.push(resolve);
+        failures.push(fail);
+      })
+  );
+  const onStatus = vi.fn();
+  const remote = vi.fn((apply) => apply());
+  const session = open({ request, onStatus, remote });
+  await vi.advanceTimersByTimeAsync(0);
+  session.destroy();
+  answers[0](state({ revision: 4, events: [] }));
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(remote).not.toHaveBeenCalled();
+  expect(onStatus).not.toHaveBeenCalled();
+  // An append answered, or a request failed, after the destruction reports nothing either.
+  const second = open({ request, onStatus });
+  await vi.advanceTimersByTimeAsync(0);
+  second.adapter.transact([{ start: 0, end: 0, text: 'Y' }]);
+  answers[1](state());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(request).toHaveBeenLastCalledWith('append', expect.anything());
+  second.destroy();
+  answers[2]({ revision: 4, field: 'source', kind: 'operations', version: 0, operations: [], id: 'x' });
+  await vi.advanceTimersByTimeAsync(0);
+  const third = open({ request, onStatus });
+  await vi.advanceTimersByTimeAsync(0);
+  third.destroy();
+  failures[3](Object.assign(new Error('HTTP 403'), { status: 403 }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onStatus).not.toHaveBeenCalled();
 });

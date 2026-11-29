@@ -4,8 +4,9 @@ import { SourceAdapter } from './source-adapter.js';
 
 /**
  * A host's endpoints for one headless session ({@link https://janalis.github.io/collaborate/guide/headless}):
- * `replay` sends `{since, digest}`, `append` sends `{event}`. Each resolves the JSON the host answers, or null for a
- * 409 conflict, which the next replay resolves; an HTTP failure rejects with an error whose `status` names it.
+ * `replay` sends `{since, digest, fields: false}` (the session follows the events, and needs no snapshot),
+ * `append` sends `{event}`. Each resolves the JSON the host answers, or null for a 409 conflict: an append's waits
+ * for the next replay, a replay's stops the session. An HTTP failure rejects with an error whose `status` names it.
  *
  * @typedef {(action: 'replay' | 'append', payload: Record<string, unknown>) => Promise<any>} HeadlessRequest
  */
@@ -85,12 +86,14 @@ export class HeadlessSession {
     try {
       if (!this.paused) {
         progressed = await this.#step();
+        if (this.stopped) return;
         this.onStatus(this.adapter.hasPending() ? 'saving' : 'saved');
       }
     } catch (error) {
+      // A session destroyed while a request was out reports nothing more.
+      if (this.stopped) return;
       const failure = error instanceof Error ? error : new Error(String(error));
-      const status = /** @type {{ status?: unknown }} */ (failure).status;
-      if (status === 401 || status === 403 || failure instanceof GenerationChanged) this.#stop(failure);
+      if (fatal(failure)) this.#stop(failure);
       else this.onStatus('offline', failure);
     } finally {
       this.running = false;
@@ -103,7 +106,8 @@ export class HeadlessSession {
 
   /** @returns {Promise<boolean>} whether the host stored a batch */
   async #step() {
-    const state = await this.request('replay', { since: this.revision, digest: this.digest });
+    const state = await this.request('replay', { since: this.revision, digest: this.digest, fields: false });
+    if (this.stopped) return false;
     if (!state || state.generation !== this.generation) throw new GenerationChanged();
     this.remote(() => {
       for (const event of state.events) this.#receive(event);
@@ -114,7 +118,7 @@ export class HeadlessSession {
     const event = await this.request('append', {
       event: { kind: 'operations', field: this.field, generation: this.generation, seen: this.revision, ...batch },
     });
-    if (!event) return false;
+    if (this.stopped || !event) return false;
     this.remote(() => this.#receive(event));
     return true;
   }
@@ -124,14 +128,43 @@ export class HeadlessSession {
     if (event.revision <= this.revision) return;
     // A Discard started the field over: its history no longer follows on from the adapter's.
     if (event.kind === 'discard' && event.fields?.includes(this.field)) throw new GenerationChanged();
+    if (event.field === this.field && event.kind === 'operations') {
+      try {
+        this.adapter.receive(event);
+      } catch (error) {
+        // A batch the adapter cannot take (a gap) is never replayed again past its revision: reopen.
+        throw new OutOfStep(error);
+      }
+    }
     this.revision = event.revision;
-    if (event.field === this.field && event.kind === 'operations') this.adapter.receive(event);
   }
 
   /** @param {Error} error */
   #stop(error) {
     this.destroy();
     this.onStatus('stopped', error);
+  }
+}
+
+/**
+ * Whether a failure is the session's end: a refused or expired grant, a history that no longer follows on, or a
+ * request the host refused as it stands (a 4xx other than a timeout, a conflict or a rate limit), which sending
+ * it again would not change.
+ *
+ * @param {Error} failure
+ */
+function fatal(failure) {
+  if (failure instanceof GenerationChanged || failure instanceof OutOfStep) return true;
+  const status = /** @type {{ status?: unknown }} */ (failure).status;
+  return typeof status === 'number' && status >= 400 && status < 500 && ![408, 409, 429].includes(status);
+}
+
+/** The adapter could not take a replayed batch: the session's history no longer follows the journal's. */
+export class OutOfStep extends Error {
+  /** @param {unknown} cause */
+  constructor(cause) {
+    super('Collaborate headless session is out of step with its journal: reopen it.', { cause });
+    this.name = 'OutOfStep';
   }
 }
 

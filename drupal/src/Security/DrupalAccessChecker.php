@@ -5,16 +5,17 @@ declare(strict_types=1);
 namespace Drupal\collaborate\Security;
 
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
+use Janalis\Collaborate\Access\RecordDraftAccessCheckerInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
  * Whether an account may share the draft of an entity form: the `use collaborate` permission, and for a new
  * record the entity's create access to its bundle. An edit form is rendered only to an account its entity's update
- * access admits; the grant, short-lived and bound to the account's roles, carries that decision to the draft
- * requests. The draft's class is `<entity type>:<bundle>` ({@see \Drupal\collaborate\Bridge\DrupalFormContext}).
+ * access admits; every draft request checks that update access again on the record its grant signs, so a headless
+ * session ({@see \Janalis\Collaborate\Draft\HeadlessDraft}) may share one too. The draft's class is
+ * `<entity type>:<bundle>` ({@see \Drupal\collaborate\Bridge\EntityForms}).
  */
-final readonly class DrupalAccessChecker implements DraftAccessCheckerInterface
+final readonly class DrupalAccessChecker implements RecordDraftAccessCheckerInterface
 {
     /** @param string $role the collaboration permission (`collaborate.role`), as every other gate of the module reads it */
     public function __construct(
@@ -36,5 +37,27 @@ final readonly class DrupalAccessChecker implements DraftAccessCheckerInterface
         }
 
         return $this->entities->getAccessControlHandler($type)->createAccess($bundle, $user->account);
+    }
+
+    /** A new record is the bundle's, checked by {@see canEdit()}; an existing one must still be of the bundle its grant
+     * names and give the account update access.
+     */
+    public function canEditRecord(UserInterface $user, string $permission, string $entityClass, ?string $identity): bool
+    {
+        if (self::CREATE === $permission) {
+            return null === $identity;
+        }
+        if (null === $identity || !$user instanceof DrupalUser) {
+            return false;
+        }
+        $parts = explode(':', $entityClass, 2);
+        $type = $parts[0];
+        $bundle = $parts[1] ?? null;
+        if (!$this->entities->hasDefinition($type)) {
+            return false;
+        }
+        $entity = $this->entities->getStorage($type)->load($identity);
+
+        return null !== $entity && $entity->bundle() === $bundle && $entity->access('update', $user->account);
     }
 }

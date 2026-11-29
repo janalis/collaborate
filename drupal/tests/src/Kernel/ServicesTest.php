@@ -14,6 +14,7 @@ use Janalis\Collaborate\Controller\DraftController;
 use Janalis\Collaborate\Controller\HubController;
 use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Draft\FormDraft;
+use Janalis\Collaborate\Draft\HeadlessDraft;
 use Janalis\Collaborate\Hub\Transport\HubTransportInterface;
 use Janalis\Collaborate\Hub\Transport\Mercure\MercureTransport;
 use Janalis\Collaborate\Security\CurrentUserInterface;
@@ -47,6 +48,8 @@ final class ServicesTest extends KernelTestBase
             DraftController::class,
             HubController::class,
             FormDraft::class,
+            // The module's checker admits a record's headless session as it does its form's.
+            HeadlessDraft::class,
             EntityForms::class,
         ] as $id) {
             self::assertTrue($this->container->has($id), $id);

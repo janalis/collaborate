@@ -5,7 +5,9 @@ The bundle registers it as a service on its own `DraftAccess`, `DraftJournal`, c
 clock; a host with a separate policy (another secret or checker) constructs one on its own `DraftAccess`.
 Either way, the checker must implement `RecordDraftAccessCheckerInterface` and check the current user's
 rights to the signed record identity; the default role-only checker cannot authorize headless grants.
-The Drupal module does not open headless sessions: its checker authorizes form drafts only.
+Under Drupal, the module's checker implements it: a headless grant on `<entity type>:<bundle>` and an entity id
+is admitted while the account has update access to that entity. A Drupal module serves the host endpoints
+below with the `HeadlessDraft` service of its container.
 
 The host's authenticated endpoint resolves the resource, captures `$sourceReadStartedAt = microtime(true)`
 before reading its persisted source, then calls

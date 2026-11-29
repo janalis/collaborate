@@ -1,8 +1,9 @@
 // @ts-check
 import { Model, ModelLivePosition } from 'ckeditor5';
 import { OperationBuffer } from '../ckeditor5/operation-buffer.js';
+import { checkRange, orderSplices } from './text-utils.js';
 
-/** @typedef {{start: number, end: number, text: string}} TextSplice */
+/** @typedef {import('./text-utils.js').TextSplice} TextSplice */
 
 /**
  * Shared plain text independent of any DOM control. Offsets are UTF-16; transactions address
@@ -50,33 +51,19 @@ export class TextAdapter extends OperationBuffer {
   }
 
   /**
-   * Validate every splice before mutation. Ranges must not overlap; equal insertion offsets are
-   * rejected so ordering never depends on sort stability. Boundaries cannot split a surrogate pair.
+   * Validate every splice before mutation (see orderSplices); one batch applies them all.
    * @param {TextSplice[]} splices @param {number} [revision]
    */
   transact(splices, revision = this.revision) {
     this.assertActive();
     if (revision !== this.revision) throw new Error('Collaborate stale text revision.');
     const source = this.value;
-    const ordered = [...splices].sort((a, b) => a.start - b.start);
-    let previous = null;
-    for (const splice of ordered) {
-      const { start, end, text } = splice;
-      if (
-        !Number.isInteger(start) ||
-        !Number.isInteger(end) ||
-        start < 0 ||
-        end < start ||
-        end > source.length ||
-        typeof text !== 'string' ||
-        !text.isWellFormed() ||
-        !this.boundary(source, start) ||
-        !this.boundary(source, end) ||
-        (previous && (start < previous.end || start === previous.start))
-      )
-        throw new RangeError('Invalid Collaborate text splice.');
-      previous = splice;
-    }
+    const ordered = orderSplices(
+      splices,
+      source,
+      'Invalid Collaborate text splice.',
+      'Invalid Collaborate text splice.'
+    );
     this.model.change((writer) => {
       for (const { start, end, text } of ordered.reverse()) {
         if (source.slice(start, end) === text) continue;
@@ -96,17 +83,7 @@ export class TextAdapter extends OperationBuffer {
   /** @param {number} start @param {number} end */
   track(start, end) {
     this.assertActive();
-    const source = this.value;
-    if (
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end < start ||
-      end > source.length ||
-      !this.boundary(source, start) ||
-      !this.boundary(source, end)
-    )
-      throw new RangeError('Invalid Collaborate text range.');
+    checkRange(start, end, this.value, 'Invalid Collaborate text range.');
     const from = ModelLivePosition.fromPosition(this.model.createPositionAt(this.paragraph, start));
     const to = ModelLivePosition.fromPosition(this.model.createPositionAt(this.paragraph, end));
     const range = {
@@ -124,16 +101,6 @@ export class TextAdapter extends OperationBuffer {
     };
     this.ranges.add(range);
     return range;
-  }
-
-  /** @param {string} source @param {number} offset */
-  boundary(source, offset) {
-    return !(
-      offset > 0 &&
-      offset < source.length &&
-      /[\uD800-\uDBFF]/.test(source[offset - 1]) &&
-      /[\uDC00-\uDFFF]/.test(source[offset])
-    );
   }
 
   assertActive() {

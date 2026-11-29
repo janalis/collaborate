@@ -1,4 +1,5 @@
 // @ts-check
+import { checkRange, codepoints, hasPairs, orderSplices, sliceCodepoints } from './text-utils.js';
 
 /** @typedef {{run: string, offset: number}} Anchor */
 /** @typedef {{id: string, after: Anchor|null, text: string}} SourceInsert */
@@ -144,7 +145,7 @@ export class SourceAdapter {
 
   /** @param {Projection} projection @param {SourceInsert} insert @returns {Projection|null} */
   place(projection, insert) {
-    const length = this.codepoints(insert.text);
+    const length = codepoints(insert.text);
     /** @type {Span} */
     const run = { run: insert.id, start: 0, end: length, text: insert.text, visible: true };
     const grown = { runs: projection.runs + 1, bytes: projection.bytes + utf8(insert.text) };
@@ -154,10 +155,10 @@ export class SourceAdapter {
     for (const [index, span] of projection.spans.entries()) {
       if (span.run === after.run && span.start <= after.offset && after.offset < span.end) {
         const cut = after.offset + 1 - span.start;
-        const head = { ...span, end: span.start + cut, text: span.visible ? this.slice(span.text, 0, cut) : '' };
+        const head = { ...span, end: span.start + cut, text: span.visible ? sliceCodepoints(span.text, 0, cut) : '' };
         const replacement = [head, run];
         if (head.end < span.end)
-          replacement.push({ ...span, start: head.end, text: span.visible ? this.slice(span.text, cut) : '' });
+          replacement.push({ ...span, start: head.end, text: span.visible ? sliceCodepoints(span.text, cut) : '' });
         at += head.text.length;
         const spans = [...projection.spans];
         spans.splice(index, 1, ...replacement);
@@ -184,7 +185,7 @@ export class SourceAdapter {
       const from = Math.max(span.start, removal.start);
       const to = Math.min(span.end, removal.end);
       const piece = (/** @type {number} */ start, /** @type {number} */ end) =>
-        span.visible ? this.slice(span.text, start - span.start, end - span.start) : '';
+        span.visible ? sliceCodepoints(span.text, start - span.start, end - span.start) : '';
       if (span.start < from) {
         const head = { ...span, end: from, text: piece(span.start, from) };
         spans.push(head);
@@ -249,30 +250,23 @@ export class SourceAdapter {
     this.changed(this.pending.length > 0);
   }
 
-  /** @param {import('./text-adapter.js').TextSplice[]} splices @param {number} [revision] */
+  /** @param {import('./text-utils.js').TextSplice[]} splices @param {number} [revision] */
   transact(splices, revision = this.revision) {
     this.assertActive();
     if (revision !== this.revision) throw new Error('Collaborate stale source revision.');
     this.applySplices(splices, this.layout());
   }
 
-  /** @internal @param {import('./text-adapter.js').TextSplice[]} splices @param {Projection} projection */
+  /** @internal @param {import('./text-utils.js').TextSplice[]} splices @param {Projection} projection */
   applySplices(splices, projection) {
     this.assertActive();
     const text = projection.text;
-    const ordered = [...splices].sort((a, b) => a.start - b.start);
-    let previous = null;
-    for (const splice of ordered) {
-      const { start, end, text: inserted } = splice;
-      this.checkRange(start, end, text);
-      if (
-        typeof inserted !== 'string' ||
-        !inserted.isWellFormed() ||
-        (previous && (start < previous.end || start === previous.start))
-      )
-        throw new RangeError('Invalid Collaborate source splice.');
-      previous = splice;
-    }
+    const ordered = orderSplices(
+      splices,
+      text,
+      'Invalid Collaborate source range.',
+      'Invalid Collaborate source splice.'
+    );
     const id = crypto.randomUUID();
     /** @type {Transaction} */
     const event = { __className: 'SourceTransaction', id, clock: this.clock + 1, inserts: [], deletes: [] };
@@ -289,14 +283,14 @@ export class SourceAdapter {
         if (spanAt < splice.start) {
           after = {
             run: span.run,
-            offset: span.start + this.codepoints(span.text.slice(0, Math.min(splice.start, spanEnd) - spanAt)) - 1,
+            offset: span.start + codepoints(span.text.slice(0, Math.min(splice.start, spanEnd) - spanAt)) - 1,
           };
         }
         const start = Math.max(splice.start, spanAt);
         const end = Math.min(splice.end, spanEnd);
         if (start < end) {
-          const from = span.start + this.codepoints(span.text.slice(0, start - spanAt));
-          const to = from + this.codepoints(span.text.slice(start - spanAt, end - spanAt));
+          const from = span.start + codepoints(span.text.slice(0, start - spanAt));
+          const to = from + codepoints(span.text.slice(start - spanAt, end - spanAt));
           const last = event.deletes.at(-1);
           if (last?.run === span.run && last.end === from) last.end = to;
           else event.deletes.push({ run: span.run, start: from, end: to });
@@ -340,27 +334,6 @@ export class SourceAdapter {
     this.changed(true);
   }
 
-  /** @param {number} start @param {number} end @param {string} text */
-  checkRange(start, end, text) {
-    const boundary = (/** @type {number} */ offset) =>
-      !(
-        offset > 0 &&
-        offset < text.length &&
-        /[\uD800-\uDBFF]/.test(text[offset - 1]) &&
-        /[\uDC00-\uDFFF]/.test(text[offset])
-      );
-    if (
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end < start ||
-      end > text.length ||
-      !boundary(start) ||
-      !boundary(end)
-    )
-      throw new RangeError('Invalid Collaborate source range.');
-  }
-
   /**
    * Immutable visible provenance for composition or another deferred editing gesture. Transactions
    * delete only tokens visible at capture time, preserving peer insertions received in the meantime.
@@ -370,7 +343,7 @@ export class SourceAdapter {
     const projection = this.layout();
     return {
       value: projection.text,
-      /** @param {import('./text-adapter.js').TextSplice[]} splices */
+      /** @param {import('./text-utils.js').TextSplice[]} splices */
       transact: (splices) => this.applySplices(splices, projection),
       /** @param {number} start @param {number} end */
       track: (start, end) => this.trackProjection(start, end, projection),
@@ -385,7 +358,7 @@ export class SourceAdapter {
   /** @internal @param {number} start @param {number} end @param {Projection} projection */
   trackProjection(start, end, projection) {
     this.assertActive();
-    this.checkRange(start, end, projection.text);
+    checkRange(start, end, projection.text, 'Invalid Collaborate source range.');
     const a = this.anchor(start, projection);
     const b = this.anchor(end, projection);
     const source = this;
@@ -409,7 +382,7 @@ export class SourceAdapter {
     let spanAt = 0;
     for (const span of projection.spans) {
       if (span.visible && spanAt <= at && at < spanAt + span.text.length)
-        return { run: span.run, offset: span.start + this.codepoints(span.text.slice(0, at - spanAt)) };
+        return { run: span.run, offset: span.start + codepoints(span.text.slice(0, at - spanAt)) };
       spanAt += span.text.length;
     }
     return null;
@@ -420,21 +393,11 @@ export class SourceAdapter {
     let at = 0;
     for (const span of this.layout().spans) {
       if (anchor?.run === span.run && span.start <= anchor.offset && anchor.offset < span.end) {
-        return at + (span.visible ? this.slice(span.text, 0, anchor.offset - span.start).length : 0);
+        return at + (span.visible ? sliceCodepoints(span.text, 0, anchor.offset - span.start).length : 0);
       }
       at += span.text.length;
     }
     return this.value.length;
-  }
-
-  /** @param {string} text */
-  codepoints(text) {
-    return /[\uD800-\uDBFF]/.test(text) ? Array.from(text).length : text.length;
-  }
-
-  /** @param {string} text @param {number} start @param {number} [end] */
-  slice(text, start, end) {
-    return /[\uD800-\uDBFF]/.test(text) ? Array.from(text).slice(start, end).join('') : text.slice(start, end);
   }
 
   /** Build run spans, never one object per source character. */
@@ -500,7 +463,7 @@ export class SourceAdapter {
       if (visited.has(run.id)) throw new RangeError('Collaborate source anchor cycle.');
       visited.add(run.id);
       // Index a Unicode run once, rather than expanding the whole run for every span.
-      const units = /[\uD800-\uDBFF]/.test(run.text) ? Array.from(run.text) : run.text;
+      const units = hasPairs(run.text) ? Array.from(run.text) : run.text;
       const length = units.length;
       const removals = deleted.get(run.id) || [];
       const points = new Set([0, length, ...(anchors.get(run.id) || [])]);

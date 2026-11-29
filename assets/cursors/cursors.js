@@ -514,10 +514,13 @@ export function initCursors(
   /** @param {{ userId: number }} event */
   const colorOf = (event) => presence.colorOf(event.userId);
 
-  /** @param {{ data: string }} message */
-  function receive(message) {
+  /**
+   * @param {{ data: string }} message
+   * @param {unknown} [data] the message, as the hub parsed it
+   */
+  function receive(message, data = message.data) {
     if (entering) return;
-    const event = peerEvent(message.data, { colors, kinds, since: serverTime - expiry });
+    const event = peerEvent(data, { colors, kinds, since: serverTime - expiry });
     if (!event || event.userId === userId) return;
     serverTime = Math.max(serverTime, event.timestamp);
     const versionKey = `${event.userId}:${event.clientId}`;

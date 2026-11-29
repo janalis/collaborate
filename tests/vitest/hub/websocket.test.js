@@ -162,11 +162,12 @@ test('hands notices to the reader, and keeps the hub answers and binary frames f
   socket().frame('null');
   socket().frame({ hub: 'subscribed', id: 1 });
   socket().onmessage({ data: new ArrayBuffer(2) });
+  // A frame parsed once goes on with its value: the hub reads no frame twice.
   expect(options.onmessage.mock.calls.map(([message]) => message)).toEqual([
-    { data: '{"channel":"cursors","kind":"move"}' },
+    { data: '{"channel":"cursors","kind":"move"}', json: { channel: 'cursors', kind: 'move' } },
     { data: 'not json' },
-    { data: '[1]' },
-    { data: 'null' },
+    { data: '[1]', json: [1] },
+    { data: 'null', json: null },
   ]);
 });
 

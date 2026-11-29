@@ -135,6 +135,17 @@ test('initializes once and subscribes using scoped authorization without loading
   });
 });
 
+test('draws the event the hub parsed, without reading its message again', async () => {
+  await start();
+  const parse = vi.spyOn(JSON, 'parse');
+  instance.receive({ data: 'unread' }, event({ label: 'Parsed' }));
+  expect(parse).not.toHaveBeenCalled();
+  parse.mockRestore();
+  expect(document.querySelector('.collaborate-cursor').textContent).toBe('Parsed');
+  instance.receive({ data: 'unread' }, { ...event(), userId: 'two' });
+  expect(document.querySelectorAll('.collaborate-cursor')).toHaveLength(1);
+});
+
 test('renders safe labelled platform cursors, ignores self, and smooths subsequent motion', async () => {
   await start();
   receive({ userId: 1 });

@@ -18,7 +18,8 @@ export function layerConfig(layer) {
 
 /**
  * A transport's source: subscribes to `url` and delivers its notices until `signal` aborts (it then resolves),
- * rejecting when the stream fails. `onopen` runs once the stream is open, with a handle that renews the
+ * rejecting when the stream fails. A notice whose transport parsed it already carries the value as `json`.
+ * `onopen` runs once the stream is open, with a handle that renews the
  * subscription in place when the transport can (the WebSocket hub can, a Mercure stream cannot). A rejection
  * may name the close code that ended the stream as `code`.
  *
@@ -33,7 +34,7 @@ export function layerConfig(layer) {
  *   topics: string[],
  *   fetch: typeof fetch,
  *   onopen: (handle?: SourceHandle) => void,
- *   onmessage: (message: { data: string }) => void,
+ *   onmessage: (message: { data: string, json?: unknown }) => void,
  * }} SourceOptions
  * @typedef {(url: string, options: SourceOptions) => Promise<void>} Source
  * @typedef {Record<string, () => Promise<Source>>} Sources
@@ -405,14 +406,16 @@ export class CollaborateHub {
     }
   }
 
-  /** @param {{ data: string }} message */
+  /** @param {{ data: string, json?: unknown }} message */
   route(message) {
-    let data;
-    try {
-      data = JSON.parse(message.data);
-    } catch {
-      return;
-    }
+    /** @type {any} */
+    let data = message.json;
+    if (!('json' in message))
+      try {
+        data = JSON.parse(message.data);
+      } catch {
+        return;
+      }
     for (const member of this.members) {
       // A notice naming several drafts names none: every draft session hears it.
       if (member.channel === data?.channel && (!data.draft || data.draft === member.draft))

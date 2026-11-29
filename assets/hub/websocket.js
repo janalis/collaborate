@@ -50,7 +50,7 @@ const failure = (message, code = undefined) => Object.assign(new Error(message),
  *   signal: AbortSignal,
  *   token: string,
  *   onopen: (handle: WebSocketHandle) => void,
- *   onmessage: (message: { data: string }) => void,
+ *   onmessage: (message: { data: string, json?: unknown }) => void,
  *   WebSocket?: typeof WebSocket,
  * }} options
  * @returns {Promise<void>}
@@ -168,13 +168,16 @@ export function websocketSource(url, { signal, token, onopen, onmessage, WebSock
     socket.onmessage = (event) => {
       if (typeof event.data !== 'string') return;
       let data = null;
+      let parsed = false;
       try {
         data = JSON.parse(event.data);
+        parsed = true;
       } catch {
         // Not the hub's: the notice's reader decides.
       }
       if (data && typeof data === 'object' && !Array.isArray(data) && 'hub' in data) answer(data);
-      else if (opened) onmessage({ data: event.data });
+      // The notice goes on parsed: the frame is not read again on its way to its member.
+      else if (opened) onmessage(parsed ? { data: event.data, json: data } : { data: event.data });
     };
     socket.onclose = (event) => finish(failure('Collaborate hub stream closed.', event.code));
   });

@@ -91,6 +91,15 @@ test('routes each message to the members of its channel, a draft message to its 
   send({ channel: 'draft', kind: 'record' });
   streams[0].options.onmessage({ data: 'not json' });
   send(null);
+  // A notice the transport parsed already is not parsed again.
+  const parse = vi.spyOn(JSON, 'parse');
+  streams[0].options.onmessage({ data: 'unread', json: { channel: 'cursors', kind: 'hide' } });
+  streams[0].options.onmessage({ data: 'null', json: null });
+  expect(parse).not.toHaveBeenCalled();
+  parse.mockRestore();
+  expect(cursors.receive.mock.calls[1][1]).toEqual({ channel: 'cursors', kind: 'hide' });
+  cursors.receive.mockClear();
+  send({ channel: 'cursors', kind: 'move' });
   expect(cursors.receive).toHaveBeenCalledOnce();
   expect(cursors.receive.mock.calls[0][1]).toEqual({ channel: 'cursors', kind: 'move' });
   expect(first.receive.mock.calls.map(([, data]) => data.kind)).toEqual(['append', 'record']);

@@ -163,10 +163,14 @@ describe('resolveCaret', () => {
     expect(resolveCaret(caret({ start: 50, end: 50 }), layer).rects).toEqual([]);
     expect(resolveCaret(caret({ start: 5, end: 2 }), layer).bar.x).toBe(30);
     // The caret is the focus, where the selection ends: past the value, the copy has a character to measure.
+    // The character before it tells a soft wrap.
     expect(mirrorStyles.map(({ at }) => at)).toEqual([
       [5, 6],
+      [4, 5],
       [11, 12],
+      [10, 11],
       [2, 3],
+      [1, 2],
     ]);
     expect(layer.children).toHaveLength(0);
   });
@@ -192,6 +196,23 @@ describe('resolveCaret', () => {
     expect(second.rects[0].left).toBe(20);
     for (const mirror of mirrors.values()) mirror.remove();
     expect(layer.children).toHaveLength(0);
+  });
+
+  test('draws a caret at a soft wrap after the character before it, at the end of its line', () => {
+    const textarea = document.querySelector('textarea');
+    textarea.value = 'abc def\nghi';
+    // "def" opens the second visual line; the line break opens the third.
+    Range.prototype.getBoundingClientRect = function () {
+      const at = this.startOffset;
+      if (at < 4) return box(20 + 8 * at, 25, 8, 16);
+      if (at < 8) return box(20 + 8 * (at - 4), 41, 8, 16);
+      return box(20 + 8 * (at - 8), 57, 8, 16);
+    };
+    // After the space ending the first line, where the engine draws it.
+    expect(resolveCaret(caret({ start: 4, end: 4 }), layer).bar).toEqual({ x: 52, y: 25, height: 16 });
+    // Within a line, and after a hard break, the character after the caret places it.
+    expect(resolveCaret(caret({ start: 5, end: 5 }), layer).bar).toEqual({ x: 28, y: 41, height: 16 });
+    expect(resolveCaret(caret({ start: 8, end: 8 }), layer).bar).toEqual({ x: 20, y: 57, height: 16 });
   });
 
   test('measures a marker where the character after the caret has no box, and puts the copy back', () => {
@@ -227,7 +248,7 @@ describe('resolveCaret', () => {
     expect(mirrorStyles[0].whiteSpace).toBe('pre');
     Object.defineProperty(input, 'clientHeight', { value: 0 });
     resolveCaret(caret({ selector: 'input[name="title"]', start: 1, end: 1 }), layer);
-    expect(mirrorStyles[1].lineHeight).not.toBe('30px');
+    expect(mirrorStyles[2].lineHeight).not.toBe('30px');
   });
 
   test('measures an editable range and falls back to the line box of an empty block', () => {

@@ -242,7 +242,7 @@ function mirrorOf(field, layer, mirrors) {
  * @param {number} to
  * @param {number} focus
  * @param {Mirrors} [mirrors]
- * @returns {{ rects: DOMRect[], bar: DOMRect }}
+ * @returns {{ rects: DOMRect[], bar: { left: number, top: number, height: number } }}
  */
 function controlRanges(field, layer, from, to, focus, mirrors) {
   const text = mirrorOf(field, layer, mirrors);
@@ -253,7 +253,17 @@ function controlRanges(field, layer, from, to, focus, mirrors) {
   // The character after the caret: its box starts where the caret stands.
   range.setStart(text, focus);
   range.setEnd(text, focus + 1);
+  /** @type {{ left: number, top: number, height: number }} */
   let bar = range.getBoundingClientRect();
+  // At a soft wrap the character after the caret opens the next line, where the engine draws no caret: it draws
+  // it after the character before, at the end of the line the caret ends.
+  if (focus > 0 && text.data[focus - 1] !== '\n' && bar.height) {
+    range.setStart(text, focus - 1);
+    range.setEnd(text, focus);
+    const before = range.getBoundingClientRect();
+    if (before.height && before.top + before.height / 2 < bar.top)
+      bar = { left: before.right, top: before.top, height: before.height };
+  }
   if (!bar.height) {
     // An engine may give a lone line break no box: a zero-width marker at the caret has one. The copy's text is
     // put back whole for the other carets of the frame.

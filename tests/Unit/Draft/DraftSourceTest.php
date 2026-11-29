@@ -568,6 +568,39 @@ final class DraftSourceTest extends TestCase
         ])], 1);
     }
 
+    public function testExtendReadsTheHistoryOnlyToRebuild(): void
+    {
+        $base = $this->indexed();
+        $reads = new \ArrayObject();
+        $history = static function () use ($reads, $base): array {
+            $reads->append(true);
+
+            return $base['events'];
+        };
+        $placed = new DraftSource()->extend(
+            'ab',
+            $history,
+            [$this->insert(self::B, 'Y', null, 2)],
+            1,
+            $base['index'],
+            $base['text'],
+        );
+        self::assertCount(0, $reads);
+        self::assertSame('YaXb', $placed['text']);
+        self::assertArrayNotHasKey('events', $placed);
+        $rebuilt = new DraftSource()->extend(
+            'ab',
+            $history,
+            [$this->toggle(self::B, self::A, false, 2)],
+            1,
+            $base['index'],
+            $base['text'],
+        );
+        self::assertCount(1, $reads);
+        self::assertSame('ab', $rebuilt['text']);
+        self::assertSame(2, $rebuilt['index']['count']);
+    }
+
     public function testIndexedAppendCarriesTheStoredTextForward(): void
     {
         $base = $this->indexed();

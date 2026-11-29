@@ -245,6 +245,31 @@ final class JournalStore
         return [$events, $rebasedFrom];
     }
 
+    /** The operations of a source field, in journal order: its batches hold every one since it last started over
+     * (a Discard, a compaction or a schema change deletes them with the field's history).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function sourceEvents(string $id, string $field): array
+    {
+        /** @var list<array{revision: int|numeric-string, payload: string}> $rows */
+        $rows = $this->db()->fetchAllAssociative('SELECT revision, payload FROM collaborate_draft_event WHERE draft_id = ? AND field = ?', [
+            $id,
+            $field,
+        ]);
+        // As events() does: MySQL can filesort JSON payloads even when the revision index could supply the order.
+        // Numeric strings, as some drivers return the column, compare as numbers.
+        usort($rows, static fn(array $a, array $b): int => $a['revision'] <=> $b['revision']);
+        $events = [];
+        foreach ($rows as $row) {
+            /** @var array{operations?: list<array<string, mixed>>} $batch */
+            $batch = json_decode($row['payload'], true, flags: \JSON_THROW_ON_ERROR);
+            array_push($events, ...$batch['operations'] ?? []);
+        }
+
+        return $events;
+    }
+
     /** @return list<string> the fields the journal holds batches of */
     public function journalledFields(string $id): array
     {

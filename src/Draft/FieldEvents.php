@@ -25,14 +25,21 @@ final readonly class FieldEvents
      * @param array<string, mixed> $event
      * @param int $version the field's model version the event follows on from
      * @param int|null $maxTextBytes the largest text a `text` or `source` field may hold
+     * @param \Closure(): list<array<string, mixed>> $history a source field's stored operations, read only when needed
      *
      * @return array<string, mixed> the payload the journal stores and replays
      */
-    public function apply(array &$state, array $event, int $version, int $userId, ?int $maxTextBytes): array
-    {
+    public function apply(
+        array &$state,
+        array $event,
+        int $version,
+        int $userId,
+        ?int $maxTextBytes,
+        \Closure $history,
+    ): array {
         $kind = \is_string($event['kind'] ?? null) ? $event['kind'] : '';
         if ('operations' === $kind && FieldType::SOURCE === $state['type']) {
-            return $this->source($state, $event, $version, $userId, $maxTextBytes);
+            return $this->source($state, $event, $version, $userId, $maxTextBytes, $history);
         }
         if ('operations' === $kind && \in_array($state['type'], [FieldType::TEXT, FieldType::RICH], true)) {
             return $this->text($state, $event, $version, $maxTextBytes);
@@ -52,26 +59,31 @@ final readonly class FieldEvents
      * @param Field $state
      * @param array<string, mixed> $event
      *
+     * @param \Closure(): list<array<string, mixed>> $history
+     *
      * @return array<string, mixed>
      */
-    private function source(array &$state, array $event, int $version, int $userId, ?int $maxTextBytes): array
-    {
+    private function source(
+        array &$state,
+        array $event,
+        int $version,
+        int $userId,
+        ?int $maxTextBytes,
+        \Closure $history,
+    ): array {
         $operations = $this->validator->operations($event['operations'] ?? null, $version);
         // @infection-ignore-all: without the stored text DraftSource rebuilds, which renders the same text (DraftSourceTest pins the indexed path).
         $rendered = \is_string($state['value']) ? $state['value'] : null;
-        $result = $this->source->apply(
-            (string) $state['initial'],
-            $state['sourceEvents'] ?? [],
-            $operations,
-            $userId,
-            $state['sourceIndex'] ?? null,
-            $rendered,
-        );
+        // A source field's version counts its operations: an index of another count is of another history.
+        $stored = $state['sourceIndex'] ?? null;
+        $index = null !== $stored && ($stored['count'] ?? null) === $version ? $stored : null;
+        $result = $this->source->extend((string) $state['initial'], $history, $operations, $userId, $index, $rendered);
         if (\strlen($result['text']) > min($maxTextBytes ?? DraftSource::MAX_BYTES, DraftSource::MAX_BYTES)) {
             throw new DraftTooLargeException('Collaborate source exceeds its source limit.');
         }
         $state['value'] = $result['text'];
-        $state['sourceEvents'] = $result['events'];
+        // The field's batches hold its operations: a row written before they did loses its copy.
+        unset($state['sourceEvents']);
         $state['sourceIndex'] = $result['index'];
         $state['version'] = $version + \count($operations);
 

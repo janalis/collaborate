@@ -258,6 +258,7 @@ class DraftJournal implements ResetInterface
             new FieldDefinitions($allowed),
             $since,
             $requestedAt,
+            $digest,
         ));
         if ($digest === $view['digest']) {
             $view['fields'] = [];
@@ -363,7 +364,14 @@ class DraftJournal implements ResetInterface
             if ($event['version'] !== $version) {
                 throw new DraftConflictException('Collaborate model revision changed.');
             }
-            $payload = $this->events->apply($state, $event, $version, $userId, $maxTextBytes);
+            $payload = $this->events->apply(
+                $state,
+                $event,
+                $version,
+                $userId,
+                $maxTextBytes,
+                fn(): array => $this->store->sourceEvents($id, $field),
+            );
             $clean = $draft['savedRevision'] === $draft['revision'];
             /** @var Batch $accepted */
             $accepted = $payload
@@ -800,9 +808,21 @@ class DraftJournal implements ResetInterface
      *
      * @return View
      */
-    private function visible(array $draft, FieldDefinitions $allowed, int $since, float $requestedAt = 0.0): array
-    {
-        return DraftView::of($draft, $allowed, $this->store->events($draft['id'], $since), $requestedAt);
+    private function visible(
+        array $draft,
+        FieldDefinitions $allowed,
+        int $since,
+        float $requestedAt = 0.0,
+        ?string $digest = null,
+    ): array {
+        return DraftView::of(
+            $draft,
+            $allowed,
+            $this->store->events($draft['id'], $since),
+            $requestedAt,
+            fn(string $field): array => $this->store->sourceEvents($draft['id'], $field),
+            $digest,
+        );
     }
 
     /** The identifier of a batch the journal writes itself. */

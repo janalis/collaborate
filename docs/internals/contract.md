@@ -18,8 +18,10 @@ keeps the shared source or replaces its provenance with the persisted source.
 `Draft\DraftSource` validates and renders the `source` event protocol. The journal
 keeps the index it returns in the field state as `sourceIndex` (the runs' pieces in
 document order), so a transaction that follows on from the latest clock is placed
-without replaying the history; toggles and concurrent transactions rebuild it. Replays
-never ship `sourceIndex`: pages rebuild their projection from `sourceEvents`. The browser
+without replaying the history; toggles and concurrent transactions rebuild it from the
+field's batches, which hold every operation: the field row keeps no copy. Replays never
+ship `sourceIndex`, and read `sourceEvents` from the batches only for a page whose digest
+differs (the digest names the history by its last operation). The browser
 imports `SourceAdapter` from `@janalis/collaborate/draft/source-adapter.js` for
 run-provenance transactions, tracked ranges, captured edits and selective undo.
 Native form fields keep their `text` protocol through the extracted

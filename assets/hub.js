@@ -107,6 +107,8 @@ export class CollaborateHub {
      *   renew: (token: string, signal?: AbortSignal) => Promise<void>,
      *   send?: (message: object) => boolean,
      *   cursorEvents?: boolean,
+     *   token: string,
+     *   at: number,
      * } | null}
      */
     this.live = null;
@@ -115,7 +117,7 @@ export class CollaborateHub {
     // Browsers keep a socket's pings to themselves: a renewal is how the page learns a socket still answers,
     // checked when the device comes back online and when the page shows again.
     const probe = () => {
-      if (this.live && !document.hidden) this.reconnect();
+      if (this.live && !document.hidden) this.#probe(this.live);
     };
     window.addEventListener('online', probe);
     document.addEventListener('visibilitychange', probe);
@@ -139,6 +141,8 @@ export class CollaborateHub {
 
   close() {
     clearTimeout(this.joining);
+    this.asking = false;
+    this.stale = false;
     clearTimeout(this.renewTimer);
     clearTimeout(this.retryTimer);
     this.controller?.abort();
@@ -148,10 +152,34 @@ export class CollaborateHub {
     this.lost = false;
   }
 
-  // Modules of one page join on the same task: they share the next connection.
+  // Modules of one page join on the same task: they share the next connection. Those that join while its
+  // session is asked share the one asked once it answers, rather than each cancelling the one before.
   reconnect() {
     clearTimeout(this.joining);
-    this.joining = setTimeout(() => this.connect(), 0);
+    if (this.asking) this.stale = true;
+    else this.joining = setTimeout(() => this.connect(), 0);
+  }
+
+  /**
+   * The socket's token, while still fresh, is offered to it again: its answer tells the socket still stands, and
+   * no session is asked for it. A socket that does not answer is replaced; an older token, a session renews.
+   *
+   * @param {NonNullable<CollaborateHub['live']>} live
+   */
+  #probe(live) {
+    if (Date.now() - live.at >= (layerConfig(this.layer).renew ?? 240_000)) {
+      this.reconnect();
+      return;
+    }
+    live.renew(live.token).catch(() =>
+      // A socket that closed meanwhile is retried as any stream lost, once its loss is told; one that went
+      // silent, or refused the token, is replaced. A newer connection under way answers for the members.
+      setTimeout(() => {
+        if (this.live !== live || this.controller !== live.attempt.controller) return;
+        this.live = null;
+        this.connect();
+      }, 0)
+    );
   }
 
   /**
@@ -172,6 +200,8 @@ export class CollaborateHub {
     const controller = new AbortController();
     this.controller = controller;
     const { signal } = controller;
+    // A member joining or leaving from here on asks again once this session answers.
+    this.stale = false;
     const members = [...this.members];
     const drafts = members.filter((member) => member.channel === 'draft');
     /** @type {Attempt} */
@@ -185,7 +215,7 @@ export class CollaborateHub {
     try {
       // The layer always names its session URL.
       const url = /** @type {string} */ (this.layer.dataset.sessionUrl);
-      const response = await postJson(this.fetcher, url, this.layer.dataset.csrf, {
+      const asked = postJson(this.fetcher, url, this.layer.dataset.csrf, {
         grant: this.layer.dataset.grant,
         updates: members.some((member) => member.channel === 'updates'),
         // The user's own notifications topic is granted to a page that asks for it alone.
@@ -193,7 +223,16 @@ export class CollaborateHub {
         // A draft session always signs its topic.
         drafts: drafts.map((member) => /** @type {NonNullable<Member['grant']>} */ (member.grant)(full)),
       });
+      this.asking = true;
+      const response = await asked.finally(() => {
+        if (this.controller === controller) this.asking = false;
+      });
       if (signal.aborted) return;
+      // The members changed while it was asked: the session of those there now is asked at once.
+      if (this.stale) {
+        this.connect(full);
+        return;
+      }
       if (isDenied(response) || response.status === 404) {
         // A page grant past its hours, or a CSRF token a new session replaced, renews once from the page.
         if (!this.renewed) {
@@ -228,6 +267,8 @@ export class CollaborateHub {
       // A server from before the WebSocket hub names no transport: Mercure was its only one.
       transport = session.transport ?? 'mercure';
       this.transport = transport;
+      // When the token was issued: a probe offers it again to the socket subscribed with it while it is fresh.
+      const at = Date.now();
       // A page grant outlives the stream's token: the session is asked again before the token expires.
       this.renewTimer = setTimeout(() => this.connect(), layerConfig(this.layer).renew ?? 240_000);
       const live = this.live;
@@ -245,6 +286,7 @@ export class CollaborateHub {
           // The open stream is this connection's own again: its loss is retried as any other.
           this.controller = live.attempt.controller;
           live.attempt.members = members;
+          Object.assign(live, { token: session.token, at });
           this.#opened(live.attempt, session);
           return;
         } catch {
@@ -262,7 +304,7 @@ export class CollaborateHub {
         onopen: (handle) => {
           opened = true;
           this.live = handle?.renew
-            ? { attempt, transport, url: handle.url, renew: handle.renew, send: handle.send }
+            ? { attempt, transport, url: handle.url, renew: handle.renew, send: handle.send, token: session.token, at }
             : null;
           this.#opened(attempt, session);
         },
@@ -270,6 +312,11 @@ export class CollaborateHub {
       });
     } catch (error) {
       if (signal.aborted) return;
+      // A session that failed while the members changed is asked again at once, for those there now.
+      if (this.stale && this.controller === controller) {
+        this.connect(full);
+        return;
+      }
       if (this.live?.attempt === attempt) this.live = null;
       const streamed = this.streaming === controller;
       if (streamed) this.streaming = null;

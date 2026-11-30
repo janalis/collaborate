@@ -21,7 +21,8 @@ renders, in `collaborate_draft_source_index`, as of one of the field's batches: 
 catches it up from the batches after that one and places a transaction that follows on
 from the latest clock without replaying the history; toggles and concurrent transactions
 rebuild it from the field's batches, which hold every operation. The index is stored again
-after a rebuild and once it falls 32 operations behind; a Discard, a compaction or a
+after a rebuild and once it falls 4 operations behind, packed in lists of strings and
+integers (`DraftSource::pack()`); a Discard, a compaction or a
 schema change deletes it with the batches. The field row keeps the text, the version and
 the last operation's id (`sourceHead`), no copy of the history. Replays never ship the
 index or `sourceHead`, and read `sourceEvents` from the batches only for a page whose

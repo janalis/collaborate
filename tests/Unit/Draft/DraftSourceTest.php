@@ -603,6 +603,49 @@ final class DraftSourceTest extends TestCase
         self::assertTrue($rebuilt['rebuilt']);
     }
 
+    public function testAPackedIndexKeepsItsOrderInListsAndUnpacksAsItWas(): void
+    {
+        $base = $this->indexed();
+        $result = new DraftSource()->apply(
+            'ab',
+            $base['events'],
+            [
+                $this->insert('1234567890123456', 'Y', ['run' => self::A . ':0', 'offset' => 0], 2),
+                [
+                    '__className' => 'SourceTransaction',
+                    'id' => self::C,
+                    'clock' => 3,
+                    'inserts' => [],
+                    'deletes' => [['run' => 'initial', 'start' => 0, 'end' => 1]],
+                ],
+            ],
+            1,
+        );
+        $packed = DraftSource::pack($result['index']);
+        self::assertSame(['initial', self::A . ':0', '1234567890123456:0'], $packed['runs']);
+        self::assertSame([2, 1, 1], $packed['lengths']);
+        self::assertSame([self::A, '1234567890123456', self::C], $packed['ids']);
+        self::assertSame([0, 0, 1, 0, 1, 0, 1, 1, 2, 0, 1, 1, 0, 1, 2, 1], $packed['pieces']);
+        self::assertSame($result['index'], DraftSource::unpack($packed));
+        // A JSON column keeps lists as they are.
+        /** @var array<string, mixed> $stored */
+        $stored = json_decode(json_encode($packed, \JSON_THROW_ON_ERROR), true, flags: \JSON_THROW_ON_ERROR);
+        self::assertSame($result['index'], DraftSource::unpack($stored));
+        self::assertNull(DraftSource::unpack(['v' => 1] + $packed));
+        self::assertNull(DraftSource::unpack([]));
+        // An index whose lists do not match is rebuilt as one of another version is.
+        foreach ([
+            'runs' => ['runs' => null],
+            'lengths' => ['lengths' => null],
+            'lengths of other runs' => ['lengths' => [2, 1]],
+            'ids' => ['ids' => null],
+            'pieces' => ['pieces' => null],
+            'a partial piece' => ['pieces' => [0, 0, 1]],
+        ] as $case => $change) {
+            self::assertNull(DraftSource::unpack($change + $packed), $case);
+        }
+    }
+
     public function testExtendCatchesAnIndexUpWithTheStoredEventsAfterIt(): void
     {
         $base = $this->indexed();

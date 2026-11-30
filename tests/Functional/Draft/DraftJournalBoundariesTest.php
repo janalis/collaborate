@@ -1812,6 +1812,8 @@ final class DraftJournalBoundariesTest extends TestCase
         );
         self::assertArrayNotHasKey('sourceIndex', $state);
         self::assertArrayNotHasKey('sourceHead', $state);
+        self::assertArrayNotHasKey('sourceClock', $state);
+        self::assertSame(3, $stored['sourceClock'] ?? null);
     }
 
     public function testAReplayOfAnUnchangedSourceReadsNoHistory(): void
@@ -2065,6 +2067,88 @@ final class DraftJournalBoundariesTest extends TestCase
         $index = $this->storedIndex('source-undo');
         self::assertSame([3, '0'], [$index['operations'], $index['text']]);
         self::assertSame('0', $this->storedField('source-undo', 'source')['value'] ?? null);
+    }
+
+    public function testAConcurrentEditOfAnOlderClockReadsTheHistoryAndNoIndex(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-older', $fields);
+        $this->journal->append('source-older', $fields, $this->typed(0), 1, 'Alice');
+        $this->journal->append(
+            'source-older',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $this->db->queries = [];
+        // Bob typed after the first run without having seen the second: his clock is the second's.
+        $this->journal->append(
+            'source-older',
+            $fields,
+            $this->event([
+                'id' => '0000000e-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'source',
+                'version' => 2,
+                'operations' => [[
+                    '__className' => 'SourceTransaction',
+                    'id' => '0000000e-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                    'clock' => 2,
+                    'baseVersion' => 2,
+                    'inserts' => [[
+                        'id' => '0000000e-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0',
+                        'text' => 'b',
+                        'after' => ['run' => '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0', 'offset' => 0],
+                    ]],
+                    'deletes' => [],
+                ]],
+            ]),
+            2,
+            'Bob',
+        );
+        self::assertSame(
+            [],
+            array_values(array_filter($this->db->queries, static fn(string $query): bool => str_starts_with(
+                $query,
+                'SELECT state FROM collaborate_draft_source_index',
+            ))),
+        );
+        $stored = $this->storedField('source-older', 'source');
+        self::assertSame(['01b', 2], [$stored['value'] ?? null, $stored['sourceClock'] ?? null]);
+        // The next transaction of the latest clock is placed into the index the rebuild stored.
+        $this->journal->append(
+            'source-older',
+            $fields,
+            $this->event([
+                'id' => '0000000f-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'source',
+                'version' => 3,
+                'operations' => [[
+                    '__className' => 'SourceTransaction',
+                    'id' => '0000000f-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                    'clock' => 3,
+                    'baseVersion' => 3,
+                    'inserts' => [[
+                        'id' => '0000000f-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0',
+                        'text' => 'c',
+                        'after' => ['run' => '0000000e-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0', 'offset' => 0],
+                    ]],
+                    'deletes' => [],
+                ]],
+            ]),
+            2,
+            'Bob',
+        );
+        self::assertSame(1, \count(array_filter($this->db->queries, static fn(string $query): bool => str_starts_with(
+            $query,
+            'SELECT state FROM collaborate_draft_source_index',
+        ))));
+        self::assertSame(
+            1,
+            (int) $this->db->fetchOne('SELECT COUNT(*) FROM collaborate_draft_source_index WHERE draft_id = ?', [
+                'source-older',
+            ]),
+        );
     }
 
     public function testAnIndexOfAnEarlierVersionIsRebuilt(): void

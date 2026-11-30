@@ -40,14 +40,14 @@ final class DraftView
         // The index is the journal's own; pages rebuild their projection from the operations.
         $tagged = array_map(static function (array $field): array {
             $tag = self::historyTag($field);
-            unset($field['sourceEvents'], $field['sourceHead']);
+            unset($field['sourceEvents'], $field['sourceHead'], $field['sourceClock']);
 
             return null === $tag ? $field : $field + ['sourceHistory' => $tag];
         }, $fields);
         $hash = hash('xxh128', json_encode(DraftValues::canonical($tagged), \JSON_THROW_ON_ERROR));
         foreach ($fields as $name => &$field) {
             $events = $field['sourceEvents'] ?? null;
-            unset($field['sourceEvents'], $field['sourceHead']);
+            unset($field['sourceEvents'], $field['sourceHead'], $field['sourceClock']);
             if (FieldType::SOURCE === $field['type'] && null !== $field['version'] && $hash !== $digest) {
                 // A numeric name comes back from its row as an integer key.
                 $events ??= null === $history ? [] : $history("{$name}");

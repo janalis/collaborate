@@ -84,10 +84,18 @@ final readonly class FieldEvents
         $operations = $this->validator->operations($event['operations'] ?? null, $version);
         // A source field's version counts its operations: the stored index and the batches after it make up the
         // history only when they count as many, and the field's own batches outlive no Discard or compaction.
-        // Only transactions are placed into the index: an undo reads the history whole, and no index first.
+        // Only transactions that follow on from the latest clock are placed into the index: an undo, or a concurrent
+        // edit of an older clock, reads the history whole, and no index first.
+        // @infection-ignore-all: a row without the clock has no index yet, or one written by 0.7.1, whose next transaction
+        // has a clock past 1: a default from -1 to 1 reads the index alike, or reads none where there is none.
+        $latest = $state['sourceClock'] ?? 0;
         $placed = [] === array_filter(
             $operations,
-            static fn(array $operation): bool => 'SourceTransaction' !== ($operation['__className'] ?? null),
+            static fn(array $operation): bool => (
+                'SourceTransaction' !== ($operation['__className'] ?? null)
+                || !\is_int($operation['clock'] ?? null)
+                || $operation['clock'] <= $latest
+            ),
         );
         $stored = $placed ? $history->index() : null;
         $index = null === $stored ? null : DraftSource::unpack($stored['index']);
@@ -115,6 +123,7 @@ final readonly class FieldEvents
         unset($state['sourceEvents']);
         // An id of digits alone comes back from the index's keys as an integer.
         $state['sourceHead'] = (string) array_key_last($result['index']['ids']);
+        $state['sourceClock'] = $result['index']['clock'];
         $state['version'] = $version + \count($operations);
         // The index of a whole new reading is stored at once: until then, every append would read the history again.
         // @infection-ignore-all: without a stored index the history is read whole, so its count of 0 is never compared.

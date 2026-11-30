@@ -5,18 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.6.2] - 2026-11-26
-
 ### Added
 
-- Headless collaborative source sessions for custom editors, with record-scoped
-  authorization, compact grants and exact-revision save checkpoints.
-- Public native text and source adapters. Source transactions preserve peer
-  insertions through selective undo, track ranges and capture composition edits.
-- Separate source request and journal limits for large documents, without
-  increasing ordinary form limits, plus a two-view host integration example.
-- Explicit headless reconciliation of external storage changes, with storage-read
-  timestamps and digest-based replay to omit unchanged source snapshots.
 - `HeadlessDraft` is a service of the bundle, and `HeadlessSession`
   (`draft/headless-session.js`) runs a headless source's replay and append loop
   against the host's endpoints.
@@ -33,18 +23,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   history, which its journal batches hold, and the index has a table of its own
   (`collaborate_draft_source_index`), stored again every 32 operations: at
   3,000-4,000 edits a MariaDB append takes 7-9 ms instead of 29-31 ms, and a
-  replay of an unchanged source 0.1-0.3 ms instead of 2.6-5 ms with the index in
-  the field's row.
+  replay of an unchanged source 0.1-0.3 ms.
 - Peers' carets in a text control are measured from one copy of it a frame (3
   layouts instead of 2N+1), a WebSocket notice is parsed once, joins during a
   session request share the next one, and a stalled session request is given up
   after 10 seconds.
-
-### Fixed
-
-- Source adapter callbacks preserve committed edits and undo history when a
-  subscriber or scheduler throws; rejected and unchanged edits do not consume clocks.
-- Unicode source projection reuses codepoint indexes across spans.
 
 ### Upgrading
 
@@ -53,6 +36,25 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`doctrine:migrations:diff`) or copy its DDL from `docs/schema.sql`. The
   Drupal module creates it in `collaborate_update_11001()` (`drush updb`).
   Until the table exists, source fields refuse their edits.
+
+## [0.6.2] - 2026-11-26
+
+### Added
+
+- Headless collaborative source sessions for custom editors, with record-scoped
+  authorization, compact grants and exact-revision save checkpoints.
+- Public native text and source adapters. Source transactions preserve peer
+  insertions through selective undo, track ranges and capture composition edits.
+- Separate source request and journal limits for large documents, without
+  increasing ordinary form limits, plus a two-view host integration example.
+- Explicit headless reconciliation of external storage changes, with storage-read
+  timestamps and digest-based replay to omit unchanged source snapshots.
+
+### Fixed
+
+- Source adapter callbacks preserve committed edits and undo history when a
+  subscriber or scheduler throws; rejected and unchanged edits do not consume clocks.
+- Unicode source projection reuses codepoint indexes across spans.
 
 ## [0.6.1] - 2026-11-24
 

@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
 ### Added
 
 - `HeadlessDraft` is a service of the bundle, and `HeadlessSession`
@@ -804,7 +806,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FormContextInterface` (which record a page edits).
 - English and French translations.
 
-[Unreleased]: https://github.com/janalis/collaborate/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/janalis/collaborate/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/janalis/collaborate/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/janalis/collaborate/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/janalis/collaborate/compare/v0.5.2...v0.6.0

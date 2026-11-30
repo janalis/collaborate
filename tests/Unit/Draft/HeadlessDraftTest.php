@@ -227,15 +227,7 @@ final class HeadlessDraftTest extends TestCase
         $journal
             ->expects($this->once())
             ->method('replay')
-            ->with(
-                $scope['id'],
-                self::anything(),
-                self::anything(),
-                self::anything(),
-                self::anything(),
-                true,
-                false,
-            )
+            ->with($scope['id'], self::anything(), self::anything(), self::anything(), self::anything(), true, false)
             ->willReturn(['generation' => 1, 'revision' => 2, 'fields' => ['source' => ['value' => 'saved']]]);
         $journal
             ->expects($this->once())

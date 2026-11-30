@@ -633,6 +633,17 @@ final class DraftSourceTest extends TestCase
         self::assertSame($result['index'], DraftSource::unpack($stored));
         self::assertNull(DraftSource::unpack(['v' => 1] + $packed));
         self::assertNull(DraftSource::unpack([]));
+        // An index whose lists do not match is rebuilt as one of another version is.
+        foreach ([
+            'runs' => ['runs' => null],
+            'lengths' => ['lengths' => null],
+            'lengths of other runs' => ['lengths' => [2, 1]],
+            'ids' => ['ids' => null],
+            'pieces' => ['pieces' => null],
+            'a partial piece' => ['pieces' => [0, 0, 1]],
+        ] as $case => $change) {
+            self::assertNull(DraftSource::unpack($change + $packed), $case);
+        }
     }
 
     public function testExtendCatchesAnIndexUpWithTheStoredEventsAfterIt(): void

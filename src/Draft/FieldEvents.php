@@ -90,10 +90,9 @@ final readonly class FieldEvents
             static fn(array $operation): bool => 'SourceTransaction' !== ($operation['__className'] ?? null),
         );
         $stored = $placed ? $history->index() : null;
-        $index = null;
+        $index = null === $stored ? null : DraftSource::unpack($stored['index']);
         $since = [];
-        if (null !== $stored) {
-            $index = DraftSource::unpack($stored['index']);
+        if (null !== $stored && null !== $index) {
             $since = $history->since($stored['revision']);
             if (($stored['operations'] + \count($since)) !== $version) {
                 $index = null;

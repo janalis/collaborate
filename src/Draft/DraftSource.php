@@ -59,27 +59,37 @@ final class DraftSource
 
     /**
      * @param array<string, mixed> $packed an index {@see pack()} returned
-     * @return Index|null null for an index of another version, which the next append rebuilds
+     * @return Index|null null for an index of another version, or one whose lists do not match, which the next
+     *     append rebuilds
      */
     public static function unpack(array $packed): ?array
     {
-        if (self::INDEX_VERSION !== ($packed['v'] ?? null)) {
+        if (
+            self::INDEX_VERSION !== ($packed['v'] ?? null)
+            || !\is_array($packed['runs'] ?? null)
+            || !\is_array($packed['lengths'] ?? null)
+            || \count($packed['runs']) !== \count($packed['lengths'])
+            || !\is_array($packed['ids'] ?? null)
+            || !\is_array($packed['pieces'] ?? null)
+            || 0 !== (\count($packed['pieces']) % 4)
+        ) {
             return null;
         }
-        /** @var PackedIndex $packed */
-        $runs = $packed['runs'];
-        $flat = $packed['pieces'];
+        /** @var PackedIndex $index the journal's own */
+        $index = $packed;
+        $runs = $index['runs'];
+        $flat = $index['pieces'];
         $pieces = [];
         for ($at = 0, $end = \count($flat); $at < $end; $at += 4) {
             $pieces[] = [$runs[$flat[$at]], $flat[$at + 1], $flat[$at + 2], 1 === $flat[$at + 3]];
         }
 
         return [
-            'v' => $packed['v'],
-            'count' => $packed['count'],
-            'clock' => $packed['clock'],
-            'ids' => array_combine($packed['ids'], $packed['ids']),
-            'lengths' => array_combine($runs, $packed['lengths']),
+            'v' => $index['v'],
+            'count' => $index['count'],
+            'clock' => $index['clock'],
+            'ids' => array_combine($index['ids'], $index['ids']),
+            'lengths' => array_combine($runs, $index['lengths']),
             'pieces' => $pieces,
         ];
     }

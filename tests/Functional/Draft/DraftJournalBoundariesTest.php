@@ -2080,6 +2080,7 @@ final class DraftJournalBoundariesTest extends TestCase
                 'index' => ['v' => 1] + (DraftSource::unpack($row['index']) ?? []),
             ] + $row,
         );
+        $this->db->queries = [];
         $this->journal->append(
             'source-v1',
             $fields,
@@ -2088,6 +2089,11 @@ final class DraftJournalBoundariesTest extends TestCase
             'Alice',
         );
         self::assertSame('01', $this->storedField('source-v1', 'source')['value'] ?? null);
+        // The history is read once, whole: no batch after an index it cannot use.
+        self::assertCount(1, array_filter($this->db->queries, static fn(string $query): bool => str_contains(
+            $query,
+            'FROM collaborate_draft_event WHERE draft_id = ? AND revision > ? AND field = ?',
+        )));
         self::assertSame(DraftSource::INDEX_VERSION, $this->storedIndex('source-v1')['index']['v'] ?? null);
         self::assertIsList($this->storedIndex('source-v1')['index']['pieces'] ?? null);
     }

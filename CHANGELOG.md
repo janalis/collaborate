@@ -12,8 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   32; an undo no longer reads the index it rebuilds. At 3,000-4,000 edits a
   MariaDB append takes 3.9-4.0 ms on average instead of 7.7-7.9 ms (a median of
   2.4 ms instead of 7.2-7.4 ms), and 24-25 ms in 0.6.2 when timed on the same
-  machine (0.7.0's notes said 29-31 ms, timed under a heavier load). An index
-  stored by 0.7.0 is rebuilt once, on its field's next edit.
+  machine (0.7.0's notes said 29-31 ms, timed under a heavier load); at
+  8,000-9,900 edits, 8.7-9.0 ms instead of 15.0-15.6 ms. An index stored by
+  0.7.0 is rebuilt once, on its field's next edit; while 0.7.0 and this version
+  serve one database side by side, each rebuilds the other's.
 
 ## [0.7.0] - 2026-11-30
 

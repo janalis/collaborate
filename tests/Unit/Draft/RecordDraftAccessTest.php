@@ -113,6 +113,20 @@ final class RecordDraftAccessTest extends TestCase
         $access->verify($access->issue(['headless' => true] + self::SCOPE, 7, 100, $user->getRoles()), $user, 101);
     }
 
+    public function testAHeadlessScopeNamesItsRecordsOwnJournalApartFromItsForm(): void
+    {
+        $access = $this->access(checker: $this->checker());
+        $user = $this->user();
+        $scope = ['record' => '42', 'headless' => true] + self::SCOPE;
+        $own = ['id' => $access->draftId(\stdClass::class, 'headless:42')] + $scope;
+        self::assertTrue(
+            $access->verify($access->issue($own, 7, 100, $user->getRoles()), $user, 101)['headless'] ?? false,
+        );
+        $this->expectException(AccessDeniedHttpException::class);
+        $form = ['id' => $access->draftId(\stdClass::class, '42')] + $scope;
+        $access->verify($access->issue($form, 7, 100, $user->getRoles()), $user, 101);
+    }
+
     private function checker(): RecordAccessChecker
     {
         return new RecordAccessChecker();

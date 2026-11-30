@@ -17,6 +17,15 @@ use Janalis\Collaborate\Command\PurgeDraftsCommand;
 use Janalis\Collaborate\Controller\DraftController;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -31,13 +40,16 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldKeyResolverInterface;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -70,6 +82,15 @@ use Symfony\Component\Console\Command\LazyCommand;
 #[CoversClass(EasyAdminFormContext::class)]
 #[UsesClass(CollaborateBundle::class)]
 #[UsesClass(Configuration::class)]
+#[UsesClass(CursorsSection::class)]
+#[UsesClass(DraftsSection::class)]
+#[UsesClass(HubSection::class)]
+#[UsesClass(NamedMap::class)]
+#[UsesClass(NotificationsSection::class)]
+#[UsesClass(TopicsSection::class)]
+#[UsesClass(TypesSection::class)]
+#[UsesClass(UpdatesSection::class)]
+#[UsesClass(WebPushSection::class)]
 #[UsesClass(RoleDraftAccessChecker::class)]
 #[UsesClass(PurgeDraftsCommand::class)]
 #[UsesClass(DraftController::class)]
@@ -80,11 +101,14 @@ use Symfony\Component\Console\Command\LazyCommand;
 #[UsesClass(DraftJournal::class)]
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(SaveSubscriber::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(TranslatableFieldKeyResolver::class)]
 #[UsesClass(Grant::class)]
 #[UsesClass(HubPublisher::class)]

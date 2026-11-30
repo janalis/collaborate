@@ -18,7 +18,8 @@ export function layerConfig(layer) {
 
 /**
  * A transport's source: subscribes to `url` and delivers its notices until `signal` aborts (it then resolves),
- * rejecting when the stream fails. `onopen` runs once the stream is open, with a handle that renews the
+ * rejecting when the stream fails. A notice whose transport parsed it already carries the value as `json`.
+ * `onopen` runs once the stream is open, with a handle that renews the
  * subscription in place when the transport can (the WebSocket hub can, a Mercure stream cannot). A rejection
  * may name the close code that ended the stream as `code`.
  *
@@ -33,7 +34,7 @@ export function layerConfig(layer) {
  *   topics: string[],
  *   fetch: typeof fetch,
  *   onopen: (handle?: SourceHandle) => void,
- *   onmessage: (message: { data: string }) => void,
+ *   onmessage: (message: { data: string, json?: unknown }) => void,
  * }} SourceOptions
  * @typedef {(url: string, options: SourceOptions) => Promise<void>} Source
  * @typedef {Record<string, () => Promise<Source>>} Sources
@@ -64,6 +65,8 @@ export const sources = {
 
 // The longest wait between two attempts; a client error (close code 1008) waits it at once.
 const MAX_BACKOFF = 30_000;
+/** A session asked for longer is given up: the members that joined meanwhile wait on no stalled request. */
+const SESSION_TIMEOUT = 10_000;
 // Handshakes failing in a row before the console names the likely cause.
 const HINTED_HANDSHAKES = 3;
 
@@ -106,6 +109,8 @@ export class CollaborateHub {
      *   renew: (token: string, signal?: AbortSignal) => Promise<void>,
      *   send?: (message: object) => boolean,
      *   cursorEvents?: boolean,
+     *   token: string,
+     *   at: number,
      * } | null}
      */
     this.live = null;
@@ -114,7 +119,7 @@ export class CollaborateHub {
     // Browsers keep a socket's pings to themselves: a renewal is how the page learns a socket still answers,
     // checked when the device comes back online and when the page shows again.
     const probe = () => {
-      if (this.live && !document.hidden) this.reconnect();
+      if (this.live && !document.hidden) this.#probe(this.live);
     };
     window.addEventListener('online', probe);
     document.addEventListener('visibilitychange', probe);
@@ -138,6 +143,8 @@ export class CollaborateHub {
 
   close() {
     clearTimeout(this.joining);
+    this.asking = false;
+    this.stale = false;
     clearTimeout(this.renewTimer);
     clearTimeout(this.retryTimer);
     this.controller?.abort();
@@ -147,10 +154,34 @@ export class CollaborateHub {
     this.lost = false;
   }
 
-  // Modules of one page join on the same task: they share the next connection.
+  // Modules of one page join on the same task: they share the next connection. Those that join while its
+  // session is asked share the one asked once it answers, rather than each cancelling the one before.
   reconnect() {
     clearTimeout(this.joining);
-    this.joining = setTimeout(() => this.connect(), 0);
+    if (this.asking) this.stale = true;
+    else this.joining = setTimeout(() => this.connect(), 0);
+  }
+
+  /**
+   * The socket's token, while still fresh, is offered to it again: its answer tells the socket still stands, and
+   * no session is asked for it. A socket that does not answer is replaced; an older token, a session renews.
+   *
+   * @param {NonNullable<CollaborateHub['live']>} live
+   */
+  #probe(live) {
+    if (Date.now() - live.at >= (layerConfig(this.layer).renew ?? 240_000)) {
+      this.reconnect();
+      return;
+    }
+    live.renew(live.token).catch(() =>
+      // A socket that closed meanwhile is retried as any stream lost, once its loss is told; one that went
+      // silent, or refused the token, is replaced. A newer connection under way answers for the members.
+      setTimeout(() => {
+        if (this.live !== live || this.controller !== live.attempt.controller) return;
+        this.live = null;
+        this.connect();
+      }, 0)
+    );
   }
 
   /**
@@ -171,6 +202,8 @@ export class CollaborateHub {
     const controller = new AbortController();
     this.controller = controller;
     const { signal } = controller;
+    // A member joining or leaving from here on asks again once this session answers.
+    this.stale = false;
     const members = [...this.members];
     const drafts = members.filter((member) => member.channel === 'draft');
     /** @type {Attempt} */
@@ -184,15 +217,37 @@ export class CollaborateHub {
     try {
       // The layer always names its session URL.
       const url = /** @type {string} */ (this.layer.dataset.sessionUrl);
-      const response = await postJson(this.fetcher, url, this.layer.dataset.csrf, {
-        grant: this.layer.dataset.grant,
-        updates: members.some((member) => member.channel === 'updates'),
-        // The user's own notifications topic is granted to a page that asks for it alone.
-        notifications: members.some((member) => member.channel === 'notifications'),
-        // A draft session always signs its topic.
-        drafts: drafts.map((member) => /** @type {NonNullable<Member['grant']>} */ (member.grant)(full)),
+      // Aborted with its attempt, or once it took too long: a failed ask with members changed is asked again at once.
+      const ask = new AbortController();
+      const giveUp = () => ask.abort();
+      signal.addEventListener('abort', giveUp, { once: true });
+      const timeout = setTimeout(giveUp, SESSION_TIMEOUT);
+      const asked = postJson(
+        this.fetcher,
+        url,
+        this.layer.dataset.csrf,
+        {
+          grant: this.layer.dataset.grant,
+          updates: members.some((member) => member.channel === 'updates'),
+          // The user's own notifications topic is granted to a page that asks for it alone.
+          notifications: members.some((member) => member.channel === 'notifications'),
+          // A draft session always signs its topic.
+          drafts: drafts.map((member) => /** @type {NonNullable<Member['grant']>} */ (member.grant)(full)),
+        },
+        { signal: ask.signal }
+      );
+      this.asking = true;
+      const response = await asked.finally(() => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', giveUp);
+        if (this.controller === controller) this.asking = false;
       });
       if (signal.aborted) return;
+      // The members changed while it was asked: the session of those there now is asked at once.
+      if (this.stale) {
+        this.connect(full);
+        return;
+      }
       if (isDenied(response) || response.status === 404) {
         // A page grant past its hours, or a CSRF token a new session replaced, renews once from the page.
         if (!this.renewed) {
@@ -227,6 +282,8 @@ export class CollaborateHub {
       // A server from before the WebSocket hub names no transport: Mercure was its only one.
       transport = session.transport ?? 'mercure';
       this.transport = transport;
+      // When the token was issued: a probe offers it again to the socket subscribed with it while it is fresh.
+      const at = Date.now();
       // A page grant outlives the stream's token: the session is asked again before the token expires.
       this.renewTimer = setTimeout(() => this.connect(), layerConfig(this.layer).renew ?? 240_000);
       const live = this.live;
@@ -244,6 +301,7 @@ export class CollaborateHub {
           // The open stream is this connection's own again: its loss is retried as any other.
           this.controller = live.attempt.controller;
           live.attempt.members = members;
+          Object.assign(live, { token: session.token, at });
           this.#opened(live.attempt, session);
           return;
         } catch {
@@ -261,7 +319,7 @@ export class CollaborateHub {
         onopen: (handle) => {
           opened = true;
           this.live = handle?.renew
-            ? { attempt, transport, url: handle.url, renew: handle.renew, send: handle.send }
+            ? { attempt, transport, url: handle.url, renew: handle.renew, send: handle.send, token: session.token, at }
             : null;
           this.#opened(attempt, session);
         },
@@ -269,6 +327,11 @@ export class CollaborateHub {
       });
     } catch (error) {
       if (signal.aborted) return;
+      // A session that failed while the members changed is asked again at once, for those there now.
+      if (this.stale && this.controller === controller) {
+        this.connect(full);
+        return;
+      }
       if (this.live?.attempt === attempt) this.live = null;
       const streamed = this.streaming === controller;
       if (streamed) this.streaming = null;
@@ -405,14 +468,16 @@ export class CollaborateHub {
     }
   }
 
-  /** @param {{ data: string }} message */
+  /** @param {{ data: string, json?: unknown }} message */
   route(message) {
-    let data;
-    try {
-      data = JSON.parse(message.data);
-    } catch {
-      return;
-    }
+    /** @type {any} */
+    let data = message.json;
+    if (!('json' in message))
+      try {
+        data = JSON.parse(message.data);
+      } catch {
+        return;
+      }
     for (const member of this.members) {
       // A notice naming several drafts names none: every draft session hears it.
       if (member.channel === data?.channel && (!data.draft || data.draft === member.draft))

@@ -12,6 +12,15 @@ use Janalis\Collaborate\Cursor\CursorEvents;
 use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
 use Janalis\Collaborate\Draft\DraftAccess;
@@ -22,11 +31,14 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -58,11 +70,14 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
  */
 #[UsesClass(ChangeCollector::class)]
 #[UsesClass(CollaborateFormExtension::class)]
+#[UsesClass(FormSchemaDescriber::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(DraftJournal::class)]
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(RecordIdentifier::class)]
 #[CoversClass(HubController::class)]
@@ -70,6 +85,15 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 #[CoversClass(CollaborateExtension::class)]
 #[UsesClass(CollaborateBundle::class)]
 #[UsesClass(Configuration::class)]
+#[UsesClass(CursorsSection::class)]
+#[UsesClass(DraftsSection::class)]
+#[UsesClass(HubSection::class)]
+#[UsesClass(NamedMap::class)]
+#[UsesClass(NotificationsSection::class)]
+#[UsesClass(TopicsSection::class)]
+#[UsesClass(TypesSection::class)]
+#[UsesClass(UpdatesSection::class)]
+#[UsesClass(WebPushSection::class)]
 #[UsesClass(PageGrant::class)]
 #[UsesClass(DraftAccess::class)]
 #[UsesClass(Grant::class)]

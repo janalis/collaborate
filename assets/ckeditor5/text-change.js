@@ -1,15 +1,5 @@
 // @ts-check
-/**
- * @param {string} text
- * @param {number} offset
- */
-const splitsPair = (text, offset) =>
-  offset > 0 &&
-  offset < text.length &&
-  text.charCodeAt(offset - 1) >= 0xd800 &&
-  text.charCodeAt(offset - 1) <= 0xdbff &&
-  text.charCodeAt(offset) >= 0xdc00 &&
-  text.charCodeAt(offset) <= 0xdfff;
+import { splitsPair } from '../draft/text-utils.js';
 
 /**
  * CKEditor offsets are UTF-16, but an operation must never serialize half a surrogate pair.

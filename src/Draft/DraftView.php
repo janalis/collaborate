@@ -22,11 +22,41 @@ final class DraftView
      * @param array{list<Batch>, list<int>} $journal the batches since the page's revision, and the generations
      *     compactions replaced ({@see JournalStore::events()})
      *
+     * @param (\Closure(string): list<array<string, mixed>>)|null $history a source field's operations, from its batches
+     * @param string|null $digest the digest the page holds: its unchanged fields are sent without their history
+     *
      * @return View
      */
-    public static function of(array $draft, FieldDefinitions $allowed, array $journal, float $requestedAt): array
-    {
+    public static function of(
+        array $draft,
+        FieldDefinitions $allowed,
+        array $journal,
+        float $requestedAt,
+        ?\Closure $history = null,
+        ?string $digest = null,
+    ): array {
         $fields = self::allowedFields($draft, $allowed);
+        // A source field's history is named by its version and last operation: the digest needs no batch read.
+        // The index is the journal's own; pages rebuild their projection from the operations.
+        $tagged = array_map(static function (array $field): array {
+            $tag = self::historyTag($field);
+            unset($field['sourceEvents'], $field['sourceHead']);
+
+            return null === $tag ? $field : $field + ['sourceHistory' => $tag];
+        }, $fields);
+        $hash = hash('xxh128', json_encode(DraftValues::canonical($tagged), \JSON_THROW_ON_ERROR));
+        foreach ($fields as $name => &$field) {
+            $events = $field['sourceEvents'] ?? null;
+            unset($field['sourceEvents'], $field['sourceHead']);
+            if (FieldType::SOURCE === $field['type'] && null !== $field['version'] && $hash !== $digest) {
+                // A numeric name comes back from its row as an integer key.
+                $events ??= null === $history ? [] : $history("{$name}");
+                if ([] !== $events) {
+                    $field['sourceEvents'] = $events;
+                }
+            }
+        }
+        unset($field);
         $clean = [] === array_filter($fields, self::unsaved(...));
         [$events, $rebasedFrom] = $journal;
 
@@ -38,11 +68,27 @@ final class DraftView
             'savedBy' => $draft['savedBy'] ?? null,
             'conflicts' => self::conflicts($draft, $fields, $allowed, $requestedAt),
             'fields' => $fields,
-            'digest' => hash('xxh128', json_encode(DraftValues::canonical($fields), \JSON_THROW_ON_ERROR)),
+            'digest' => $hash,
             'stamp' => $draft['updatedAt'],
             'events' => self::readable($events, $allowed),
             'rebasedFrom' => $rebasedFrom,
         ];
+    }
+
+    /** What names a source field's history beside its version, which counts its operations: its last operation,
+     * as the row names it, or in the copy of the history a row written before kept.
+     *
+     * @param Field $field
+     */
+    private static function historyTag(array $field): int|string|null
+    {
+        if (isset($field['sourceHead'])) {
+            return $field['sourceHead'];
+        }
+        $events = $field['sourceEvents'] ?? [];
+        $last = [] === $events ? [] : $events[array_key_last($events)];
+
+        return \is_string($last['id'] ?? null) ? $last['id'] : null;
     }
 
     /** @param Field $field */

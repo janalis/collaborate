@@ -200,7 +200,7 @@ function records() {
 }
 
 /** @param {Element} element */
-const inScope = (element) => [...document.querySelectorAll(settings.keyScope)].some((scope) => scope.contains(element));
+const inScope = (element) => element.closest(settings.keyScope) !== null;
 
 // A region in a dialog holds popups: a path in it is of a record's popup, which another one, of the same shape,
 // is not.
@@ -227,12 +227,16 @@ export function anchorPath(target) {
   const root = first?.contains(target) ? first : target.closest(settings.regions[region]);
   const { keyAttribute } = settings;
   const segments = [];
+  // The length of the path joined so far, counted rather than joined again at every step.
+  let length = -3;
   /** @type {Element | null} */
   let element = target;
   /** @type {Element | null} */
   let record = null;
-  while (element && element !== root && !record && segments.join(' > ').length < 1000) {
-    segments.unshift(segment(element));
+  while (element && element !== root && !record && length < 1000) {
+    const step = segment(element);
+    segments.unshift(step);
+    length += step.length + 3;
     if (keyAttribute && element.hasAttribute(keyAttribute)) record = element;
     element = element.parentElement;
   }

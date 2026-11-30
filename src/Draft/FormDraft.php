@@ -238,7 +238,7 @@ final readonly class FormDraft
             $user,
             $this->clock->now()->getTimestamp(),
         );
-        if (($authorized['headless'] ?? false) || $scope['id'] !== $authorized['id']) {
+        if (DraftAccess::headless($authorized) || $scope['id'] !== $authorized['id']) {
             throw new AccessDeniedHttpException('Collaborate grant belongs to another form.');
         }
         $values = array_map(static fn(array $field): mixed => $field['initial'], $scope['fields']);

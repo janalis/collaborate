@@ -15,6 +15,15 @@ use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\CursorPosition;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -28,11 +37,14 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -72,6 +84,15 @@ use Symfony\Component\DomCrawler\Crawler;
 #[CoversClass(CollaborateBundle::class)]
 #[CoversClass(Bridge::class)]
 #[CoversClass(Configuration::class)]
+#[CoversClass(CursorsSection::class)]
+#[CoversClass(DraftsSection::class)]
+#[CoversClass(HubSection::class)]
+#[CoversClass(NamedMap::class)]
+#[CoversClass(NotificationsSection::class)]
+#[CoversClass(TopicsSection::class)]
+#[CoversClass(TypesSection::class)]
+#[CoversClass(UpdatesSection::class)]
+#[CoversClass(WebPushSection::class)]
 #[CoversClass(CursorController::class)]
 #[CoversClass(HubController::class)]
 #[CoversClass(CursorEvent::class)]
@@ -80,6 +101,7 @@ use Symfony\Component\DomCrawler\Crawler;
 #[CoversClass(ChangeCollector::class)]
 #[CoversClass(DraftAccess::class)]
 #[CoversClass(CollaborateFormExtension::class)]
+#[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(Grant::class)]
 #[CoversClass(Admission::class)]
 #[CoversClass(HubGuard::class)]
@@ -93,6 +115,8 @@ use Symfony\Component\DomCrawler\Crawler;
 #[UsesClass(DraftJournal::class)]
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(UpdatesSubscriber::class)]

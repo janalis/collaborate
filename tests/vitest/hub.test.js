@@ -74,6 +74,139 @@ test('subscribes once for every member that joined on the same task, with their 
     expect(joined.opened).toHaveBeenCalledWith(expect.objectContaining({ userId: 7 }));
 });
 
+test('members joining while the session is asked share one more session, asked once it answers', async () => {
+  /** @type {((response: Response) => void)[]} */
+  const answers = [];
+  const fetcher = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+  const hub = new CollaborateHub(layer, fetcher, transports);
+  const cursors = member('cursors');
+  hub.join(cursors);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledOnce();
+  // A burst of joins on later tasks, as modules load: none cancels the session asked.
+  const updates = member('updates');
+  const bell = member('notifications');
+  hub.join(updates);
+  await vi.advanceTimersByTimeAsync(0);
+  const leaveBell = hub.join(bell);
+  await vi.advanceTimersByTimeAsync(0);
+  leaveBell();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledOnce();
+  answers[0](session());
+  await vi.advanceTimersByTimeAsync(0);
+  // The first answer opens nothing: the members there now ask once.
+  expect(subscribe).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(body(fetcher)).toMatchObject({ updates: true, notifications: false });
+  answers[1](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(subscribe).toHaveBeenCalledOnce();
+  await streams[0].options.onopen();
+  expect(cursors.opened).toHaveBeenCalledOnce();
+  expect(updates.opened).toHaveBeenCalledOnce();
+  expect(bell.opened).not.toHaveBeenCalled();
+  // Once answered, a join reconnects on the next task again.
+  hub.join(member('notifications'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+test('a stalled session is given up, and the members that joined meanwhile are asked for at once', async () => {
+  /** @type {((response: Response) => void)[]} */
+  const answers = [];
+  // A request that never answers, until its signal aborts it.
+  const fetcher = vi.fn(
+    (_url, init) =>
+      new Promise((resolve, fail) => {
+        answers.push(resolve);
+        init.signal.addEventListener('abort', () => fail(new DOMException('Aborted', 'AbortError')));
+      })
+  );
+  const hub = new CollaborateHub(layer, fetcher, transports);
+  hub.join(member('cursors'));
+  await vi.advanceTimersByTimeAsync(0);
+  hub.join(member('updates'));
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(body(fetcher)).toMatchObject({ updates: true });
+  answers[1](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(subscribe).toHaveBeenCalledOnce();
+  // An answered session clears its timer: nothing is given up later.
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  // A replaced attempt aborts the session it was asking.
+  hub.close();
+  hub.join(member('cursors'));
+  await vi.advanceTimersByTimeAsync(0);
+  const third = fetcher.mock.calls.at(-1)[1].signal;
+  hub.close();
+  expect(third.aborted).toBe(true);
+});
+
+test('a session asked and then closed, or replaced, leaves the next joins to reconnect at once', async () => {
+  /** @type {((response: Response) => void)[]} */
+  const answers = [];
+  const fetcher = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+  const hub = new CollaborateHub(layer, fetcher, transports);
+  const leave = hub.join(member('cursors'));
+  await vi.advanceTimersByTimeAsync(0);
+  leave();
+  hub.join(member('updates'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  // The session the close cancelled answers late: it neither opens nor asks again.
+  answers[0](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  // A renewal that replaces the session asked keeps the joins waiting for it, not for the one it cancelled.
+  hub.connect();
+  answers[1](session());
+  hub.join(member('notifications'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  answers[2](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(body(fetcher)).toMatchObject({ updates: true, notifications: true });
+  answers[3](session());
+  await vi.advanceTimersByTimeAsync(0);
+  await streams[0].options.onopen();
+  // The open stream fails while a renewal is asked and a member joins: the renewal reconnects for them.
+  hub.connect();
+  hub.join(member('cursors'));
+  streams[0].fail(new Error('lost'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  answers[4](session());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(6);
+});
+
+test('a session that fails while members join is asked again at once, and one closed meanwhile is dropped', async () => {
+  /** @type {((error: Error) => void)[]} */
+  const failures = [];
+  const fetcher = vi.fn(() => new Promise((_resolve, reject) => failures.push(reject)));
+  const hub = new CollaborateHub(layer, fetcher, transports);
+  const cursors = member('cursors');
+  const leave = hub.join(cursors);
+  await vi.advanceTimersByTimeAsync(0);
+  hub.join(member('updates'));
+  failures[0](new Error('down'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(cursors.closed).not.toHaveBeenCalled();
+  leave();
+  hub.close();
+  failures[1](new Error('down'));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(cursors.closed).not.toHaveBeenCalled();
+});
+
 test('routes each message to the members of its channel, a draft message to its own draft', async () => {
   const hub = new CollaborateHub(
     layer,
@@ -91,6 +224,15 @@ test('routes each message to the members of its channel, a draft message to its 
   send({ channel: 'draft', kind: 'record' });
   streams[0].options.onmessage({ data: 'not json' });
   send(null);
+  // A notice the transport parsed already is not parsed again.
+  const parse = vi.spyOn(JSON, 'parse');
+  streams[0].options.onmessage({ data: 'unread', json: { channel: 'cursors', kind: 'hide' } });
+  streams[0].options.onmessage({ data: 'null', json: null });
+  expect(parse).not.toHaveBeenCalled();
+  parse.mockRestore();
+  expect(cursors.receive.mock.calls[1][1]).toEqual({ channel: 'cursors', kind: 'hide' });
+  cursors.receive.mockClear();
+  send({ channel: 'cursors', kind: 'move' });
   expect(cursors.receive).toHaveBeenCalledOnce();
   expect(cursors.receive.mock.calls[0][1]).toEqual({ channel: 'cursors', kind: 'move' });
   expect(first.receive.mock.calls.map(([, data]) => data.kind)).toEqual(['append', 'record']);
@@ -870,9 +1012,12 @@ describe('transports', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledOnce();
     open();
+    // A token still fresh is offered again on the socket, without a new session.
     window.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
     expect(renew).toHaveBeenCalledOnce();
+    expect(renew.mock.calls[0][0]).toBe('first');
+    expect(fetcher).toHaveBeenCalledOnce();
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(0);
@@ -881,12 +1026,45 @@ describe('transports', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(0);
     expect(renew).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledOnce();
+    // A hidden tab's timers lag: a token as old as the renewal period asks for a session first.
+    vi.setSystemTime(Date.now() + 240_000);
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(renew).toHaveBeenCalledTimes(3);
     leave();
     expect(hub.live).toBeNull();
     window.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(2);
     delete document.hidden;
+  });
+
+  test('replaces a socket the probe finds silent, and leaves one that closed to its own retry', async () => {
+    const fetcher = vi.fn(async () => socketSession());
+    const hub = new CollaborateHub(layer, fetcher, transports);
+    hub.join(member('cursors'));
+    await vi.advanceTimersByTimeAsync(0);
+    open();
+    renew.mockRejectedValueOnce(new Error('unacknowledged'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    // The silent socket is not renewed in place: a new one is opened beside it.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(renew).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(2);
+    expect(sockets[0].options.signal.aborted).toBe(false);
+    open();
+    expect(sockets[0].options.signal.aborted).toBe(true);
+    // A socket closing as it is probed: its loss reconnects, behind the backoff, and the probe adds nothing.
+    renew.mockRejectedValueOnce(closed(1006));
+    window.dispatchEvent(new Event('online'));
+    sockets[1].fail(closed(1006));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   test('sends on the open socket only while its session takes cursor events', async () => {

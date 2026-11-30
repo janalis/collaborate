@@ -21,6 +21,7 @@ use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Topics;
@@ -83,6 +84,7 @@ use Twig\RuntimeLoader\FactoryRuntimeLoader;
  * @phpstan-import-type Options from CollaborateFormExtension
  */
 #[CoversClass(CollaborateFormExtension::class)]
+#[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(FormDraft::class)]
 #[UsesClass(RecordIdentifier::class)]
 #[UsesClass(DraftAccess::class)]
@@ -346,11 +348,15 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     public function testAConfiguredCkeditorVersionNeedsNoImportMap(): void
     {
-        $extension = new \ReflectionProperty(CollaborateFormExtension::class, 'editorVersion');
         $this->extension = ($this->extensionFactory)(true, $this->importMap([]), null, [
             'rich_text' => ['block_prefixes' => ['rich_text'], 'ckeditor_version' => '48.0.0'],
         ]);
-        self::assertSame('48.0.0', $extension->getValue($this->extension));
+        /** @var FormSchemaDescriber $describer */
+        $describer = new \ReflectionProperty(CollaborateFormExtension::class, 'schema')->getValue($this->extension);
+        self::assertSame(
+            '48.0.0',
+            new \ReflectionProperty(FormSchemaDescriber::class, 'editorVersion')->getValue($describer),
+        );
         $this->rebuild();
 
         $fields = $this->scope($this->form(['compact' => true])->createView())['fields'];

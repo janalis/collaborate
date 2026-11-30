@@ -20,6 +20,15 @@ use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\CursorPosition;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -36,16 +45,20 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldKeyResolver;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Entity\Draft;
 use Janalis\Collaborate\Entity\DraftEvent;
 use Janalis\Collaborate\Entity\DraftField;
+use Janalis\Collaborate\Entity\DraftSourceIndex;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
+use Janalis\Collaborate\Form\FormSchemaDescriber;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -91,6 +104,15 @@ use Twig\Environment;
 #[CoversClass(CollaborateBundle::class)]
 #[CoversClass(Bridge::class)]
 #[CoversClass(Configuration::class)]
+#[CoversClass(CursorsSection::class)]
+#[CoversClass(DraftsSection::class)]
+#[CoversClass(HubSection::class)]
+#[CoversClass(NamedMap::class)]
+#[CoversClass(NotificationsSection::class)]
+#[CoversClass(TopicsSection::class)]
+#[CoversClass(TypesSection::class)]
+#[CoversClass(UpdatesSection::class)]
+#[CoversClass(WebPushSection::class)]
 #[CoversClass(PurgeDraftsCommand::class)]
 #[CoversClass(CursorController::class)]
 #[CoversClass(DraftController::class)]
@@ -104,6 +126,8 @@ use Twig\Environment;
 #[CoversClass(DraftJournal::class)]
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
+#[CoversClass(FieldEvents::class)]
+#[CoversClass(SourceHistory::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[CoversClass(DraftSave::class)]
 #[CoversClass(DraftText::class)]
@@ -112,7 +136,9 @@ use Twig\Environment;
 #[CoversClass(Draft::class)]
 #[CoversClass(DraftEvent::class)]
 #[CoversClass(DraftField::class)]
+#[CoversClass(DraftSourceIndex::class)]
 #[CoversClass(CollaborateFormExtension::class)]
+#[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(TranslatableFieldKeyResolver::class)]
 #[CoversClass(TranslationMapper::class)]
 #[CoversClass(Grant::class)]

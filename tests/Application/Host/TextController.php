@@ -75,6 +75,8 @@ final readonly class TextController
                 $user,
                 $data['since'],
                 \is_string($data['digest'] ?? null) ? $data['digest'] : null,
+                // HeadlessSession follows the events, and asks for no snapshot.
+                false !== ($data['fields'] ?? true),
             ));
         }
         throw new BadRequestHttpException('Unknown example action.');

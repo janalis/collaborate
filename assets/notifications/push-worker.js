@@ -1,3 +1,5 @@
+// @ts-check
+
 // The service worker of web push: a classic script, which PushController serves at `push.worker` after a line
 // setting `self.collaborateNotifications = {read, title, body, icon}` (the url that reads a notification, and
 // what a push without a payload says).

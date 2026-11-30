@@ -75,7 +75,7 @@ final readonly class DraftController
             $user,
             $this->clock->now()->getTimestamp(),
         );
-        if (true === ($scope['headless'] ?? false)) {
+        if (DraftAccess::headless($scope)) {
             throw new AccessDeniedException('Headless drafts require their host endpoints.');
         }
         // The session stays open until Symfony writes the security token on

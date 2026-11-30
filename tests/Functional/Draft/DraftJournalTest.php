@@ -27,11 +27,13 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\InvalidDraftEventException;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordAlreadyCreatedException;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Article;
 use Janalis\Collaborate\Tests\Fixtures\Draft\InterleavingConnection;
 use Janalis\Collaborate\Tests\Fixtures\Draft\JsonAssertions;
@@ -77,6 +79,8 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 #[CoversClass(InvalidDraftEventException::class)]
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
+#[CoversClass(FieldEvents::class)]
+#[CoversClass(SourceHistory::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[CoversClass(DraftSave::class)]
 #[UsesClass(RecordIdentifier::class)]
@@ -179,7 +183,7 @@ final class DraftJournalTest extends TestCase
             $this->db->rollBack();
         }
         $this->db->executeStatement(
-            'DROP TEMPORARY TABLE collaborate_draft, collaborate_draft_event, collaborate_draft_field',
+            'DROP TEMPORARY TABLE collaborate_draft, collaborate_draft_event, collaborate_draft_field, collaborate_draft_source_index',
         );
         $this->db->close();
     }

@@ -26,9 +26,11 @@ use Janalis\Collaborate\Draft\DraftValues;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordAlreadyCreatedException;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Entity\Draft;
 use Janalis\Collaborate\Tests\Fixtures\Draft\InterleavingConnection;
 use Janalis\Collaborate\Tests\Fixtures\Draft\JsonAssertions;
@@ -49,6 +51,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 #[CoversClass(RecordAlreadyCreatedException::class)]
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
+#[CoversClass(FieldEvents::class)]
+#[CoversClass(SourceHistory::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[UsesClass(DraftText::class)]
 #[UsesClass(DraftSource::class)]
@@ -62,6 +66,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 #[CoversClass(DraftBusyException::class)]
 #[CoversClass(DraftTooLargeException::class)]
 #[UsesClass(FieldNames::class)]
+/** @phpstan-import-type Draft from DraftJournal */
 final class DraftJournalBoundariesTest extends TestCase
 {
     use JsonAssertions;
@@ -534,7 +539,11 @@ final class DraftJournalBoundariesTest extends TestCase
             };
             $write($journal, $id);
         } finally {
-            foreach (['collaborate_draft_event', 'collaborate_draft_field'] as $table) {
+            foreach ([
+                'collaborate_draft_event',
+                'collaborate_draft_field',
+                'collaborate_draft_source_index',
+            ] as $table) {
                 $outside->delete($table, ['draft_id' => $id]);
             }
             $outside->delete('collaborate_draft', ['id' => $id]);
@@ -1690,6 +1699,450 @@ final class DraftJournalBoundariesTest extends TestCase
         self::assertSame(1, $state['sourceEvents'][0]['actor'] ?? null);
     }
 
+    /** One typed character, after the previous one or at the start.
+     *
+     * @return array<string, mixed>
+     */
+    private function typed(int $n, ?string $after = null): array
+    {
+        $id = \sprintf('%08d-aaaa-aaaa-aaaa-aaaaaaaaaaaa', $n);
+
+        return $this->event([
+            'id' => \sprintf('%08d-bbbb-bbbb-bbbb-bbbbbbbbbbbb', $n),
+            'field' => 'source',
+            'version' => $n,
+            'operations' => [[
+                '__className' => 'SourceTransaction',
+                'id' => $id,
+                'clock' => $n + 1,
+                'baseVersion' => $n,
+                'inserts' => [[
+                    'id' => $id . ':0',
+                    'text' => (string) $n,
+                    'after' => null === $after ? null : ['run' => $after, 'offset' => 0],
+                ]],
+                'deletes' => [],
+            ]],
+        ]);
+    }
+
+    /** @return array{revision: int, operations: int, text: string, index: array<string, mixed>} */
+    private function storedIndex(string $id, string $field = 'source'): array
+    {
+        $row = $this->storedIndexOrNull($id, $field);
+        self::assertNotNull($row);
+
+        return $row;
+    }
+
+    /** @return array{revision: int, operations: int, text: string, index: array<string, mixed>}|null */
+    private function storedIndexOrNull(string $id, string $field = 'source'): ?array
+    {
+        $state = $this->db->fetchOne('SELECT state FROM collaborate_draft_source_index WHERE draft_id = ? AND field = ?', [
+            $id,
+            $field,
+        ]);
+        if (false === $state) {
+            return null;
+        }
+        /** @var array{revision: int, operations: int, text: string, index: array<string, mixed>} */
+        return json_decode((string) $state, true, flags: \JSON_THROW_ON_ERROR);
+    }
+
+    /** @param \Closure(array{revision: int, operations: int, text: string, index: array<string, mixed>}): array<string, mixed> $change */
+    private function changeIndex(string $id, \Closure $change): void
+    {
+        $this->db->update(
+            'collaborate_draft_source_index',
+            ['state' => json_encode($change($this->storedIndex($id)), \JSON_THROW_ON_ERROR)],
+            ['draft_id' => $id],
+        );
+    }
+
+    /** @return array<string, mixed> the stored state of a field */
+    private function storedField(string $id, string $name): array
+    {
+        $state = $this->db->fetchOne('SELECT state FROM collaborate_draft_field WHERE draft_id = ? AND name = ?', [
+            $id,
+            $name,
+        ]);
+        \assert(\is_string($state));
+        /** @var array<string, mixed> */
+        return json_decode($state, true, flags: \JSON_THROW_ON_ERROR);
+    }
+
+    public function testASourceFieldRowKeepsNoHistoryAndReplaysItFromItsBatchesInJournalOrder(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-rows', $fields);
+        $this->journal->append('source-rows', $fields, $this->typed(0), 1, 'Alice');
+        $this->journal->append(
+            'source-rows',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $this->journal->append(
+            'source-rows',
+            $fields,
+            $this->typed(2, '00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $stored = $this->storedField('source-rows', 'source');
+        self::assertArrayNotHasKey('sourceEvents', $stored);
+        self::assertArrayNotHasKey('sourceIndex', $stored);
+        self::assertSame('00000002-aaaa-aaaa-aaaa-aaaaaaaaaaaa', $stored['sourceHead'] ?? null);
+        // The first append read the history whole and stored its index; the next two fall short of a new one.
+        $index = $this->storedIndex('source-rows');
+        self::assertSame([1, 1], [$index['operations'], $index['revision']]);
+        self::assertSame('0', $index['text']);
+        // The server may return the batches in any order: the history keeps the journal's.
+        $this->db->reversed = 'AND field = ?';
+        $state = $this->journal->replay('source-rows', $fields, 0)['fields']['source'];
+        self::assertSame('012', $state['value']);
+        self::assertSame(
+            [
+                '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                '00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                '00000002-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ],
+            array_column($state['sourceEvents'] ?? [], 'id'),
+        );
+        self::assertArrayNotHasKey('sourceIndex', $state);
+        self::assertArrayNotHasKey('sourceHead', $state);
+    }
+
+    public function testAReplayOfAnUnchangedSourceReadsNoHistory(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-digest', $fields);
+        $this->journal->append('source-digest', $fields, $this->typed(0), 1, 'Alice');
+        $history = fn(): int => \count(array_filter($this->db->queries, static fn(string $query): bool => str_contains(
+            $query,
+            'AND field = ?',
+        )));
+        $this->db->queries = [];
+        $digest = $this->journal->replay('source-digest', $fields, 0)['digest'];
+        self::assertSame(1, $history());
+        $this->db->queries = [];
+        self::assertSame([], $this->journal->replay('source-digest', $fields, 0, 0.0, $digest)['fields']);
+        self::assertSame(0, $history());
+        // Another operation renames the history: the page that held the digest gets the fields again.
+        $this->journal->append(
+            'source-digest',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $changed = $this->journal->replay('source-digest', $fields, 0, 0.0, $digest);
+        self::assertNotSame($digest, $changed['digest']);
+        self::assertCount(2, $changed['fields']['source']['sourceEvents'] ?? []);
+    }
+
+    public function testAReplayWithoutFieldsOrWithoutHistoryReadsNoBatchOfTheSource(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-flags', $fields);
+        $this->journal->append('source-flags', $fields, $this->typed(0), 1, 'Alice');
+        $this->db->queries = [];
+        $events = $this->journal->replay('source-flags', $fields, 0, fields: false);
+        self::assertSame([], $events['fields']);
+        self::assertCount(1, $events['events']);
+        $snapshot = $this->journal->replay('source-flags', $fields, 0, history: false)['fields']['source'];
+        self::assertSame('0', $snapshot['value']);
+        self::assertArrayNotHasKey('sourceEvents', $snapshot);
+        self::assertSame([], array_filter($this->db->queries, static fn(string $query): bool => str_contains(
+            $query,
+            'AND field = ?',
+        )));
+        self::assertCount(
+            1,
+            $this->journal->replay('source-flags', $fields, 0)['fields']['source']['sourceEvents'] ?? [],
+        );
+    }
+
+    public function testARowWrittenWithItsHistoryReplaysItAndDropsItOnTheNextAppend(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-legacy', $fields);
+        $accepted = $this->journal->append('source-legacy', $fields, $this->typed(0), 1, 'Alice');
+        // A row as the journal wrote it before batches held the history: its copy, and no index.
+        $stored = $this->storedField('source-legacy', 'source');
+        unset($stored['sourceIndex']);
+        $stored['sourceEvents'] = $accepted['operations'] ?? [];
+        $this->db->update(
+            'collaborate_draft_field',
+            ['state' => json_encode($stored, \JSON_THROW_ON_ERROR)],
+            ['draft_id' => 'source-legacy', 'name' => 'source'],
+        );
+        $this->db->queries = [];
+        $state = $this->journal->replay('source-legacy', $fields, 0)['fields']['source'];
+        // MySQL stores a JSON object with keys of its own order.
+        self::assertEquals($accepted['operations'] ?? [], $state['sourceEvents'] ?? null);
+        self::assertSame([], array_filter($this->db->queries, static fn(string $query): bool => str_contains(
+            $query,
+            'AND field = ?',
+        )));
+        $digest = $this->journal->replay('source-legacy', $fields, 0)['digest'];
+        self::assertSame([], $this->journal->replay('source-legacy', $fields, 0, 0.0, $digest)['fields']);
+        $this->journal->append(
+            'source-legacy',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        self::assertArrayNotHasKey('sourceEvents', $this->storedField('source-legacy', 'source'));
+        $state = $this->journal->replay('source-legacy', $fields, 0)['fields']['source'];
+        self::assertSame('01', $state['value']);
+        self::assertCount(2, $state['sourceEvents'] ?? []);
+    }
+
+    public function testAnIndexOfItsHistoryPlacesTheNextOperationWithoutTheBatches(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-placed', $fields);
+        $this->journal->append('source-placed', $fields, $this->typed(0), 1, 'Alice');
+        // A text no rebuild renders: only the stored index, placing the operation into it, carries it forward.
+        $this->changeIndex('source-placed', static fn(array $row): array => ['text' => 'X'] + $row);
+        $this->journal->append(
+            'source-placed',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        self::assertSame('X1', $this->storedField('source-placed', 'source')['value'] ?? null);
+        // The index stays as it was, one operation behind.
+        self::assertSame(1, $this->storedIndex('source-placed')['operations']);
+    }
+
+    public function testAHistoryIsNamedByItsLastOperationEvenOfDigitsAlone(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-digits', $fields);
+        $this->journal->append(
+            'source-digits',
+            $fields,
+            $this->event([
+                'id' => '0000000c-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'source',
+                'version' => 0,
+                'operations' => [[
+                    '__className' => 'SourceTransaction',
+                    'id' => '1234567890123456',
+                    'clock' => 1,
+                    'baseVersion' => 0,
+                    'inserts' => [['id' => '1234567890123456:0', 'text' => 'a', 'after' => null]],
+                    'deletes' => [],
+                ]],
+            ]),
+            1,
+            'Alice',
+        );
+        self::assertSame('1234567890123456', $this->storedField('source-digits', 'source')['sourceHead'] ?? null);
+    }
+
+    public function testAnIndexCatchesUpFromTheBatchesStoredAfterIt(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-behind', $fields);
+        $this->journal->append('source-behind', $fields, $this->typed(0), 1, 'Alice');
+        $this->journal->append(
+            'source-behind',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $this->changeIndex('source-behind', static fn(array $row): array => ['text' => 'X'] + $row);
+        // The server may return the batches in any order: the index catches up in the journal's.
+        $this->journal->append(
+            'source-behind',
+            ['other' => ['type' => 'value', 'initial' => 'a']],
+            $this->event([
+                'id' => '0000000a-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'other',
+                'kind' => 'value',
+                'version' => 0,
+                'value' => 'b',
+            ]),
+            1,
+            'Alice',
+        );
+        $this->db->reversed = 'AND field = ?';
+        $this->journal->append(
+            'source-behind',
+            $fields,
+            $this->typed(2, '00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        self::assertSame('X12', $this->storedField('source-behind', 'source')['value'] ?? null);
+    }
+
+    public function testAnIndexOfAnotherHistoryIsRebuiltFromTheBatches(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        foreach ([0, 2] as $operations) {
+            $id = 'source-stale-' . $operations;
+            $this->journal->join($id, $fields);
+            $this->journal->append($id, $fields, $this->typed(0), 1, 'Alice');
+            // An index of another history (counting more or fewer operations than its batches make up), beside a
+            // text no rebuild renders.
+            $this->changeIndex(
+                $id,
+                static fn(array $row): array => ['operations' => $operations, 'text' => 'X'] + $row,
+            );
+            $this->journal->append($id, $fields, $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'), 1, 'Alice');
+            self::assertSame('01', $this->storedField($id, 'source')['value'] ?? null, $id);
+            // The whole reading is stored at once.
+            $index = $this->storedIndex($id);
+            self::assertSame([2, '01'], [$index['operations'], $index['text']], $id);
+        }
+    }
+
+    public function testAnIndexIsStoredAgainOnceItFallsBehindByItsInterval(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-interval', $fields);
+        $this->journal->append('source-interval', $fields, $this->typed(0), 1, 'Alice');
+        for ($n = 1; $n <= FieldEvents::INDEX_EVERY; ++$n) {
+            $previous = \sprintf('%08d-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0', $n - 1);
+            $this->journal->append('source-interval', $fields, $this->typed($n, $previous), 1, 'Alice');
+            $index = $this->storedIndex('source-interval');
+            self::assertSame(FieldEvents::INDEX_EVERY === $n ? 1 + $n : 1, $index['operations'], (string) $n);
+        }
+        self::assertSame(
+            $this->storedField('source-interval', 'source')['value'] ?? null,
+            $this->storedIndex('source-interval')['text'],
+        );
+    }
+
+    public function testAnUndoStoresTheIndexItReadsWhole(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-undo', $fields);
+        $this->journal->append('source-undo', $fields, $this->typed(0), 1, 'Alice');
+        $this->journal->append(
+            'source-undo',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        $this->journal->append(
+            'source-undo',
+            $fields,
+            $this->event([
+                'id' => '0000000b-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'source',
+                'version' => 2,
+                'operations' => [[
+                    '__className' => 'SourceToggle',
+                    'id' => '00000009-cccc-cccc-cccc-cccccccccccc',
+                    'clock' => 3,
+                    'baseVersion' => 2,
+                    'target' => '00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                    'active' => false,
+                ]],
+            ]),
+            1,
+            'Alice',
+        );
+        $index = $this->storedIndex('source-undo');
+        self::assertSame([3, '0'], [$index['operations'], $index['text']]);
+        self::assertSame('0', $this->storedField('source-undo', 'source')['value'] ?? null);
+    }
+
+    public function testAnIndexIsStoredForItsOwnDraftAndFieldAlone(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => ''], 'notes' => ['type' => 'source', 'initial' => '']];
+        foreach (['source-own-a', 'source-own-b'] as $id) {
+            $this->journal->join($id, $fields);
+            $this->journal->append($id, $fields, $this->typed(0), 1, 'Alice');
+        }
+        $this->journal->append(
+            'source-own-a',
+            $fields,
+            $this->event([
+                'id' => '0000000d-dddd-dddd-dddd-dddddddddddd',
+                'field' => 'notes',
+                'version' => 0,
+                'operations' => [[
+                    '__className' => 'SourceTransaction',
+                    'id' => '0000000d-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                    'clock' => 1,
+                    'baseVersion' => 0,
+                    'inserts' => [['id' => '0000000d-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0', 'text' => 'n', 'after' => null]],
+                    'deletes' => [],
+                ]],
+            ]),
+            1,
+            'Alice',
+        );
+        self::assertSame('0', $this->storedIndex('source-own-a')['text']);
+        self::assertSame('n', $this->storedIndex('source-own-a', 'notes')['text']);
+        self::assertSame('0', $this->storedIndex('source-own-b')['text']);
+    }
+
+    public function testADiscardDropsTheIndexOfTheHistoryItEnds(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => ''], 'title' => ['type' => 'value', 'initial' => '']];
+        $this->journal->join('source-ended', $fields);
+        $this->journal->append('source-ended', $fields, $this->typed(0), 1, 'Alice');
+        // A Discard of another field leaves the source's history.
+        $this->journal->discard('source-ended', 1, 1, ['title' => $fields['title']]);
+        self::assertNotNull($this->storedIndexOrNull('source-ended'));
+        $this->journal->discard('source-ended', 1, 1, ['source' => $fields['source']]);
+        self::assertNull($this->storedIndexOrNull('source-ended'));
+    }
+
+    public function testTheDigestTellsSourceHistoriesApartAtOneVersion(): void
+    {
+        $definitions = new FieldDefinitions(['source' => ['type' => 'source', 'initial' => '']]);
+        $digest = fn(string $last): string => DraftView::of(
+            $this->sourceDraft($last),
+            $definitions,
+            [[], []],
+            0.0,
+        )['digest'];
+        self::assertNotSame(
+            $digest('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+            $digest('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'),
+        );
+    }
+
+    /** A source draft at version 1 whose one operation is `$last`.
+     *
+     * @return Draft
+     */
+    private function sourceDraft(string $last): array
+    {
+        return [
+            'id' => 'source-tag',
+            'generation' => 1,
+            'revision' => 1,
+            'savedRevision' => 0,
+            'recordId' => null,
+            'updatedAt' => '2026-01-01 00:00:00.000000',
+            'bytes' => 0,
+            'fields' => [
+                'source' => [
+                    'type' => 'source',
+                    'initial' => '',
+                    'version' => 1,
+                    'value' => 'x',
+                    'saved' => '',
+                    'sourceHead' => $last,
+                ],
+            ],
+        ];
+    }
+
     public function testSourceReopenDetectsStoredChangesAndReconciliationPreservesOrReplacesProvenance(): void
     {
         $fields = ['source' => ['type' => 'source', 'initial' => 'old']];
@@ -1860,6 +2313,15 @@ final class DraftJournalBoundariesTest extends TestCase
             'Alice',
         );
         $journal->saved('compact-source', ['source' => 'ab']);
+        self::assertNotNull($this->storedIndexOrNull('compact-source'));
+        $this->journal->join('compact-other', ['source' => ['type' => 'source', 'initial' => '']]);
+        $this->journal->append(
+            'compact-other',
+            ['source' => ['type' => 'source', 'initial' => '']],
+            $this->typed(0),
+            1,
+            'Alice',
+        );
         $this->db->executeStatement("UPDATE collaborate_draft SET updated_at = '2000-01-01' WHERE id = ?", [
             'compact-source',
         ]);
@@ -1868,5 +2330,8 @@ final class DraftJournalBoundariesTest extends TestCase
         self::assertSame('ab', $compacted['fields']['source']['value']);
         self::assertSame('ab', $compacted['fields']['source']['initial']);
         self::assertArrayNotHasKey('sourceEvents', $compacted['fields']['source']);
+        // The compaction ended the history the index was of.
+        self::assertNull($this->storedIndexOrNull('compact-source'));
+        self::assertNotNull($this->storedIndexOrNull('compact-other'));
     }
 }

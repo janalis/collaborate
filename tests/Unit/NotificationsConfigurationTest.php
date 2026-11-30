@@ -8,6 +8,15 @@ use Doctrine\Bundle\DoctrineBundle\DependencyInjection\DoctrineExtension;
 use Janalis\Collaborate\Bridge\Bridge;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Notification\Notifier;
 use Janalis\Collaborate\Notification\Push\PushDispatcher;
 use Janalis\Collaborate\Notification\Push\PushEndpoints;
@@ -31,6 +40,15 @@ use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
 #[CoversClass(CollaborateBundle::class)]
 #[CoversClass(Bridge::class)]
 #[CoversClass(Configuration::class)]
+#[CoversClass(CursorsSection::class)]
+#[CoversClass(DraftsSection::class)]
+#[CoversClass(HubSection::class)]
+#[CoversClass(NamedMap::class)]
+#[CoversClass(NotificationsSection::class)]
+#[CoversClass(TopicsSection::class)]
+#[CoversClass(TypesSection::class)]
+#[CoversClass(UpdatesSection::class)]
+#[CoversClass(WebPushSection::class)]
 final class NotificationsConfigurationTest extends TestCase
 {
     private const array BRANCH = [

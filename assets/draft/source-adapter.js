@@ -1,35 +1,53 @@
 // @ts-check
+import { checkRange, codepoints, hasPairs, orderSplices, sliceCodepoints } from './text-utils.js';
 
+/** @typedef {import('./adapter.js').Adapter} Adapter */
 /** @typedef {{run: string, offset: number}} Anchor */
 /** @typedef {{id: string, after: Anchor|null, text: string}} SourceInsert */
 /** @typedef {{run: string, start: number, end: number}} SourceDelete */
-/** @typedef {{__className: 'SourceTransaction', id: string, clock: number, inserts: SourceInsert[], deletes: SourceDelete[], actor?: number}} Transaction */
-/** @typedef {{__className: 'SourceToggle', id: string, clock: number, target: string, active: boolean, actor?: number}} Toggle */
+/** @typedef {{__className: 'SourceTransaction', id: string, clock: number, inserts: SourceInsert[], deletes: SourceDelete[], actor?: number, baseVersion?: number}} Transaction */
+/** @typedef {{__className: 'SourceToggle', id: string, clock: number, target: string, active: boolean, actor?: number, baseVersion?: number}} Toggle */
 /** @typedef {Transaction|Toggle} SourceEvent */
 /** @typedef {{initial: string, events: SourceEvent[]}} Snapshot */
 /** @typedef {{id:string, text:string, transaction:string|null, clock:number}} Run */
-/** @typedef {{run:string, start:number, end:number, text:string, visible:boolean, at:number}} Span */
+/** @typedef {{run:string, start:number, end:number, text:string, visible:boolean}} Span */
+/** @typedef {{text:string, spans:Span[], bytes:number, runs:number}} Projection */
+
+/** The largest source, in UTF-8 bytes, as the server's `DraftSource::MAX_BYTES`. */
+export const MAX_SOURCE_BYTES = 2_097_152;
+/** The most runs a source holds, the implicit initial run included, as the server's `DraftSource::MAX_RUNS`. */
+export const MAX_SOURCE_RUNS = 10_000;
+const encoder = new TextEncoder();
+/** @param {string} text */
+const utf8 = (text) => encoder.encode(text).length;
 
 /**
  * Source sessions retain insertion and deletion provenance, so undo cannot erase unseen peer text
  * or resurrect a peer's overlapping deletion. The journal orders events; run identities survive it.
+ *
+ * @implements {Adapter}
  */
 export class SourceAdapter {
   /** @param {string|Snapshot} [source] @param {()=>void} [schedule] */
   constructor(source = '', schedule = () => {}) {
     this.initial = typeof source === 'string' ? source : source.initial;
-    if (!this.initial.isWellFormed() || new TextEncoder().encode(this.initial).length > 2_097_152)
+    if (!this.initial.isWellFormed() || utf8(this.initial) > MAX_SOURCE_BYTES)
       throw new RangeError('Invalid Collaborate initial source.');
     /** @type {SourceEvent[]} */
     this.events = typeof source === 'string' ? [] : [...source.events];
+    /** @type {Set<string>} the ids of `events` */
+    this.known = new Set(this.events.map((event) => event.id));
     /** @type {SourceEvent[]} */
     this.pending = [];
-    this.schedule = schedule;
+    /** @type {WeakMap<SourceEvent, number>} encoded bytes of a pending event, without its baseVersion */
+    this.sizes = new WeakMap();
+    // Named as OperationBuffer names it: local operations await delivery.
+    this.changed = schedule;
     this.version = this.events.length;
     this.revision = 0;
     this.clock = this.events.reduce((clock, event) => Math.max(clock, event.clock), 0);
     this.disposed = false;
-    /** @type {{text:string,spans:Span[]}|null} */
+    /** @type {Projection|null} */
     this.projection = null;
     /** @type {Set<(source: SourceAdapter)=>void>} */
     this.listeners = new Set();
@@ -64,8 +82,8 @@ export class SourceAdapter {
     return () => this.listeners.delete(listener);
   }
 
-  /** @param {boolean} schedule */
-  changed(schedule) {
+  /** Tells the listeners, and, when `schedule`, the callback. @param {boolean} schedule */
+  notify(schedule) {
     this.revision++;
     const errors = [];
     for (const listener of [...this.listeners]) {
@@ -77,7 +95,7 @@ export class SourceAdapter {
     }
     if (schedule) {
       try {
-        this.schedule();
+        this.changed();
       } catch (error) {
         errors.push(error);
       }
@@ -90,17 +108,104 @@ export class SourceAdapter {
 
   /** @param {SourceEvent} event */
   enqueue(event) {
+    const previous = this.projection;
+    this.projection = this.advance(previous, event);
     this.pending.push(event);
-    this.projection = null;
     try {
-      if (new TextEncoder().encode(this.value).length > 2_097_152)
-        throw new RangeError('Collaborate source exceeds 2 MiB.');
+      if (this.layout().bytes > MAX_SOURCE_BYTES)
+        throw new RangeError(`Collaborate source exceeds ${MAX_SOURCE_BYTES / 1_048_576} MiB.`);
     } catch (error) {
       this.pending.pop();
-      this.projection = null;
+      this.projection = previous;
       throw error;
     }
     this.clock = event.clock;
+  }
+
+  /**
+   * The projection once `event` joins it, without laying out the history again: a transaction newer than every
+   * known event comes first among its siblings, right after its anchor. Null when only {@link layout} can tell.
+   *
+   * @param {Projection|null} projection @param {SourceEvent} event @returns {Projection|null}
+   */
+  advance(projection, event) {
+    if (!projection || event.__className !== 'SourceTransaction' || event.clock <= this.clock) return null;
+    const anchors = new Set(
+      event.inserts.map((insert) => (insert.after ? `${insert.after.run}/${insert.after.offset}` : ''))
+    );
+    // Only the layout reports a malformed run identity, as an anchor cycle.
+    if (
+      anchors.size < event.inserts.length ||
+      event.inserts.some((insert, index) => insert.id !== `${event.id}:${index}`) ||
+      projection.runs + event.inserts.length > MAX_SOURCE_RUNS
+    )
+      return null;
+    /** @type {Projection|null} */
+    let next = projection;
+    for (const insert of event.inserts) next = next && this.place(next, insert);
+    for (const removal of event.deletes) next = next && this.mask(next, removal);
+    return next;
+  }
+
+  /** @param {Projection} projection @param {SourceInsert} insert @returns {Projection|null} */
+  place(projection, insert) {
+    const length = codepoints(insert.text);
+    /** @type {Span} */
+    const run = { run: insert.id, start: 0, end: length, text: insert.text, visible: true };
+    const grown = { runs: projection.runs + 1, bytes: projection.bytes + utf8(insert.text) };
+    const { after } = insert;
+    if (!after) return { ...grown, spans: [run, ...projection.spans], text: insert.text + projection.text };
+    let at = 0;
+    for (const [index, span] of projection.spans.entries()) {
+      if (span.run === after.run && span.start <= after.offset && after.offset < span.end) {
+        const cut = after.offset + 1 - span.start;
+        const head = { ...span, end: span.start + cut, text: span.visible ? sliceCodepoints(span.text, 0, cut) : '' };
+        const replacement = [head, run];
+        if (head.end < span.end)
+          replacement.push({ ...span, start: head.end, text: span.visible ? sliceCodepoints(span.text, cut) : '' });
+        at += head.text.length;
+        const spans = [...projection.spans];
+        spans.splice(index, 1, ...replacement);
+        return { ...grown, spans, text: projection.text.slice(0, at) + insert.text + projection.text.slice(at) };
+      }
+      at += span.text.length;
+    }
+    return null;
+  }
+
+  /** Hides a new, active transaction's deletion. @param {Projection} projection @param {SourceDelete} removal */
+  mask(projection, removal) {
+    /** @type {Span[]} */
+    const spans = [];
+    let text = projection.text;
+    let bytes = projection.bytes;
+    let at = 0;
+    for (const span of projection.spans) {
+      if (span.run !== removal.run || span.end <= removal.start || span.start >= removal.end) {
+        spans.push(span);
+        at += span.text.length;
+        continue;
+      }
+      const from = Math.max(span.start, removal.start);
+      const to = Math.min(span.end, removal.end);
+      const piece = (/** @type {number} */ start, /** @type {number} */ end) =>
+        span.visible ? sliceCodepoints(span.text, start - span.start, end - span.start) : '';
+      if (span.start < from) {
+        const head = { ...span, end: from, text: piece(span.start, from) };
+        spans.push(head);
+        at += head.text.length;
+      }
+      const hidden = piece(from, to);
+      spans.push({ ...span, start: from, end: to, text: '', visible: false });
+      text = text.slice(0, at) + text.slice(at + hidden.length);
+      bytes -= utf8(hidden);
+      if (to < span.end) {
+        const tail = { ...span, start: to, text: piece(to, span.end) };
+        spans.push(tail);
+        at += tail.text.length;
+      }
+    }
+    return { spans, text, bytes, runs: projection.runs };
   }
 
   next() {
@@ -110,10 +215,16 @@ export class SourceAdapter {
     const operations = [];
     let bytes = 0;
     for (const event of this.pending.slice(0, 64)) {
-      const operation = { ...event, baseVersion: this.version + operations.length };
-      const size = new TextEncoder().encode(JSON.stringify(operation)).length;
+      const baseVersion = this.version + operations.length;
+      let base = this.sizes.get(event);
+      if (base === undefined) {
+        base = utf8(JSON.stringify(event));
+        this.sizes.set(event, base);
+      }
+      // The operation is the event's JSON with `,"baseVersion":N` before its closing brace.
+      const size = base + 15 + String(baseVersion).length;
       if (operations.length && bytes + size > 262_144) break;
-      operations.push(operation);
+      operations.push({ ...event, baseVersion });
       bytes += size;
     }
     return { id: this.pending[0].id, version: this.version, operations };
@@ -124,40 +235,42 @@ export class SourceAdapter {
     this.assertActive();
     if (batch.version < this.version) return;
     if (batch.version !== this.version) throw new Error('Collaborate source operation gap.');
-    this.projection = null;
+    const pending = new Set(this.pending.map((own) => own.id));
+    const acknowledged = new Set();
+    let projection = this.projection;
     for (const event of batch.operations) {
+      if (pending.has(event.id)) acknowledged.add(event.id);
+      // An acknowledged event is in the projection already: the layout does not depend on event order.
+      else if (!this.known.has(event.id)) projection = this.advance(projection, event);
       this.clock = Math.max(this.clock, event.clock);
-      this.pending = this.pending.filter((own) => own.id !== event.id);
-      if (!this.events.some((known) => known.id === event.id)) this.events.push(event);
+      if (!this.known.has(event.id)) {
+        this.known.add(event.id);
+        this.events.push(event);
+      }
     }
+    if (acknowledged.size) this.pending = this.pending.filter((own) => !acknowledged.has(own.id));
+    this.projection = projection;
     this.version += batch.operations.length;
-    this.changed(this.pending.length > 0);
+    this.notify(this.pending.length > 0);
   }
 
-  /** @param {import('./text-adapter.js').TextSplice[]} splices @param {number} [revision] */
+  /** @param {import('./text-utils.js').TextSplice[]} splices @param {number} [revision] */
   transact(splices, revision = this.revision) {
     this.assertActive();
     if (revision !== this.revision) throw new Error('Collaborate stale source revision.');
     this.applySplices(splices, this.layout());
   }
 
-  /** @internal @param {import('./text-adapter.js').TextSplice[]} splices @param {{text:string,spans:Span[]}} projection */
+  /** @internal @param {import('./text-utils.js').TextSplice[]} splices @param {Projection} projection */
   applySplices(splices, projection) {
     this.assertActive();
     const text = projection.text;
-    const ordered = [...splices].sort((a, b) => a.start - b.start);
-    let previous = null;
-    for (const splice of ordered) {
-      const { start, end, text: inserted } = splice;
-      this.checkRange(start, end, text);
-      if (
-        typeof inserted !== 'string' ||
-        !inserted.isWellFormed() ||
-        (previous && (start < previous.end || start === previous.start))
-      )
-        throw new RangeError('Invalid Collaborate source splice.');
-      previous = splice;
-    }
+    const ordered = orderSplices(
+      splices,
+      text,
+      'Invalid Collaborate source range.',
+      'Invalid Collaborate source splice.'
+    );
     const id = crypto.randomUUID();
     /** @type {Transaction} */
     const event = { __className: 'SourceTransaction', id, clock: this.clock + 1, inserts: [], deletes: [] };
@@ -165,20 +278,23 @@ export class SourceAdapter {
       if (text.slice(splice.start, splice.end) === splice.text) continue;
       /** @type {Anchor|null} */
       let after = null;
+      let at = 0;
       for (const span of projection.spans) {
         if (!span.visible) continue;
-        const spanEnd = span.at + span.text.length;
-        if (span.at < splice.start) {
+        const spanAt = at;
+        const spanEnd = spanAt + span.text.length;
+        at = spanEnd;
+        if (spanAt < splice.start) {
           after = {
             run: span.run,
-            offset: span.start + this.codepoints(span.text.slice(0, Math.min(splice.start, spanEnd) - span.at)) - 1,
+            offset: span.start + codepoints(span.text.slice(0, Math.min(splice.start, spanEnd) - spanAt)) - 1,
           };
         }
-        const start = Math.max(splice.start, span.at);
+        const start = Math.max(splice.start, spanAt);
         const end = Math.min(splice.end, spanEnd);
         if (start < end) {
-          const from = span.start + this.codepoints(span.text.slice(0, start - span.at));
-          const to = from + this.codepoints(span.text.slice(start - span.at, end - span.at));
+          const from = span.start + codepoints(span.text.slice(0, start - spanAt));
+          const to = from + codepoints(span.text.slice(start - spanAt, end - spanAt));
           const last = event.deletes.at(-1);
           if (last?.run === span.run && last.end === from) last.end = to;
           else event.deletes.push({ run: span.run, start: from, end: to });
@@ -197,7 +313,7 @@ export class SourceAdapter {
       this.redoStack = redo;
       throw error;
     }
-    this.changed(true);
+    this.notify(true);
   }
 
   undo() {
@@ -219,28 +335,7 @@ export class SourceAdapter {
       from.push(target);
       throw error;
     }
-    this.changed(true);
-  }
-
-  /** @param {number} start @param {number} end @param {string} text */
-  checkRange(start, end, text) {
-    const boundary = (/** @type {number} */ offset) =>
-      !(
-        offset > 0 &&
-        offset < text.length &&
-        /[\uD800-\uDBFF]/.test(text[offset - 1]) &&
-        /[\uDC00-\uDFFF]/.test(text[offset])
-      );
-    if (
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end < start ||
-      end > text.length ||
-      !boundary(start) ||
-      !boundary(end)
-    )
-      throw new RangeError('Invalid Collaborate source range.');
+    this.notify(true);
   }
 
   /**
@@ -252,7 +347,7 @@ export class SourceAdapter {
     const projection = this.layout();
     return {
       value: projection.text,
-      /** @param {import('./text-adapter.js').TextSplice[]} splices */
+      /** @param {import('./text-utils.js').TextSplice[]} splices */
       transact: (splices) => this.applySplices(splices, projection),
       /** @param {number} start @param {number} end */
       track: (start, end) => this.trackProjection(start, end, projection),
@@ -264,10 +359,10 @@ export class SourceAdapter {
     return this.capture().track(start, end);
   }
 
-  /** @internal @param {number} start @param {number} end @param {{text:string,spans:Span[]}} projection */
+  /** @internal @param {number} start @param {number} end @param {Projection} projection */
   trackProjection(start, end, projection) {
     this.assertActive();
-    this.checkRange(start, end, projection.text);
+    checkRange(start, end, projection.text, 'Invalid Collaborate source range.');
     const a = this.anchor(start, projection);
     const b = this.anchor(end, projection);
     const source = this;
@@ -286,33 +381,27 @@ export class SourceAdapter {
     return range;
   }
 
-  /** @param {number} at @param {{text:string,spans:Span[]}} [projection] @returns {Anchor|null} */
+  /** @param {number} at @param {Projection} [projection] @returns {Anchor|null} */
   anchor(at, projection = this.layout()) {
+    let spanAt = 0;
     for (const span of projection.spans) {
-      if (span.visible && span.at <= at && at < span.at + span.text.length)
-        return { run: span.run, offset: span.start + this.codepoints(span.text.slice(0, at - span.at)) };
+      if (span.visible && spanAt <= at && at < spanAt + span.text.length)
+        return { run: span.run, offset: span.start + codepoints(span.text.slice(0, at - spanAt)) };
+      spanAt += span.text.length;
     }
     return null;
   }
 
   /** @param {Anchor|null} anchor */
   position(anchor) {
+    let at = 0;
     for (const span of this.layout().spans) {
       if (anchor?.run === span.run && span.start <= anchor.offset && anchor.offset < span.end) {
-        return span.at + (span.visible ? this.slice(span.text, 0, anchor.offset - span.start).length : 0);
+        return at + (span.visible ? sliceCodepoints(span.text, 0, anchor.offset - span.start).length : 0);
       }
+      at += span.text.length;
     }
     return this.value.length;
-  }
-
-  /** @param {string} text */
-  codepoints(text) {
-    return /[\uD800-\uDBFF]/.test(text) ? Array.from(text).length : text.length;
-  }
-
-  /** @param {string} text @param {number} start @param {number} end */
-  slice(text, start, end) {
-    return /[\uD800-\uDBFF]/.test(text) ? Array.from(text).slice(start, end).join('') : text.slice(start, end);
   }
 
   /** Build run spans, never one object per source character. */
@@ -347,13 +436,12 @@ export class SourceAdapter {
       }
     }
     // Include the implicit initial run, as the server's provenance limit does.
-    if ([...children.values()].reduce((count, runs) => count + runs.length, 1) > 10_000)
-      throw new RangeError('Collaborate source run limit reached.');
+    const runs = [...children.values()].reduce((count, siblings) => count + siblings.length, 1);
+    if (runs > MAX_SOURCE_RUNS) throw new RangeError('Collaborate source run limit reached.');
     for (const siblings of children.values())
       siblings.sort((a, b) => b.clock - a.clock || Number(a.id > b.id) - Number(a.id < b.id));
     /** @type {Span[]} */
     const spans = [];
-    let at = 0;
     /** @type {Map<string, number[]>} */
     const anchors = new Map();
     for (const key of children.keys()) {
@@ -364,7 +452,7 @@ export class SourceAdapter {
       positions.push(Number(key.slice(slash + 1)) + 1);
       anchors.set(run, positions);
     }
-    /** @typedef {{kind:'run',run:Run}|{kind:'span',span:Omit<Span,'at'>}} Job */
+    /** @typedef {{kind:'run',run:Run}|{kind:'span',span:Span}} Job */
     /** @type {Job[]} */
     const stack = [{ kind: 'run', run: { id: 'initial', text: this.initial, transaction: null, clock: 0 } }];
     for (const run of [...(children.get('') || [])].reverse()) stack.push({ kind: 'run', run });
@@ -372,15 +460,14 @@ export class SourceAdapter {
     while (stack.length) {
       const job = /** @type {Job} */ (stack.pop());
       if (job.kind === 'span') {
-        spans.push({ ...job.span, at });
-        if (job.span.visible) at += job.span.text.length;
+        spans.push(job.span);
         continue;
       }
       const run = job.run;
       if (visited.has(run.id)) throw new RangeError('Collaborate source anchor cycle.');
       visited.add(run.id);
       // Index a Unicode run once, rather than expanding the whole run for every span.
-      const units = /[\uD800-\uDBFF]/.test(run.text) ? Array.from(run.text) : run.text;
+      const units = hasPairs(run.text) ? Array.from(run.text) : run.text;
       const length = units.length;
       const removals = deleted.get(run.id) || [];
       const points = new Set([0, length, ...(anchors.get(run.id) || [])]);
@@ -397,20 +484,15 @@ export class SourceAdapter {
         const visible =
           (!run.transaction || toggles.get(run.transaction)?.active !== false) &&
           !removals.some((range) => range.start <= start && start < range.end);
-        const piece = units.slice(start, end);
+        const piece = visible ? units.slice(start, end) : '';
         const text = typeof piece === 'string' ? piece : piece.join('');
         jobs.push({ kind: 'span', span: { run: run.id, start, end, text, visible } });
         for (const child of children.get(`${run.id}/${end - 1}`) || []) jobs.push({ kind: 'run', run: child });
       }
       for (let i = jobs.length - 1; i >= 0; --i) stack.push(jobs[i]);
     }
-    this.projection = {
-      spans,
-      text: spans
-        .filter((span) => span.visible)
-        .map((span) => span.text)
-        .join(''),
-    };
+    const text = spans.map((span) => span.text).join('');
+    this.projection = { spans, text, bytes: utf8(text), runs };
     return this.projection;
   }
 

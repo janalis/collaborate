@@ -18,6 +18,7 @@ use Janalis\Collaborate\Draft\DraftText;
 use Janalis\Collaborate\Draft\FieldKeyResolver;
 use Janalis\Collaborate\Draft\FieldKeyResolverInterface;
 use Janalis\Collaborate\Draft\FormDraft;
+use Janalis\Collaborate\Draft\HeadlessDraft;
 use Janalis\Collaborate\Draft\RecordIdentifierInterface;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
@@ -69,6 +70,15 @@ return static function (ContainerConfigurator $container): void {
         param('collaborate.drafts'),
         service('clock'),
     ])->tag('monolog.logger', ['channel' => 'collaborate']);
+
+    // Headless source sessions on the bundle's grants: they authorize only through a RecordDraftAccessCheckerInterface
+    // checker. A host with a policy of its own builds one on its own DraftAccess instead.
+    $services->set(HeadlessDraft::class)->args([
+        service(DraftAccess::class),
+        service(DraftJournal::class),
+        service(CollaboratorProviderInterface::class),
+        service('clock'),
+    ]);
 
     // Inert while drafts are disabled or no FormContextInterface service (easyadmin.php's, or the
     // application's) says which record a page edits.

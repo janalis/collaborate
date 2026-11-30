@@ -1,9 +1,15 @@
 # Headless text sessions
 
 `Janalis\Collaborate\Draft\HeadlessDraft` shares one UTF-8 text source between custom interfaces.
-The host constructs the service with its `DraftAccess`, `DraftJournal`, collaborator provider and clock.
-It must configure a `RecordDraftAccessCheckerInterface` that checks the current user's rights to the
-signed record identity; the default role-only checker cannot authorize headless grants.
+The bundle registers it as a service on its own `DraftAccess`, `DraftJournal`, collaborator provider and
+clock; a host with a separate policy (another secret or checker) constructs one on its own `DraftAccess`.
+Either way, the checker must implement `RecordDraftAccessCheckerInterface` and check the current user's
+rights to the signed record identity; the default role-only checker cannot authorize headless grants.
+A record's headless source has a journal of its own, apart from the record's form draft: neither keeps
+the other unsaved or holds off its compaction.
+Under Drupal, the module's checker implements it: a headless grant on `<entity type>:<bundle>` and an entity id
+is admitted while the account has update access to that entity. A Drupal module serves the host endpoints
+below with the `HeadlessDraft` service of its container.
 
 The host's authenticated endpoint resolves the resource, captures `$sourceReadStartedAt = microtime(true)`
 before reading its persisted source, then calls
@@ -93,6 +99,34 @@ Call `destroy()` when the interface closes. It detaches live ranges, removes lis
 resources, and rejects further transactions, tracking and subscriptions. Flush or retain pending work
 through the session before destroying the adapter; disposal does not silently save it.
 
+## The session loop
+
+`HeadlessSession` from `@janalis/collaborate/draft/headless-session.js` runs the replay and append calls
+for one session, serialized, around its own `SourceAdapter`. The host gives it the state its `open()`
+returned and a `request(action, payload)` function that posts `replay` (`{since, digest}`) or
+`append` (`{event}`) to its endpoints. The function resolves the JSON answer, resolves `null` for a
+409 conflict, and rejects with an error whose `status` is the HTTP status otherwise:
+
+```js
+const session = new HeadlessSession({
+    state: opened.state,
+    request: (action, payload) => post(endpoint, {action, grant: opened.grant, ...payload}),
+    interval: 1000,
+    remote: (apply) => keepSelection(() => apply()),
+    onStatus: (status, error) => showStatus(status, error),
+});
+session.adapter.transact([{start: 0, end: 0, text: 'x'}]);
+```
+
+Local edits are sent on the next task. Otherwise the session replays every `interval` milliseconds,
+or when the host calls `wake()`, for example on a private hub notice that the journal changed.
+`remote(apply)` wraps the reception of peers' edits so that the host can track its selection
+across it. `pause()` and `resume()` hold the loop during an input method's composition.
+`onStatus` reports `saving`, `saved`, `offline` (a failure, retried at the next replay) or
+`stopped`. A refused or expired grant, a new journal generation, or a Discard of the field stops
+the session; the host then reopens it through its own endpoint. Call `destroy()` when the
+interface closes.
+
 ## Source provenance and undo
 
 Headless fields use the `source` schema and `SourceAdapter`. Normal form text fields retain their
@@ -116,8 +150,8 @@ limits fail atomically. A saved, idle journal can be compacted; that starts a ne
 historical undo provenance, so existing sessions must reopen rather than replay old undo commands.
 
 Database transport limits can impose a lower effective storage capacity than these protocol limits.
-A field stores baseline, current and saved values plus provenance together; JSON escaping increases
-the stored payload. The bundle does not change database server settings.
+A field row stores the baseline, current and saved values and an index of the source's runs; the
+provenance itself is the field's journal batches. JSON escaping increases the stored payload. The bundle does not change database server settings.
 
 ## Runnable example
 

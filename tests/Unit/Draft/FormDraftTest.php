@@ -200,7 +200,9 @@ final class FormDraftTest extends TestCase
         $user = new TestUser(7);
         $scope = $draft->scope($this->record(new: false), 'update', $request, self::FIELDS);
         $request->request->set('_collaborate_grant', $access->issue(
-            ['headless' => true] + $scope,
+            // The record's own headless session: a journal apart from its form's.
+            ['headless' => true, 'id' => $access->draftId($scope['entity'], 'headless:' . ($scope['record'] ?? ''))]
+            + $scope,
             7,
             time(),
             $user->getRoles(),

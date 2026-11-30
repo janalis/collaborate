@@ -41,18 +41,20 @@ function validAnchor(anchor) {
 /**
  * The event a hub message carries, or null when it carries none a page may draw.
  *
- * @param {string} data the message's JSON
+ * @param {unknown} data the message's JSON, or the value the hub parsed from it
  * @param {{ colors: string[], kinds: string[], since: number }} page the colours and popup kinds of the page, and
  *   the oldest timestamp it still draws
  * @returns {any}
  */
 export function peerEvent(data, { colors, kinds, since }) {
-  let event;
-  try {
-    event = JSON.parse(data);
-  } catch {
-    return null;
-  }
+  /** @type {any} */
+  let event = data;
+  if (typeof data === 'string')
+    try {
+      event = JSON.parse(data);
+    } catch {
+      return null;
+    }
   const valid =
     !!event &&
     Number.isInteger(event.userId) &&

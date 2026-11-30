@@ -49,7 +49,8 @@ final readonly class HeadlessDraft
         }
         self::validateSource($source);
         $scope = [
-            'id' => $this->access->draftId($entity, $record),
+            // Apart from the record's form draft: neither keeps the other unsaved, or holds its compaction off.
+            'id' => $this->access->draftId($entity, 'headless:' . $record),
             'entity' => $entity,
             'record' => $record,
             'permission' => 'update',
@@ -74,12 +75,22 @@ final readonly class HeadlessDraft
         return ['grant' => $grant, 'state' => $state];
     }
 
-    /** @return View */
-    public function replay(string $grant, UserInterface $user, int $since, ?string $digest = null): array
-    {
+    /**
+     * @param bool $fields false for the events alone: a session following the journal needs no snapshot, whose
+     *     source history the journal would otherwise read whenever the digest changed
+     *
+     * @return View
+     */
+    public function replay(
+        string $grant,
+        UserInterface $user,
+        int $since,
+        ?string $digest = null,
+        bool $fields = true,
+    ): array {
         $scope = $this->scope($grant, $user);
 
-        return $this->journal->replay($scope['id'], $scope['fields'], $since, 0.0, $digest);
+        return $this->journal->replay($scope['id'], $scope['fields'], $since, 0.0, $digest, $fields);
     }
 
     /**
@@ -134,7 +145,10 @@ final readonly class HeadlessDraft
     private static function validateSource(string $source): void
     {
         if (\strlen($source) > self::MAX_SOURCE_BYTES || !mb_check_encoding($source, 'UTF-8')) {
-            throw new DraftTooLargeException('Headless source must be UTF-8 text of at most 2 MiB.');
+            throw new DraftTooLargeException(\sprintf(
+                'Headless source must be UTF-8 text of at most %d MiB.',
+                self::MAX_SOURCE_BYTES >> 20,
+            ));
         }
     }
 
@@ -155,8 +169,10 @@ final readonly class HeadlessDraft
             $state = $this->journal->replay(
                 $scope['id'],
                 $scope['fields'],
+                // Only the snapshot is compared: from the acknowledged revision a current draft has no event to decode.
                 // @infection-ignore-all: checkpoint consumes snapshot state, which is independent of the event cursor.
-                0,
+                $revision,
+                history: false,
             );
             if (
                 $state['generation'] !== $generation
@@ -184,7 +200,7 @@ final readonly class HeadlessDraft
     private function scope(string $grant, UserInterface $user): array
     {
         $scope = $this->access->verify($grant, $user, $this->clock->now()->getTimestamp());
-        if (true !== ($scope['headless'] ?? false)) {
+        if (!DraftAccess::headless($scope)) {
             throw new AccessDeniedHttpException('A headless session grant is required.');
         }
 

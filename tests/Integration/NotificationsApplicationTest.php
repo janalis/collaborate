@@ -14,6 +14,15 @@ use Janalis\Collaborate\Cursor\CursorEvents;
 use Janalis\Collaborate\Cursor\CursorIdentity;
 use Janalis\Collaborate\Cursor\PageGrant;
 use Janalis\Collaborate\DependencyInjection\Configuration;
+use Janalis\Collaborate\DependencyInjection\Section\CursorsSection;
+use Janalis\Collaborate\DependencyInjection\Section\DraftsSection;
+use Janalis\Collaborate\DependencyInjection\Section\HubSection;
+use Janalis\Collaborate\DependencyInjection\Section\NamedMap;
+use Janalis\Collaborate\DependencyInjection\Section\NotificationsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TopicsSection;
+use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
+use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
+use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
@@ -25,10 +34,12 @@ use Janalis\Collaborate\Draft\DraftLocks;
 use Janalis\Collaborate\Draft\DraftSave;
 use Janalis\Collaborate\Draft\DraftView;
 use Janalis\Collaborate\Draft\EventValidator;
+use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -76,6 +87,15 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 #[CoversClass(CollaborateBundle::class)]
 #[CoversClass(Bridge::class)]
 #[CoversClass(Configuration::class)]
+#[CoversClass(CursorsSection::class)]
+#[CoversClass(DraftsSection::class)]
+#[CoversClass(HubSection::class)]
+#[CoversClass(NamedMap::class)]
+#[CoversClass(NotificationsSection::class)]
+#[CoversClass(TopicsSection::class)]
+#[CoversClass(TypesSection::class)]
+#[CoversClass(UpdatesSection::class)]
+#[CoversClass(WebPushSection::class)]
 #[CoversClass(NotificationController::class)]
 #[CoversClass(PushController::class)]
 #[CoversClass(HubController::class)]
@@ -106,11 +126,14 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 #[UsesClass(DraftJournal::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(EventValidator::class)]
+#[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(Grant::class)]
 #[UsesClass(RenewSubscriber::class)]
 #[UsesClass(SecurityCollaboratorProvider::class)]
 #[UsesClass(\Janalis\Collaborate\Form\CollaborateFormExtension::class)]
+#[UsesClass(\Janalis\Collaborate\Form\FormSchemaDescriber::class)]
 #[CoversClass(\Janalis\Collaborate\Notification\Push\PushEndpoints::class)]
 #[UsesClass(Notice::class)]
 #[UsesClass(HubSessions::class)]

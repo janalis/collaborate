@@ -24,3 +24,11 @@ function collaborate_uninstall(): void
 {
     Schema::default()->uninstall();
 }
+
+/**
+ * Creates the table of the source fields' indexes.
+ */
+function collaborate_update_11001(): void
+{
+    Schema::default()->install();
+}

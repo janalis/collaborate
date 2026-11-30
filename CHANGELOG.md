@@ -52,6 +52,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`Janalis\Collaborate\Entity\DraftSourceIndex`): generate a migration
   (`doctrine:migrations:diff`) or copy its DDL from `docs/schema.sql`. The
   Drupal module creates it in `collaborate_update_11001()` (`drush updb`).
+  Until the table exists, source fields refuse their edits.
 
 ## [0.6.1] - 2026-11-24
 

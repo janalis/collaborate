@@ -9,7 +9,6 @@ namespace Janalis\Collaborate\Draft;
  * identity and the versions first, then stores the payload this returns.
  *
  * @phpstan-import-type Field from DraftJournal
- * @phpstan-import-type Checkpoint from JournalStore
  *
  * @internal the journal's own
  */

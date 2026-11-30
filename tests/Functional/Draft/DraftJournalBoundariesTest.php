@@ -1880,7 +1880,8 @@ final class DraftJournalBoundariesTest extends TestCase
         );
         $this->db->queries = [];
         $state = $this->journal->replay('source-legacy', $fields, 0)['fields']['source'];
-        self::assertSame($accepted['operations'] ?? [], $state['sourceEvents'] ?? null);
+        // MySQL stores a JSON object with keys of its own order.
+        self::assertEquals($accepted['operations'] ?? [], $state['sourceEvents'] ?? null);
         self::assertSame([], array_filter($this->db->queries, static fn(string $query): bool => str_contains(
             $query,
             'AND field = ?',

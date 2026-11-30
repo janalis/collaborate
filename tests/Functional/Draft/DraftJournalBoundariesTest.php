@@ -2034,6 +2034,7 @@ final class DraftJournalBoundariesTest extends TestCase
             1,
             'Alice',
         );
+        $this->db->queries = [];
         $this->journal->append(
             'source-undo',
             $fields,
@@ -2053,9 +2054,42 @@ final class DraftJournalBoundariesTest extends TestCase
             1,
             'Alice',
         );
+        // The undo reads the history whole: the index it would not place it into is not read.
+        self::assertSame(
+            [],
+            array_values(array_filter($this->db->queries, static fn(string $query): bool => str_starts_with(
+                $query,
+                'SELECT state FROM collaborate_draft_source_index',
+            ))),
+        );
         $index = $this->storedIndex('source-undo');
         self::assertSame([3, '0'], [$index['operations'], $index['text']]);
         self::assertSame('0', $this->storedField('source-undo', 'source')['value'] ?? null);
+    }
+
+    public function testAnIndexOfAnEarlierVersionIsRebuilt(): void
+    {
+        $fields = ['source' => ['type' => 'source', 'initial' => '']];
+        $this->journal->join('source-v1', $fields);
+        $this->journal->append('source-v1', $fields, $this->typed(0), 1, 'Alice');
+        // An index as 0.7.0 stored it, unpacked, beside a text no rebuild renders.
+        $this->changeIndex(
+            'source-v1',
+            static fn(array $row): array => [
+                'text' => 'X',
+                'index' => ['v' => 1] + (DraftSource::unpack($row['index']) ?? []),
+            ] + $row,
+        );
+        $this->journal->append(
+            'source-v1',
+            $fields,
+            $this->typed(1, '00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa:0'),
+            1,
+            'Alice',
+        );
+        self::assertSame('01', $this->storedField('source-v1', 'source')['value'] ?? null);
+        self::assertSame(DraftSource::INDEX_VERSION, $this->storedIndex('source-v1')['index']['v'] ?? null);
+        self::assertIsList($this->storedIndex('source-v1')['index']['pieces'] ?? null);
     }
 
     public function testAnIndexIsStoredForItsOwnDraftAndFieldAlone(): void

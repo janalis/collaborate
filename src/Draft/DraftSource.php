@@ -19,6 +19,7 @@ namespace Janalis\Collaborate\Draft;
  * @phpstan-type Insert array{id: string, text: string, after: Anchor|null, length: int}
  * @phpstan-type Piece array{0: string, 1: int, 2: int, 3: bool}
  * @phpstan-type Index array{v: int, count: int, clock: int, ids: array<string, string>, lengths: array<string, int>, pieces: list<Piece>}
+ * @phpstan-type PackedIndex array{v: int, count: int, clock: int, ids: list<string>, runs: list<string>, lengths: list<int>, pieces: list<int>}
  */
 final class DraftSource
 {
@@ -27,7 +28,61 @@ final class DraftSource
     public const int MAX_RUNS = 10_000;
 
     /** The shape of the index: a stored index of another version is rebuilt. */
-    public const int INDEX_VERSION = 1;
+    public const int INDEX_VERSION = 2;
+
+    /**
+     * The index as the journal stores it, half its size and faster to read: lists, whose order a JSON column keeps,
+     * and each piece as four integers, its run by its position among the runs.
+     *
+     * @param Index $index
+     * @return PackedIndex
+     */
+    public static function pack(array $index): array
+    {
+        $runs = array_keys($index['lengths']);
+        $positions = array_flip($runs);
+        $pieces = [];
+        foreach ($index['pieces'] as [$run, $start, $end, $visible]) {
+            array_push($pieces, $positions[$run], $start, $end, (int) $visible);
+        }
+
+        return [
+            'v' => $index['v'],
+            'count' => $index['count'],
+            'clock' => $index['clock'],
+            'ids' => array_values($index['ids']),
+            'runs' => $runs,
+            'lengths' => array_values($index['lengths']),
+            'pieces' => $pieces,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $packed an index {@see pack()} returned
+     * @return Index|null null for an index of another version, which the next append rebuilds
+     */
+    public static function unpack(array $packed): ?array
+    {
+        if (self::INDEX_VERSION !== ($packed['v'] ?? null)) {
+            return null;
+        }
+        /** @var PackedIndex $packed */
+        $runs = $packed['runs'];
+        $flat = $packed['pieces'];
+        $pieces = [];
+        for ($at = 0, $end = \count($flat); $at < $end; $at += 4) {
+            $pieces[] = [$runs[$flat[$at]], $flat[$at + 1], $flat[$at + 2], 1 === $flat[$at + 3]];
+        }
+
+        return [
+            'v' => $packed['v'],
+            'count' => $packed['count'],
+            'clock' => $packed['clock'],
+            'ids' => array_combine($packed['ids'], $packed['ids']),
+            'lengths' => array_combine($runs, $packed['lengths']),
+            'pieces' => $pieces,
+        ];
+    }
 
     /**
      * @param list<array<string, mixed>> $events trusted stored events, including their server-assigned actor

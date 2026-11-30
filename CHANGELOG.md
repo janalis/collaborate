@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A source field's stored index is packed into lists of strings and integers,
+  half its size, and stored again once it falls 4 operations behind instead of
+  32; an undo no longer reads the index it rebuilds. At 3,000-4,000 edits a
+  MariaDB append takes 3.9-4.0 ms on average instead of 7.7-7.9 ms (a median of
+  2.4 ms instead of 7.2-7.4 ms). An index stored by 0.7.0 is rebuilt once, on
+  its field's next edit.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added

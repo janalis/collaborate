@@ -103,11 +103,12 @@ if ($pure) {
 foreach (array_chunk($times, $bucket) as $index => $chunk) {
     sort($chunk);
     printf(
-        "%s appends %5d-%5d median=%.3f ms p95=%.3f ms\n",
+        "%s appends %5d-%5d median=%.3f ms mean=%.3f ms p95=%.3f ms\n",
         $pure ? 'pure' : 'db  ',
         $index * $bucket,
         ($index * $bucket) + count($chunk) - 1,
         $chunk[intdiv(count($chunk), 2)],
+        array_sum($chunk) / count($chunk),
         $chunk[(int) floor(count($chunk) * 0.95)],
     );
 }

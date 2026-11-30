@@ -229,10 +229,10 @@ final class HeadlessDraftTest extends TestCase
             ->method('replay')
             ->with(
                 $scope['id'],
-                $this->anything(),
-                $this->anything(),
-                $this->anything(),
-                $this->anything(),
+                self::anything(),
+                self::anything(),
+                self::anything(),
+                self::anything(),
                 true,
                 false,
             )

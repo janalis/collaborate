@@ -18,7 +18,7 @@ final readonly class FieldEvents
      * The operations a source field's stored index may fall behind its history by: an append catches it up from the
      * batches after it, and stores it again past this many, or after reading and rendering the whole history.
      */
-    public const int INDEX_EVERY = 32;
+    public const int INDEX_EVERY = 4;
 
     public function __construct(
         private EventValidator $validator,
@@ -84,17 +84,27 @@ final readonly class FieldEvents
         $operations = $this->validator->operations($event['operations'] ?? null, $version);
         // A source field's version counts its operations: the stored index and the batches after it make up the
         // history only when they count as many, and the field's own batches outlive no Discard or compaction.
-        $stored = $history->index();
-        $since = null === $stored ? [] : $history->since($stored['revision']);
-        if (null !== $stored && ($stored['operations'] + \count($since)) !== $version) {
-            $stored = null;
+        // Only transactions are placed into the index: an undo reads the history whole, and no index first.
+        $placed = [] === array_filter(
+            $operations,
+            static fn(array $operation): bool => 'SourceTransaction' !== ($operation['__className'] ?? null),
+        );
+        $stored = $placed ? $history->index() : null;
+        $index = null;
+        $since = [];
+        if (null !== $stored) {
+            $index = DraftSource::unpack($stored['index']);
+            $since = $history->since($stored['revision']);
+            if (($stored['operations'] + \count($since)) !== $version) {
+                $index = null;
+            }
         }
         $result = $this->source->extend(
             (string) $state['initial'],
             $history->all(...),
             $operations,
             $userId,
-            $stored['index'] ?? null,
+            $index,
             $stored['text'] ?? null,
             $since,
         );
@@ -113,7 +123,7 @@ final readonly class FieldEvents
             $store = [
                 'operations' => $result['index']['count'],
                 'text' => $result['text'],
-                'index' => $result['index'],
+                'index' => DraftSource::pack($result['index']),
             ];
         }
 

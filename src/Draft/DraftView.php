@@ -40,14 +40,14 @@ final class DraftView
         // The index is the journal's own; pages rebuild their projection from the operations.
         $tagged = array_map(static function (array $field): array {
             $tag = self::historyTag($field);
-            unset($field['sourceIndex'], $field['sourceEvents']);
+            unset($field['sourceEvents'], $field['sourceHead']);
 
             return null === $tag ? $field : $field + ['sourceHistory' => $tag];
         }, $fields);
         $hash = hash('xxh128', json_encode(DraftValues::canonical($tagged), \JSON_THROW_ON_ERROR));
         foreach ($fields as $name => &$field) {
             $events = $field['sourceEvents'] ?? null;
-            unset($field['sourceIndex'], $field['sourceEvents']);
+            unset($field['sourceEvents'], $field['sourceHead']);
             if (FieldType::SOURCE === $field['type'] && null !== $field['version'] && $hash !== $digest) {
                 // A numeric name comes back from its row as an integer key.
                 $events ??= null === $history ? [] : $history("{$name}");
@@ -76,14 +76,14 @@ final class DraftView
     }
 
     /** What names a source field's history beside its version, which counts its operations: its last operation,
-     * from its index or from the copy a row written before the index kept.
+     * as the row names it, or in the copy of the history a row written before kept.
      *
      * @param Field $field
      */
     private static function historyTag(array $field): int|string|null
     {
-        if (isset($field['sourceIndex']) && \is_array($field['sourceIndex']['ids'] ?? null)) {
-            return array_key_last($field['sourceIndex']['ids']);
+        if (isset($field['sourceHead'])) {
+            return $field['sourceHead'];
         }
         $events = $field['sourceEvents'] ?? [];
         $last = [] === $events ? [] : $events[array_key_last($events)];

@@ -37,6 +37,20 @@ final class SchemaTest extends KernelTestBase
         }
     }
 
+    public function testTheUpdateCreatesTheTableOfTheSourceIndexes(): void
+    {
+        Schema::default()->install();
+        $connection = Connections::dbal();
+        $table = Connections::prefix() . 'collaborate_draft_source_index';
+        self::assertTrue(Schema::mapped($table));
+        // Through the middleware, which prefixes the name.
+        $connection->executeStatement('DROP TABLE collaborate_draft_source_index');
+        self::assertFalse($connection->createSchemaManager()->tablesExist([$table]));
+        \Drupal::moduleHandler()->loadInclude('collaborate', 'install');
+        collaborate_update_11001();
+        self::assertTrue($connection->createSchemaManager()->tablesExist([$table]));
+    }
+
     public function testAnAssetIsMappedByItsName(): void
     {
         $prefix = Connections::prefix();

@@ -30,8 +30,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A typed source edit is placed through an index of the history instead of
   replaying it: 0.5 ms instead of 23-25 ms of PHP, and 0.2 ms instead of 8-11 ms
   in the browser, at 6,000-9,000 edits. A source field's row no longer copies its
-  history, which its journal batches hold: a MariaDB append at 3,000-4,000 edits
-  takes 10 ms instead of 29-31 ms.
+  history, which its journal batches hold, and the index has a table of its own
+  (`collaborate_draft_source_index`), stored again every 32 operations: at
+  3,000-4,000 edits a MariaDB append takes 7-9 ms instead of 29-31 ms, and a
+  replay of an unchanged source 0.1-0.3 ms instead of 2.6-5 ms with the index in
+  the field's row.
 - Peers' carets in a text control are measured from one copy of it a frame (3
   layouts instead of 2N+1), a WebSocket notice is parsed once, joins during a
   session request share the next one, and a stalled session request is given up
@@ -42,6 +45,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Source adapter callbacks preserve committed edits and undo history when a
   subscriber or scheduler throws; rejected and unchanged edits do not consume clocks.
 - Unicode source projection reuses codepoint indexes across spans.
+
+### Upgrading
+
+- Create the `collaborate_draft_source_index` table
+  (`Janalis\Collaborate\Entity\DraftSourceIndex`): generate a migration
+  (`doctrine:migrations:diff`) or copy its DDL from `docs/schema.sql`. The
+  Drupal module creates it in `collaborate_update_11001()` (`drush updb`).
 
 ## [0.6.1] - 2026-11-24
 

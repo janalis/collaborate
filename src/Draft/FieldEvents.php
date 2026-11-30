@@ -9,11 +9,18 @@ namespace Janalis\Collaborate\Draft;
  * identity and the versions first, then stores the payload this returns.
  *
  * @phpstan-import-type Field from DraftJournal
+ * @phpstan-import-type Checkpoint from JournalStore
  *
  * @internal the journal's own
  */
 final readonly class FieldEvents
 {
+    /**
+     * The operations a source field's stored index may fall behind its history by: an append catches it up from the
+     * batches after it, and stores it again past this many, or after reading and rendering the whole history.
+     */
+    public const int INDEX_EVERY = 32;
+
     public function __construct(
         private EventValidator $validator,
         private DraftText $text,
@@ -25,7 +32,9 @@ final readonly class FieldEvents
      * @param array<string, mixed> $event
      * @param int $version the field's model version the event follows on from
      * @param int|null $maxTextBytes the largest text a `text` or `source` field may hold
-     * @param \Closure(): list<array<string, mixed>> $history a source field's stored operations, read only when needed
+     * @param SourceHistory $history a source field's stored operations and index, read only when needed
+     * @param array{operations: int, text: string, index: array<string, mixed>}|null $index set to the source index
+     *     the journal stores with the event's batch, or null when the stored one stays
      *
      * @return array<string, mixed> the payload the journal stores and replays
      */
@@ -35,11 +44,13 @@ final readonly class FieldEvents
         int $version,
         int $userId,
         ?int $maxTextBytes,
-        \Closure $history,
+        SourceHistory $history,
+        ?array &$index = null,
     ): array {
+        $index = null;
         $kind = \is_string($event['kind'] ?? null) ? $event['kind'] : '';
         if ('operations' === $kind && FieldType::SOURCE === $state['type']) {
-            return $this->source($state, $event, $version, $userId, $maxTextBytes, $history);
+            return $this->source($state, $event, $version, $userId, $maxTextBytes, $history, $index);
         }
         if ('operations' === $kind && \in_array($state['type'], [FieldType::TEXT, FieldType::RICH], true)) {
             return $this->text($state, $event, $version, $maxTextBytes);
@@ -58,8 +69,7 @@ final readonly class FieldEvents
     /**
      * @param Field $state
      * @param array<string, mixed> $event
-     *
-     * @param \Closure(): list<array<string, mixed>> $history
+     * @param array{operations: int, text: string, index: array<string, mixed>}|null $store
      *
      * @return array<string, mixed>
      */
@@ -69,23 +79,44 @@ final readonly class FieldEvents
         int $version,
         int $userId,
         ?int $maxTextBytes,
-        \Closure $history,
+        SourceHistory $history,
+        ?array &$store,
     ): array {
         $operations = $this->validator->operations($event['operations'] ?? null, $version);
-        // @infection-ignore-all: without the stored text DraftSource rebuilds, which renders the same text (DraftSourceTest pins the indexed path).
-        $rendered = \is_string($state['value']) ? $state['value'] : null;
-        // A source field's version counts its operations: an index of another count is of another history.
-        $stored = $state['sourceIndex'] ?? null;
-        $index = null !== $stored && ($stored['count'] ?? null) === $version ? $stored : null;
-        $result = $this->source->extend((string) $state['initial'], $history, $operations, $userId, $index, $rendered);
+        // A source field's version counts its operations: the stored index and the batches after it make up the
+        // history only when they count as many, and the field's own batches outlive no Discard or compaction.
+        $stored = $history->index();
+        $since = null === $stored ? [] : $history->since($stored['revision']);
+        if (null !== $stored && ($stored['operations'] + \count($since)) !== $version) {
+            $stored = null;
+        }
+        $result = $this->source->extend(
+            (string) $state['initial'],
+            $history->all(...),
+            $operations,
+            $userId,
+            $stored['index'] ?? null,
+            $stored['text'] ?? null,
+            $since,
+        );
         if (\strlen($result['text']) > min($maxTextBytes ?? DraftSource::MAX_BYTES, DraftSource::MAX_BYTES)) {
             throw new DraftTooLargeException('Collaborate source exceeds its source limit.');
         }
         $state['value'] = $result['text'];
         // The field's batches hold its operations: a row written before they did loses its copy.
         unset($state['sourceEvents']);
-        $state['sourceIndex'] = $result['index'];
+        // An id of digits alone comes back from the index's keys as an integer.
+        $state['sourceHead'] = (string) array_key_last($result['index']['ids']);
         $state['version'] = $version + \count($operations);
+        // The index of a whole new reading is stored at once: until then, every append would read the history again.
+        // @infection-ignore-all: without a stored index the history is read whole, so its count of 0 is never compared.
+        if ($result['rebuilt'] || ($result['index']['count'] - ($stored['operations'] ?? 0)) >= self::INDEX_EVERY) {
+            $store = [
+                'operations' => $result['index']['count'],
+                'text' => $result['text'],
+                'index' => $result['index'],
+            ];
+        }
 
         return ['operations' => $result['operations']];
     }

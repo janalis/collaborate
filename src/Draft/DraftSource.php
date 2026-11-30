@@ -8,9 +8,9 @@ namespace Janalis\Collaborate\Draft;
  * Run-based source provenance. Hidden runs retain anchors for another author's visible insertions.
  *
  * Besides the rendered text, apply() returns an index of the history: the pieces of every run in document order,
- * hidden ones included. The journal stores it beside the events, so the next append of a transaction that follows
- * on from the latest clock is placed into it, without validating and rendering the whole history again.
- * Undo toggles and concurrent transactions (an older clock, whose sibling order the tree decides) rebuild it.
+ * hidden ones included. The journal keeps it, with the text, as a checkpoint of the history, so a later transaction
+ * that follows on from the latest clock is placed into it, without validating and rendering the whole history
+ * again. Undo toggles and concurrent transactions (an older clock, whose sibling order the tree decides) rebuild it.
  *
  * @phpstan-type Anchor array{run: string, offset: int}
  * @phpstan-type Run array{text: string, transaction: string|null, clock: int, after: Anchor|null}
@@ -34,7 +34,7 @@ final class DraftSource
      * @param list<array<string, mixed>> $operations untrusted new operations
      * @param array<string, mixed>|null $index the index the last apply() returned for `$events`
      * @param string|null $text the text the last apply() returned for `$events`
-     * @return array{text: string, events: list<array<string, mixed>>, operations: list<array<string, mixed>>, index: Index}
+     * @return array{text: string, events: list<array<string, mixed>>, operations: list<array<string, mixed>>, index: Index, rebuilt: bool}
      */
     public function apply(
         string $initial,
@@ -58,13 +58,15 @@ final class DraftSource
 
     /**
      * {@see apply()} on a history read only when the index cannot place the operations: the journal keeps the
-     * operations in its batches, and the caller matches the index with them.
+     * operations in its batches, and a checkpoint of the index at an earlier point of them.
      *
      * @param \Closure(): list<array<string, mixed>> $history trusted stored events, including their actor
      * @param list<array<string, mixed>> $operations untrusted new operations
-     * @param array<string, mixed>|null $index the index the last call returned for that history
-     * @param string|null $text the text the last call returned for that history
-     * @return array{text: string, operations: list<array<string, mixed>>, index: Index}
+     * @param array<string, mixed>|null $index the index an earlier call returned for a prefix of that history
+     * @param string|null $text the text that call returned with it
+     * @param list<array<string, mixed>> $since the trusted stored events of the history after that prefix
+     * @return array{text: string, operations: list<array<string, mixed>>, index: Index, rebuilt: bool} rebuilt
+     *     when the history was read and rendered whole
      */
     public function extend(
         string $initial,
@@ -73,13 +75,19 @@ final class DraftSource
         int $actor,
         ?array $index = null,
         ?string $text = null,
+        array $since = [],
     ): array {
         $normalized = array_map(static fn(array $operation): array => ['actor' => $actor] + $operation, $operations);
         if (null !== $index && null !== $text && self::INDEX_VERSION === ($index['v'] ?? null)) {
             /** @var Index $index */
-            $appended = $this->append($index, $text, $normalized);
+            $appended = $this->append($index, $text, [...$since, ...$normalized]);
             if (null !== $appended) {
-                return ['text' => $appended[1], 'operations' => $normalized, 'index' => $appended[0]];
+                return [
+                    'text' => $appended[1],
+                    'operations' => $normalized,
+                    'index' => $appended[0],
+                    'rebuilt' => false,
+                ];
             }
         }
         return $this->rebuild($initial, $history(), $normalized);
@@ -205,7 +213,7 @@ final class DraftSource
     /**
      * @param list<array<string, mixed>> $events
      * @param list<array<string, mixed>> $normalized
-     * @return array{text: string, operations: list<array<string, mixed>>, index: Index}
+     * @return array{text: string, operations: list<array<string, mixed>>, index: Index, rebuilt: true}
      */
     private function rebuild(string $initial, array $events, array $normalized): array
     {
@@ -375,6 +383,7 @@ final class DraftSource
                 'lengths' => $lengths,
                 'pieces' => $pieces,
             ],
+            'rebuilt' => true,
         ];
     }
 

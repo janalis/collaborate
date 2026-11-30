@@ -46,6 +46,7 @@ use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
 use Janalis\Collaborate\Form\FormSchemaDescriber;
@@ -101,6 +102,7 @@ use Symfony\Component\Console\Command\LazyCommand;
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
 #[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(DraftSave::class)]
 #[UsesClass(SaveSubscriber::class)]

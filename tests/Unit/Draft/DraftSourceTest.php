@@ -559,7 +559,7 @@ final class DraftSourceTest extends TestCase
     /** A page-rendered text of the right length that no rebuild renders: only the indexed path carries it forward. */
     private const string SENTINEL = 'qrs';
 
-    /** @return array{text: string, events: list<array<string, mixed>>, operations: list<array<string, mixed>>, index: array<string, mixed>} */
+    /** @return array{text: string, events: list<array<string, mixed>>, operations: list<array<string, mixed>>, index: array<string, mixed>, rebuilt: bool} */
     private function indexed(): array
     {
         return new DraftSource()->apply('ab', [], [$this->insert(self::A, 'X', [
@@ -588,6 +588,7 @@ final class DraftSourceTest extends TestCase
         self::assertCount(0, $reads);
         self::assertSame('YaXb', $placed['text']);
         self::assertArrayNotHasKey('events', $placed);
+        self::assertFalse($placed['rebuilt']);
         $rebuilt = new DraftSource()->extend(
             'ab',
             $history,
@@ -599,6 +600,26 @@ final class DraftSourceTest extends TestCase
         self::assertCount(1, $reads);
         self::assertSame('ab', $rebuilt['text']);
         self::assertSame(2, $rebuilt['index']['count']);
+        self::assertTrue($rebuilt['rebuilt']);
+    }
+
+    public function testExtendCatchesAnIndexUpWithTheStoredEventsAfterIt(): void
+    {
+        $base = $this->indexed();
+        $stored = ['actor' => 2] + $this->insert(self::B, 'Y', ['run' => self::A . ':0', 'offset' => 0], 2);
+        $result = new DraftSource()->extend(
+            'ab',
+            static fn(): array => throw new \LogicException('The index places them.'),
+            [$this->insert(self::C, 'Z', ['run' => 'initial', 'offset' => 1], 3)],
+            1,
+            $base['index'],
+            self::SENTINEL,
+            [$stored],
+        );
+        self::assertSame('qrYsZ', $result['text']);
+        self::assertSame([self::C], array_column($result['operations'], 'id'));
+        self::assertSame([3, 3], [$result['index']['count'], $result['index']['clock']]);
+        self::assertFalse($result['rebuilt']);
     }
 
     public function testIndexedAppendCarriesTheStoredTextForward(): void

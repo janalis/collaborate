@@ -92,6 +92,7 @@ if ($pure) {
         foreach ([
             'collaborate_draft_event' => 'draft_id',
             'collaborate_draft_field' => 'draft_id',
+            'collaborate_draft_source_index' => 'draft_id',
             'collaborate_draft' => 'id',
         ] as $table => $column) {
             $db->delete($table, [$column => $id]);

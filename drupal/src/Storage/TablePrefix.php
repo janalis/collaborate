@@ -21,6 +21,7 @@ final readonly class TablePrefix implements Middleware
     /** The bundle's tables, the longest first; an index named after one (`collaborate_draft_updated_at`) is left. */
     public const array TABLES = [
         'collaborate_notification_preference',
+        'collaborate_draft_source_index',
         'collaborate_push_subscription',
         'collaborate_notification',
         'collaborate_draft_event',

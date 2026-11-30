@@ -10,6 +10,7 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Janalis\Collaborate\Entity\Draft;
 use Janalis\Collaborate\Entity\DraftEvent;
 use Janalis\Collaborate\Entity\DraftField;
+use Janalis\Collaborate\Entity\DraftSourceIndex;
 use Janalis\Collaborate\Tests\Functional\Draft\DraftJournalTest;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -18,6 +19,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Draft::class)]
 #[CoversClass(DraftEvent::class)]
 #[CoversClass(DraftField::class)]
+#[CoversClass(DraftSourceIndex::class)]
 final class DraftSchemaTest extends TestCase
 {
     public function testTheMappingMatchesTheDocumentedSchema(): void
@@ -29,7 +31,12 @@ final class DraftSchemaTest extends TestCase
         $configuration = ORMSetup::createAttributeMetadataConfig([\dirname(__DIR__, 3) . '/src/Entity'], true);
         $configuration->enableNativeLazyObjects(true);
         $em = new EntityManager($connection, $configuration);
-        $classes = array_map($em->getClassMetadata(...), [Draft::class, DraftEvent::class, DraftField::class]);
+        $classes = array_map($em->getClassMetadata(...), [
+            Draft::class,
+            DraftEvent::class,
+            DraftField::class,
+            DraftSourceIndex::class,
+        ]);
 
         $changes = array_values(array_filter(
             new SchemaTool($em)->getUpdateSchemaSql($classes),
@@ -50,7 +57,12 @@ final class DraftSchemaTest extends TestCase
             $documented,
         ));
         self::assertSame(
-            ['collaborate_draft', 'collaborate_draft_event', 'collaborate_draft_field'],
+            [
+                'collaborate_draft',
+                'collaborate_draft_event',
+                'collaborate_draft_field',
+                'collaborate_draft_source_index',
+            ],
             array_map(static fn($metadata): string => $metadata->getTableName(), $classes),
         );
         $connection->close();

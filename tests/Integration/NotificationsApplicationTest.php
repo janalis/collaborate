@@ -39,6 +39,7 @@ use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Admission;
 use Janalis\Collaborate\Hub\HubGuard;
@@ -126,6 +127,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 #[UsesClass(DraftSave::class)]
 #[UsesClass(EventValidator::class)]
 #[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(UpdatesSubscriber::class)]
 #[UsesClass(Grant::class)]
 #[UsesClass(RenewSubscriber::class)]

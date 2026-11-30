@@ -51,9 +51,11 @@ use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Entity\Draft;
 use Janalis\Collaborate\Entity\DraftEvent;
 use Janalis\Collaborate\Entity\DraftField;
+use Janalis\Collaborate\Entity\DraftSourceIndex;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
 use Janalis\Collaborate\Form\FormSchemaDescriber;
@@ -112,6 +114,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[CoversClass(DraftValues::class)]
 #[CoversClass(EventValidator::class)]
 #[CoversClass(FieldEvents::class)]
+#[CoversClass(SourceHistory::class)]
 #[CoversClass(FieldDefinitions::class)]
 #[CoversClass(DraftSave::class)]
 #[CoversClass(DraftText::class)]
@@ -123,6 +126,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[CoversClass(Draft::class)]
 #[CoversClass(DraftEvent::class)]
 #[CoversClass(DraftField::class)]
+#[CoversClass(DraftSourceIndex::class)]
 #[CoversClass(CollaborateFormExtension::class)]
 #[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(TranslatableFieldKeyResolver::class)]

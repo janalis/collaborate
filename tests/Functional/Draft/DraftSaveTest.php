@@ -22,6 +22,7 @@ use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Article;
 use Janalis\Collaborate\Updates\SavedChanges;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -51,6 +52,7 @@ use Symfony\Component\Translation\IdentityTranslator;
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
 #[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldDefinitions::class)]
 #[UsesClass(RecordIdentifier::class)]
 #[UsesClass(JournalDialect::class)]

@@ -9,12 +9,14 @@ use Doctrine\DBAL\Connection;
 use Janalis\Collaborate\Draft\Dialect\JournalDialect;
 
 /**
- * The rows of the drafts {@see DraftJournal} keeps: one per draft, one per field state, one per batch. Every query of
- * the journal is here; what they mean, the order they run in and the locks they run under are the journal's.
+ * The rows of the drafts {@see DraftJournal} keeps: one per draft, one per field state, one per batch, and one
+ * checkpoint of each source field's index. Every query of the journal is here; what they mean, the order they run in
+ * and the locks they run under are the journal's.
  *
  * @phpstan-import-type Field from DraftJournal
  * @phpstan-import-type Batch from DraftJournal
  * @phpstan-import-type Draft from DraftJournal
+ * @phpstan-type Checkpoint array{revision: int, operations: int, text: string, index: array<string, mixed>}
  *
  * @internal the journal's own
  */
@@ -248,13 +250,17 @@ final class JournalStore
     /** The operations of a source field, in journal order: its batches hold every one since it last started over
      * (a Discard, a compaction or a schema change deletes them with the field's history).
      *
+     * @param int $since the revision of the last batch to leave out, 0 for none
+     *
      * @return list<array<string, mixed>>
      */
-    public function sourceEvents(string $id, string $field): array
+    // @infection-ignore-all: revisions start at 1, so the events after revision 0 and after -1 are the same.
+    public function sourceEvents(string $id, string $field, int $since = 0): array
     {
         /** @var list<array{revision: int|numeric-string, payload: string}> $rows */
-        $rows = $this->db()->fetchAllAssociative('SELECT revision, payload FROM collaborate_draft_event WHERE draft_id = ? AND field = ?', [
+        $rows = $this->db()->fetchAllAssociative('SELECT revision, payload FROM collaborate_draft_event WHERE draft_id = ? AND revision > ? AND field = ?', [
             $id,
+            $since,
             $field,
         ]);
         // As events() does: MySQL can filesort JSON payloads even when the revision index could supply the order.
@@ -270,6 +276,33 @@ final class JournalStore
         return $events;
     }
 
+    /** @return Checkpoint|null the index a source field last stored, with the text it renders, as of the batch of
+     *     `revision`, the field's `operations`th operation
+     */
+    public function sourceIndex(string $id, string $field): ?array
+    {
+        $state = $this->db()->fetchOne('SELECT state FROM collaborate_draft_source_index WHERE draft_id = ? AND field = ?', [
+            $id,
+            $field,
+        ]);
+        if (false === $state) {
+            return null;
+        }
+        /** @var Checkpoint */
+        return json_decode((string) $state, true, flags: \JSON_THROW_ON_ERROR);
+    }
+
+    /** @param Checkpoint $checkpoint */
+    public function writeSourceIndex(string $id, string $field, array $checkpoint): void
+    {
+        $this->db()->delete('collaborate_draft_source_index', ['draft_id' => $id, 'field' => $field]);
+        $this->db()->insert('collaborate_draft_source_index', [
+            'draft_id' => $id,
+            'field' => $field,
+            'state' => self::encode($checkpoint),
+        ]);
+    }
+
     /** @return list<string> the fields the journal holds batches of */
     public function journalledFields(string $id): array
     {
@@ -279,14 +312,19 @@ final class JournalStore
         ]);
     }
 
-    /** @param list<string> $fields */
+    /** Deletes the fields' batches, and the indexes of their histories.
+     *
+     * @param list<string> $fields
+     */
     public function deleteEvents(string $id, array $fields): void
     {
-        $this->db()->executeStatement(
-            'DELETE FROM collaborate_draft_event WHERE draft_id = ? AND field IN (?)',
-            [$id, $fields],
-            [1 => ArrayParameterType::STRING],
-        );
+        foreach (['collaborate_draft_event', 'collaborate_draft_source_index'] as $table) {
+            $this->db()->executeStatement(
+                'DELETE FROM ' . $table . ' WHERE draft_id = ? AND field IN (?)',
+                [$id, $fields],
+                [1 => ArrayParameterType::STRING],
+            );
+        }
     }
 
     /** Empties the journal of a compacted draft, leaving the row that names the generations it replaced, `$generation`
@@ -296,6 +334,7 @@ final class JournalStore
     {
         $rebasedFrom = [...$this->rebasedFrom($id), $generation];
         $this->db()->delete('collaborate_draft_event', ['draft_id' => $id]);
+        $this->db()->delete('collaborate_draft_source_index', ['draft_id' => $id]);
         $this->db()->insert('collaborate_draft_event', [
             'draft_id' => $id,
             'revision' => $revision,
@@ -354,6 +393,7 @@ final class JournalStore
             }
             $this->db()->delete('collaborate_draft_field', ['draft_id' => $id]);
             $this->db()->delete('collaborate_draft_event', ['draft_id' => $id]);
+            $this->db()->delete('collaborate_draft_source_index', ['draft_id' => $id]);
 
             return true;
         });

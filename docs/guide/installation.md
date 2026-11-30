@@ -59,14 +59,15 @@ your collaborators, since every one of them requires the configured
 
 ## 3. Create the tables
 
-Shared drafts use three tables, mapped by the bundle's entities
-`Janalis\Collaborate\Entity\{Draft,DraftField,DraftEvent}`:
+Shared drafts use four tables, mapped by the bundle's entities
+`Janalis\Collaborate\Entity\{Draft,DraftField,DraftEvent,DraftSourceIndex}`:
 
 | Table | Holds |
 |---|---|
 | `collaborate_draft` | One row per draft: its generation, revisions, size, created record and last saver. |
 | `collaborate_draft_field` | One row per field: its schema, saved value and current state. |
 | `collaborate_draft_event` | The journal: one row per accepted batch of changes. |
+| `collaborate_draft_source_index` | One row per headless source field: the index of its history, as of a recent batch. |
 
 With DoctrineMigrationsBundle, generate a migration as usual:
 

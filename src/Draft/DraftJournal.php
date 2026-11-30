@@ -11,7 +11,7 @@ use Symfony\Contracts\Service\ResetInterface;
  * PHP orders opaque editor operations; CKEditor performs their model-level transformations.
  *
  * @phpstan-type SchemaField array{type: string, initial: mixed, schema?: string, formName?: string, unordered?: bool}
- * @phpstan-type Field array{type: string, initial: mixed, version: int|null, value: mixed, saved: mixed, initialVersion?: int, schema?: string, formName?: string, unordered?: bool, savedVersion?: int|null, savedAt?: float, graveyardLength?: int, sourceEvents?: list<array<string, mixed>>, sourceIndex?: array<string, mixed>, discardedAt?: int}
+ * @phpstan-type Field array{type: string, initial: mixed, version: int|null, value: mixed, saved: mixed, initialVersion?: int, schema?: string, formName?: string, unordered?: bool, savedVersion?: int|null, savedAt?: float, graveyardLength?: int, sourceEvents?: list<array<string, mixed>>, sourceHead?: string, discardedAt?: int}
  * @phpstan-type Batch array{id: string, field: string, kind: string, version: int, revision: int, userId: int, label: string, operations?: list<array<string, mixed>>, value?: mixed, labels?: array<array-key, string>, fields?: list<string>}
  * @phpstan-type Actor array{userId: int, label: string}
  * @phpstan-type Draft array{id: string, generation: int, revision: int, savedRevision: int, bytes: int, recordId: string|null, updatedAt: string, fields: array<string, Field>, savedBy?: Actor|null}
@@ -187,7 +187,7 @@ class DraftJournal implements ResetInterface
                         $state['initialVersion'],
                         $state['graveyardLength'],
                         $state['sourceEvents'],
-                        $state['sourceIndex'],
+                        $state['sourceHead'],
                     );
                     $state['version'] = null;
                     $state['savedVersion'] = null;
@@ -370,13 +370,15 @@ class DraftJournal implements ResetInterface
             if ($event['version'] !== $version) {
                 throw new DraftConflictException('Collaborate model revision changed.');
             }
+            $index = null;
             $payload = $this->events->apply(
                 $state,
                 $event,
                 $version,
                 $userId,
                 $maxTextBytes,
-                fn(): array => $this->store->sourceEvents($id, $field),
+                new SourceHistory($this->store, $id, $field),
+                $index,
             );
             $clean = $draft['savedRevision'] === $draft['revision'];
             /** @var Batch $accepted */
@@ -406,6 +408,9 @@ class DraftJournal implements ResetInterface
             $this->store->insert($id, $accepted, $stored);
             $draft['bytes'] += \strlen($stored);
             $this->store->write($id, $draft, [$field]);
+            if (null !== $index) {
+                $this->store->writeSourceIndex($id, $field, ['revision' => $accepted['revision']] + $index);
+            }
 
             return $accepted;
         });
@@ -805,7 +810,7 @@ class DraftJournal implements ResetInterface
         $field['value'] = $field['saved'];
         $field['version'] = null;
         $field['savedVersion'] = null;
-        unset($field['initialVersion'], $field['graveyardLength'], $field['sourceEvents'], $field['sourceIndex']);
+        unset($field['initialVersion'], $field['graveyardLength'], $field['sourceEvents'], $field['sourceHead']);
 
         return $field;
     }

@@ -16,12 +16,16 @@ keeps the shared source or replaces its provenance with the persisted source.
 `replay()` accepts an optional prior `digest` to omit unchanged field snapshots.
 
 `Draft\DraftSource` validates and renders the `source` event protocol. The journal
-keeps the index it returns in the field state as `sourceIndex` (the runs' pieces in
-document order), so a transaction that follows on from the latest clock is placed
-without replaying the history; toggles and concurrent transactions rebuild it from the
-field's batches, which hold every operation: the field row keeps no copy. Replays never
-ship `sourceIndex`, and read `sourceEvents` from the batches only for a page whose digest
-differs (the digest names the history by its last operation). The browser
+keeps the index it returns (the runs' pieces in document order), with the text it
+renders, in `collaborate_draft_source_index`, as of one of the field's batches: an append
+catches it up from the batches after that one and places a transaction that follows on
+from the latest clock without replaying the history; toggles and concurrent transactions
+rebuild it from the field's batches, which hold every operation. The index is stored again
+after a rebuild and once it falls 32 operations behind; a Discard, a compaction or a
+schema change deletes it with the batches. The field row keeps the text, the version and
+the last operation's id (`sourceHead`), no copy of the history. Replays never ship the
+index or `sourceHead`, and read `sourceEvents` from the batches only for a page whose
+digest differs (the digest names the history by its last operation). The browser
 imports `SourceAdapter` from `@janalis/collaborate/draft/source-adapter.js` for
 run-provenance transactions, tracked ranges, captured edits and selective undo, and
 `HeadlessSession` from `@janalis/collaborate/draft/headless-session.js` for the loop that

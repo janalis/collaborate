@@ -16,6 +16,7 @@ use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\FormDraft;
 use Janalis\Collaborate\Draft\JournalStore;
+use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Hub\HubSession;
 use Janalis\Collaborate\Hub\HubSessions;
 use Janalis\Collaborate\Hub\Notice;
@@ -79,6 +80,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(DraftView::class)]
 #[UsesClass(JournalStore::class)]
 #[UsesClass(FieldEvents::class)]
+#[UsesClass(SourceHistory::class)]
 #[UsesClass(FieldNames::class)]
 final class NotificationsOffTest extends ApplicationTestCase
 {

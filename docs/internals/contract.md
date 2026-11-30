@@ -23,9 +23,10 @@ from the latest clock without replaying the history; toggles and concurrent tran
 rebuild it from the field's batches, which hold every operation. The index is stored again
 after a rebuild and once it falls 4 operations behind, packed in lists of strings and
 integers (`DraftSource::pack()`); a Discard, a compaction or a
-schema change deletes it with the batches. The field row keeps the text, the version and
-the last operation's id (`sourceHead`), no copy of the history. Replays never ship the
-index or `sourceHead`, and read `sourceEvents` from the batches only for a page whose
+schema change deletes it with the batches. The field row keeps the text, the version,
+the last operation's id (`sourceHead`) and the latest clock (`sourceClock`), no copy of the
+history. Replays never ship the index, `sourceHead` or `sourceClock`, and read
+`sourceEvents` from the batches only for a page whose
 digest differs (the digest names the history by its last operation). The browser
 imports `SourceAdapter` from `@janalis/collaborate/draft/source-adapter.js` for
 run-provenance transactions, tracked ranges, captured edits and selective undo, and

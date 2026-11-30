@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A concurrent edit of an older clock, which reads its source's history whole,
+  no longer reads the stored index first: the field's row keeps the latest clock
+  (`sourceClock`), which replays do not send.
+
 ## [0.7.1] - 2026-11-30
 
 ### Changed

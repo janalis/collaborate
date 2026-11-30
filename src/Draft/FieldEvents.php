@@ -86,7 +86,8 @@ final readonly class FieldEvents
         // history only when they count as many, and the field's own batches outlive no Discard or compaction.
         // Only transactions that follow on from the latest clock are placed into the index: an undo, or a concurrent
         // edit of an older clock, reads the history whole, and no index first.
-        // @infection-ignore-all: clocks start at 1, and a field's first transaction, the only one of clock 1, has no index.
+        // @infection-ignore-all: a row without the clock has no index yet, or one written by 0.7.1, whose next transaction
+        // has a clock past 1: a default from -1 to 1 reads the index alike, or reads none where there is none.
         $latest = $state['sourceClock'] ?? 0;
         $placed = [] === array_filter(
             $operations,

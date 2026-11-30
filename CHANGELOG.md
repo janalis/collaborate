@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-30
+
 ### Changed
 
 - A source field's stored index is packed into lists of strings and integers,
@@ -818,7 +820,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FormContextInterface` (which record a page edits).
 - English and French translations.
 
-[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/janalis/collaborate/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/janalis/collaborate/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/janalis/collaborate/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/janalis/collaborate/compare/v0.6.0...v0.6.1

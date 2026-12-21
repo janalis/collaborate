@@ -123,6 +123,8 @@ drupal-install: ## Build the Drupal test site (tests/Application/Drupal) on DRUP
 	echo "require __DIR__ . '/../../../bin/settings.php';" >> $(DRUPAL)/web/sites/default/settings.php
 	cd $(DRUPAL) && vendor/bin/drush recipe core/recipes/article_tags
 	cd $(DRUPAL) && vendor/bin/drush recipe core/recipes/content_editor_role
+# The site administers on Claro, which the standard profile installs before Drupal 11.5 and default_admin from it on.
+	cd $(DRUPAL) && vendor/bin/drush theme:install claro -y && vendor/bin/drush config:set system.theme admin claro -y
 	cd $(DRUPAL) && vendor/bin/drush pm:install collaborate -y
 	cd $(DRUPAL) && vendor/bin/drush php:script bin/fixtures.php
 	cd $(DRUPAL) && vendor/bin/drush cache:rebuild

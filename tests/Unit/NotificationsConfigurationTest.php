@@ -362,7 +362,7 @@ final class NotificationsConfigurationTest extends TestCase
         }
         $mapping = $mappings['JanalisCollaborateNotifications'];
         self::assertSame('Janalis\Collaborate\Notification\Entity', $mapping['prefix'] ?? null);
-        self::assertSame('JanalisCollaborateNotifications', $mapping['alias'] ?? null);
+        self::assertArrayNotHasKey('alias', $mapping);
         self::assertFalse($mapping['is_bundle'] ?? null);
         self::assertSame('attribute', $mapping['type'] ?? null);
         self::assertIsString($mapping['dir'] ?? null);

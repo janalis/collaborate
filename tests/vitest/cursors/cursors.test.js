@@ -1027,6 +1027,32 @@ test('outlines the field a peer is in with its colour and name, and clears it wh
   expect(kind.hasAttribute('data-peer-focus-label')).toBe(false);
 });
 
+test('looks for outlines to clear only while a field is or was just outlined', async () => {
+  await start();
+  document
+    .querySelector('main')
+    .insertAdjacentHTML('beforeend', '<form data-collaborate="{}"><input name="Record[title]"></form>');
+  const query = vi.spyOn(document, 'querySelectorAll');
+  const scans = () => query.mock.calls.filter(([selector]) => selector === '[data-peer-focus]').length;
+  const layout = async () => {
+    document.body.dispatchEvent(new Event('scroll'));
+    await vi.advanceTimersByTimeAsync(20);
+  };
+  receive({ anchor: null, field: null });
+  await layout();
+  expect(scans()).toBe(0);
+  receive({ sequence: 2, field: 'Record[title]' });
+  expect(document.querySelector('[name="Record[title]"]').dataset.peerFocus).toBe('purple');
+  receive({ sequence: 3, kind: 'leave', anchor: null, field: null });
+  expect(document.querySelector('[name="Record[title]"]').hasAttribute('data-peer-focus')).toBe(false);
+  const cleared = scans();
+  expect(cleared).toBeGreaterThan(0);
+  await layout();
+  await layout();
+  expect(scans()).toBe(cleared);
+  query.mockRestore();
+});
+
 test('rejects a field that is not a short control name', async () => {
   await start();
   for (const field of ['', 7, 'x'.repeat(513)]) receive({ anchor: null, field });

@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-22
+
 ### Changed
 
 - The bundle's Doctrine mappings no longer set `alias`, deprecated by DoctrineBundle
@@ -846,7 +848,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FormContextInterface` (which record a page edits).
 - English and French translations.
 
-[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/janalis/collaborate/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/janalis/collaborate/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/janalis/collaborate/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/janalis/collaborate/compare/v0.7.0...v0.7.1

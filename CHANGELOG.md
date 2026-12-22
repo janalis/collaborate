@@ -11,6 +11,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   layout frame while no peer is in a field and none was outlined. On a page of
   about 100,000 elements that query took about 1.7 ms, some six times per
   keystroke.
+- A source's tracked range, read for its start or end, and an edit of the source
+  no longer scan a whole span of text for characters beyond the BMP: a span's
+  code point count against its length tells. On a 900 KB source, some 10 ms a
+  keystroke.
 
 ## [0.7.2] - 2026-11-30
 

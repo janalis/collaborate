@@ -10,6 +10,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The bundle's Doctrine mappings no longer set `alias`, deprecated by DoctrineBundle
   3.4 (Doctrine ORM 3 has no entity namespace aliases).
 
+## [0.7.3] - 2026-12-22
+
+### Changed
+
+- Cursors no longer look for outlined fields across the whole page on every
+  layout frame while no peer is in a field and none was outlined. On a page of
+  about 100,000 elements that query took about 1.7 ms, some six times per
+  keystroke.
+- A source's tracked range, read for its start or end, and an edit of the source
+  no longer scan a whole span of text for characters beyond the BMP: a span's
+  code point count against its length tells. On a 900 KB source, some 10 ms a
+  keystroke.
+
 ## [0.7.2] - 2026-11-30
 
 ### Changed
@@ -833,7 +846,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FormContextInterface` (which record a page edits).
 - English and French translations.
 
-[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/janalis/collaborate/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/janalis/collaborate/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/janalis/collaborate/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/janalis/collaborate/compare/v0.6.2...v0.7.0

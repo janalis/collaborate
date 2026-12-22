@@ -13,6 +13,16 @@ import { checkRange, codepoints, hasPairs, orderSplices, sliceCodepoints } from 
 /** @typedef {{run:string, start:number, end:number, text:string, visible:boolean}} Span */
 /** @typedef {{text:string, spans:Span[], bytes:number, runs:number}} Projection */
 
+// A visible span counts its code points in `end - start` and its UTF-16 units in its text's length: they differ only
+// when it holds a pair. The length tells, where scanning a long run's text for pairs at every offset read would not.
+/** @param {Span} span */
+const plain = (span) => span.text.length === span.end - span.start;
+/** A visible span's text from code point `start` to `end`. @param {Span} span @param {number} start @param {number} [end] */
+const slicePoints = (span, start, end) =>
+  plain(span) ? span.text.slice(start, end) : sliceCodepoints(span.text, start, end);
+/** The code points in a visible span's first `units` UTF-16 units. @param {Span} span @param {number} units */
+const pointsIn = (span, units) => (plain(span) ? units : codepoints(span.text.slice(0, units)));
+
 /** The largest source, in UTF-8 bytes, as the server's `DraftSource::MAX_BYTES`. */
 export const MAX_SOURCE_BYTES = 2_097_152;
 /** The most runs a source holds, the implicit initial run included, as the server's `DraftSource::MAX_RUNS`. */
@@ -159,10 +169,10 @@ export class SourceAdapter {
     for (const [index, span] of projection.spans.entries()) {
       if (span.run === after.run && span.start <= after.offset && after.offset < span.end) {
         const cut = after.offset + 1 - span.start;
-        const head = { ...span, end: span.start + cut, text: span.visible ? sliceCodepoints(span.text, 0, cut) : '' };
+        const head = { ...span, end: span.start + cut, text: span.visible ? slicePoints(span, 0, cut) : '' };
         const replacement = [head, run];
         if (head.end < span.end)
-          replacement.push({ ...span, start: head.end, text: span.visible ? sliceCodepoints(span.text, cut) : '' });
+          replacement.push({ ...span, start: head.end, text: span.visible ? slicePoints(span, cut) : '' });
         at += head.text.length;
         const spans = [...projection.spans];
         spans.splice(index, 1, ...replacement);
@@ -189,7 +199,7 @@ export class SourceAdapter {
       const from = Math.max(span.start, removal.start);
       const to = Math.min(span.end, removal.end);
       const piece = (/** @type {number} */ start, /** @type {number} */ end) =>
-        span.visible ? sliceCodepoints(span.text, start - span.start, end - span.start) : '';
+        span.visible ? slicePoints(span, start - span.start, end - span.start) : '';
       if (span.start < from) {
         const head = { ...span, end: from, text: piece(span.start, from) };
         spans.push(head);
@@ -287,14 +297,14 @@ export class SourceAdapter {
         if (spanAt < splice.start) {
           after = {
             run: span.run,
-            offset: span.start + codepoints(span.text.slice(0, Math.min(splice.start, spanEnd) - spanAt)) - 1,
+            offset: span.start + pointsIn(span, Math.min(splice.start, spanEnd) - spanAt) - 1,
           };
         }
         const start = Math.max(splice.start, spanAt);
         const end = Math.min(splice.end, spanEnd);
         if (start < end) {
-          const from = span.start + codepoints(span.text.slice(0, start - spanAt));
-          const to = from + codepoints(span.text.slice(start - spanAt, end - spanAt));
+          const from = span.start + pointsIn(span, start - spanAt);
+          const to = span.start + pointsIn(span, end - spanAt);
           const last = event.deletes.at(-1);
           if (last?.run === span.run && last.end === from) last.end = to;
           else event.deletes.push({ run: span.run, start: from, end: to });
@@ -386,7 +396,7 @@ export class SourceAdapter {
     let spanAt = 0;
     for (const span of projection.spans) {
       if (span.visible && spanAt <= at && at < spanAt + span.text.length)
-        return { run: span.run, offset: span.start + codepoints(span.text.slice(0, at - spanAt)) };
+        return { run: span.run, offset: span.start + pointsIn(span, at - spanAt) };
       spanAt += span.text.length;
     }
     return null;
@@ -397,7 +407,7 @@ export class SourceAdapter {
     let at = 0;
     for (const span of this.layout().spans) {
       if (anchor?.run === span.run && span.start <= anchor.offset && anchor.offset < span.end) {
-        return at + (span.visible ? sliceCodepoints(span.text, 0, anchor.offset - span.start).length : 0);
+        return at + (span.visible ? slicePoints(span, 0, anchor.offset - span.start).length : 0);
       }
       at += span.text.length;
     }

@@ -462,6 +462,9 @@ export function initCursors(
     markFields();
   }
 
+  // Whether the last pass outlined a field: until one does, no outline is left on the page to clear.
+  let outlined = false;
+
   // Each peer's focused field, outlined in its colour and named; a replay may have redrawn the field since.
   function markFields() {
     /** @type {Map<Element, Peer[]>} */
@@ -481,6 +484,9 @@ export function initCursors(
         /** @type {Peer[]} */ (marked.get(group)).push(peer);
       }
     }
+    // Every layout frame comes here: on a large page, looking for outlines when there can be none costs the frame.
+    if (!marked.size && !outlined) return;
+    outlined = marked.size > 0;
     for (const element of document.querySelectorAll('[data-peer-focus]')) {
       if (!marked.has(element)) {
         element.removeAttribute('data-peer-focus');

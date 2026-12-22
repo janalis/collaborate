@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The bundle's Doctrine mappings no longer set `alias`, deprecated by DoctrineBundle
+  3.4 (Doctrine ORM 3 has no entity namespace aliases).
+
 ## [0.7.3] - 2026-12-22
 
 ### Changed

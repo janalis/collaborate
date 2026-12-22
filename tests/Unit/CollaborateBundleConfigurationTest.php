@@ -348,6 +348,7 @@ final class CollaborateBundleConfigurationTest extends TestCase
         self::assertSame('attribute', $mapping['type'] ?? null);
         self::assertFalse($mapping['is_bundle'] ?? null);
         self::assertSame('Janalis\Collaborate\Entity', $mapping['prefix'] ?? null);
+        self::assertArrayNotHasKey('alias', $mapping);
         self::assertIsString($mapping['dir'] ?? null);
         self::assertSame(realpath($root . '/src/Entity'), realpath($mapping['dir']));
     }

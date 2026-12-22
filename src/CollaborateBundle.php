@@ -205,7 +205,6 @@ final class CollaborateBundle extends AbstractBundle
                             'is_bundle' => false,
                             'dir' => __DIR__ . '/Entity',
                             'prefix' => 'Janalis\Collaborate\Entity',
-                            'alias' => 'JanalisCollaborate',
                         ],
                     ]
                         + (
@@ -217,7 +216,6 @@ final class CollaborateBundle extends AbstractBundle
                                         'is_bundle' => false,
                                         'dir' => __DIR__ . '/Notification/Entity',
                                         'prefix' => 'Janalis\Collaborate\Notification\Entity',
-                                        'alias' => 'JanalisCollaborateNotifications',
                                     ],
                                 ] : []
                         ),

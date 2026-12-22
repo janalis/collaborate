@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Cursors no longer look for outlined fields across the whole page on every
+  layout frame while no peer is in a field and none was outlined. On a page of
+  about 100,000 elements that query took about 1.7 ms, some six times per
+  keystroke.
+
 ## [0.7.2] - 2026-11-30
 
 ### Changed

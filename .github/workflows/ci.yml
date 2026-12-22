@@ -276,12 +276,13 @@ jobs:
       fail-fast: false
       matrix:
         # The module's tests on each database its journal speaks to, in parallel; Mago, the built assets and the
-        # browser scenarios once. The oldest Drupal the module declares runs its tests too.
+        # browser scenarios once. The oldest Drupal the module declares runs its tests too: out of security support,
+        # every release of it carries advisories, which Composer installs only once told to.
         include:
           - { drupal: '^11.4', database: mariadb, full: true }
           - { drupal: '^11.4', database: postgresql }
           - { drupal: '^11.4', database: sqlite }
-          - { drupal: '~11.3.0', database: mariadb }
+          - { drupal: '~11.3.0', database: mariadb, unsupported: true }
     services:
       database:
         image: mariadb:11.4
@@ -312,6 +313,9 @@ jobs:
         run: |
           composer require --no-update --working-dir=tests/Application/Drupal "drupal/core-recommended:${{ matrix.drupal }}" "drupal/core-composer-scaffold:${{ matrix.drupal }}"
           composer require --dev --no-update --working-dir=tests/Application/Drupal "drupal/core-dev:${{ matrix.drupal }}"
+      - name: Install the oldest Drupal despite its advisories
+        if: matrix.unsupported
+        run: composer config --working-dir=tests/Application/Drupal policy.advisories.block false
       - run: make drupal-install
       # Mago on the module, against the site's Drupal: the issues of mago.drupal-baseline.toml are known.
       - if: matrix.full

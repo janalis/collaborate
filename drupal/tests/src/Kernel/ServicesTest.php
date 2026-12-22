@@ -20,6 +20,7 @@ use Janalis\Collaborate\Hub\Transport\Mercure\MercureTransport;
 use Janalis\Collaborate\Security\CurrentUserInterface;
 use Janalis\Collaborate\Twig\CollaborateExtension;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\DependencyInjection\Container;
 
 /** The bundle's services in Drupal's container, on the module's adapters and Drupal's database. */
 #[RunTestsInSeparateProcesses]
@@ -61,6 +62,8 @@ final class ServicesTest extends KernelTestBase
     /** A service the bundle adds, and the wiring pass does not map, fails here rather than on a page. */
     public function testEveryServiceOfTheBundleIsBuilt(): void
     {
+        // Drupal declares the test container as Symfony's interface; the one it builds lists its services.
+        self::assertInstanceOf(Container::class, $this->container);
         $ids = array_values(array_filter(
             $this->container->getServiceIds(),
             static fn(string $id): bool => (

@@ -8,6 +8,7 @@ use Drupal\collaborate\Bridge\EntityForms;
 use Drupal\collaborate\Security\DrupalCurrentUser;
 use Drupal\collaborate\Storage\Connections;
 use Drupal\collaborate\Storage\Schema;
+use Drupal\Component\DependencyInjection\ContainerInterface as DrupalContainerInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Janalis\Collaborate\Bridge\Bridge;
 use Janalis\Collaborate\Controller\DraftController;
@@ -61,8 +62,13 @@ final class ServicesTest extends KernelTestBase
     /** A service the bundle adds, and the wiring pass does not map, fails here rather than on a page. */
     public function testEveryServiceOfTheBundleIsBuilt(): void
     {
+        // Drupal's kernel test container is typed as Symfony's, which lists no ids.
+        $container = $this->container;
+        self::assertInstanceOf(DrupalContainerInterface::class, $container);
+        /** @var list<string> $serviceIds */
+        $serviceIds = $container->getServiceIds();
         $ids = array_values(array_filter(
-            $this->container->getServiceIds(),
+            $serviceIds,
             static fn(string $id): bool => (
                 str_starts_with($id, 'Janalis\\Collaborate\\') || str_starts_with($id, 'janalis_collaborate.')
             ),

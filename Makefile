@@ -123,6 +123,8 @@ drupal-install: ## Build the Drupal test site (tests/Application/Drupal) on DRUP
 	echo "require __DIR__ . '/../../../bin/settings.php';" >> $(DRUPAL)/web/sites/default/settings.php
 	cd $(DRUPAL) && vendor/bin/drush recipe core/recipes/article_tags
 	cd $(DRUPAL) && vendor/bin/drush recipe core/recipes/content_editor_role
+# The site administers on Claro, which the standard profile installs before Drupal 11.5 and default_admin from it on.
+	cd $(DRUPAL) && vendor/bin/drush theme:install claro -y && vendor/bin/drush config:set system.theme admin claro -y
 	cd $(DRUPAL) && vendor/bin/drush pm:install collaborate -y
 	cd $(DRUPAL) && vendor/bin/drush php:script bin/fixtures.php
 	cd $(DRUPAL) && vendor/bin/drush cache:rebuild
@@ -132,9 +134,10 @@ drupal-quality: ## Format-check, lint and analyze the Drupal module (Mago, mago.
 	vendor/bin/mago --config mago.drupal.toml lint
 	vendor/bin/mago --config mago.drupal.toml analyze --baseline mago.drupal-baseline.toml
 
+# The ignored deprecations reach Drupal through DRUPAL_DEPRECATION_FILTER_CONFIG from 11.5, SYMFONY_DEPRECATIONS_HELPER before.
 drupal-test: ## Run the Drupal module's unit, kernel and functional tests (the site serving on DRUPAL_PORT; DRUPAL_TEST_DATABASE_URL=pgsql://…|sqlite://localhost//…)
 	cat $(DRUPAL)/web/core/.deprecation-ignore.txt $(DRUPAL)/deprecation-ignore.txt > $(DRUPAL)/web/sites/deprecation-ignore.txt
-	cd $(DRUPAL) && SYMFONY_DEPRECATIONS_HELPER="ignoreFile=$(CURDIR)/$(DRUPAL)/web/sites/deprecation-ignore.txt" SIMPLETEST_DB="$(DRUPAL_TEST_DATABASE_URL)" SIMPLETEST_BASE_URL="http://127.0.0.1:$(DRUPAL_PORT)" vendor/bin/phpunit -c web/core/phpunit.xml.dist web/modules/contrib/collaborate_drupal/tests $(PHPUNIT_ARGS)
+	cd $(DRUPAL) && SYMFONY_DEPRECATIONS_HELPER="ignoreFile=$(CURDIR)/$(DRUPAL)/web/sites/deprecation-ignore.txt" DRUPAL_DEPRECATION_FILTER_CONFIG='{"projectIgnoreFile":"$(CURDIR)/$(DRUPAL)/web/sites/deprecation-ignore.txt"}' SIMPLETEST_DB="$(DRUPAL_TEST_DATABASE_URL)" SIMPLETEST_BASE_URL="http://127.0.0.1:$(DRUPAL_PORT)" vendor/bin/phpunit -c web/core/phpunit.xml.dist web/modules/contrib/collaborate_drupal/tests $(PHPUNIT_ARGS)
 
 drupal-e2e: ## Run the Playwright scenarios against the Drupal test site under FrankenPHP
 	npx playwright test --project=drupal $(ARGS)

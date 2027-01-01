@@ -57,6 +57,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Drupal: posting a comment no longer answers a 500 to those who may collaborate.
   Comment forms are not shared, and a form submitted without a draft is not
   compared with one.
+- Drupal: a menu link is added to the menu its form was opened for. Its save
+  compared the draft with a bare new link, of the Tools menu, and was refused.
 
 ### Removed
 

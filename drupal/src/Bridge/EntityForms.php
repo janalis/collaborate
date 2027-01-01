@@ -293,8 +293,8 @@ final class EntityForms
 
     /**
      * The fields of the record as stored, as a page opening it now would describe them: the submitted form's own
-     * defaults are what its last rebuild ("Add another item") was submitted with. Null for a translation being
-     * added, which is not stored yet.
+     * defaults are what its last rebuild ("Add another item") was submitted with. Null for a new entity, or a
+     * translation being added, which is not stored yet.
      *
      * @return array<string, SchemaField>|null
      */
@@ -304,8 +304,9 @@ final class EntityForms
         if (!$entity instanceof ContentEntityInterface) {
             return [];
         }
-        $storage = $this->entities->getStorage($entity->getEntityTypeId());
-        $bundle = $entity->getEntityType()->getKey('bundle');
+        if ($entity->isNew()) {
+            return null;
+        }
         // The entities it holds as revisions (paragraphs) as stored: the submission changed those it loaded.
         foreach ($entity->getFieldDefinitions() as $definition) {
             $target = $definition->getSetting('target_type');
@@ -313,14 +314,12 @@ final class EntityForms
                 $this->entities->getStorage($target)->resetCache();
             }
         }
-        $fresh = $entity->isNew()
-            ? $storage->create(\is_string($bundle) && '' !== $bundle ? [$bundle => $entity->bundle()] : [])
-            : $this->stored($entity);
+        $fresh = $this->stored($entity);
         if (!$fresh instanceof ContentEntityInterface) {
             return [];
         }
         $langcode = $entity->language()->getId();
-        if (!$entity->isNew() && !$entity->isDefaultTranslation()) {
+        if (!$entity->isDefaultTranslation()) {
             if (!$fresh->hasTranslation($langcode)) {
                 return null;
             }
@@ -360,7 +359,7 @@ final class EntityForms
 
     /**
      * The fields of the form as the page that saves opened it, which its grant signs: a record that is not stored
-     * yet has no other.
+     * yet has no other, and a bare entity of its type would lack what the page prepared (a menu link's menu).
      *
      * @param Sharing $sharing
      *

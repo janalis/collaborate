@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\collaborate\Functional;
 
 use Drupal\comment\Tests\CommentTestTrait;
+use Drupal\menu_link_content\Entity\MenuLinkContent;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /** Core's other content entity forms: comments, menu links, terms and blocks, each with ways of its own. */
@@ -42,5 +43,20 @@ final class OtherFormsTest extends SharedFormTestBase
         $this->assertSession()->statusCodeEquals(200);
         $this->assertSession()->pageTextContains('Well said');
         $this->assertSession()->elementNotExists('css', 'form[data-collaborate]');
+    }
+
+    public function testAMenuLinkIsAddedToTheMenuItsFormWasOpenedFor(): void
+    {
+        $this->drupalLogin($this->drupalCreateUser(['use collaborate', 'administer menu']));
+        $this->drupalGet('admin/structure/menu/manage/main/add');
+        self::assertSame('main:', $this->initial('menu_parent'));
+
+        $this->saveShared(['title[0][value]' => 'Front', 'link[0][uri]' => '<front>']);
+
+        $links = MenuLinkContent::loadMultiple();
+        self::assertSame(
+            ['main'],
+            array_values(array_map(static fn(MenuLinkContent $link): string => $link->getMenuName(), $links)),
+        );
     }
 }

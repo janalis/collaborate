@@ -3837,6 +3837,10 @@ test('names the other editor whose Save the draft holds, never this account', as
   await session.ready;
   expect(form.dataset.collaborateState).toBe('saved');
   expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved by Alice');
+  // Written as it is, whatever a replacement would read in it.
+  session.state.savedBy = { userId: 8, label: 'A$&B $$' };
+  session.settled();
+  expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved by A$&B $$');
   session.state.savedBy = { userId: 7, label: 'Me' };
   session.settled();
   expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved');

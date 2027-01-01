@@ -328,7 +328,7 @@ export class DraftSession {
    */
   message(key, name = null) {
     const messages = this.configuration.messages;
-    if (name && messages[`${key}By`]) return messages[`${key}By`].replace('%name%', name);
+    if (name && messages[`${key}By`]) return messages[`${key}By`].replace('%name%', () => name);
     // A state may say another's message (a Save the stopped draft could not post says any such Save's).
     const text = STATES[key]?.message ?? key;
     return messages[text] || text;

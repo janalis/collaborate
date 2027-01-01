@@ -185,6 +185,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   id instead of nothing.
 - A form control a host takes out of the page and puts back later is followed again. What
   was typed in it was not sent, and was lost when the page reloaded on its own.
+- A name holding `$&` or `$$` is written as it is where the bar says who saved, created or
+  discarded a draft.
 
 ### Removed
 

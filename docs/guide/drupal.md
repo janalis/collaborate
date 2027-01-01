@@ -221,6 +221,10 @@ draft still has the unsaved changes.
 
 ## Limits
 
+- A field whose name is in
+  [`drafts.sensitive_fields`](./configuration#drafts) never enters the draft,
+  in a paragraph or an entity edited inline too: save a value from the page it
+  was typed on, as the others' do not show it.
 - A paragraph added, removed or reordered by a colleague counts as changed out
   of the draft: the pages opened before are to be reloaded before they save.
 - Comment forms are not shared, nor are front-end forms.

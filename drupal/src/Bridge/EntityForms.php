@@ -267,7 +267,7 @@ final class EntityForms
             return $form;
         }
         $form['#attributes']['data-collaborate'] = json_encode($configuration, \JSON_THROW_ON_ERROR);
-        self::markRows($form);
+        self::mark($form, $scope['fields']);
         if ($scope['new'] && \is_string($scope['draft'])) {
             $action = \is_string($form['#action'] ?? null) ? $form['#action'] : '';
             // The page's own address, which Drupal writes into the form last: its query would follow the draft's.
@@ -659,6 +659,7 @@ final class EntityForms
     private function fields(array $element, bool $rich = false, bool $fresh = false, bool $hidden = false): array
     {
         $fields = [];
+        $options = 'checkboxes' === ($element['#type'] ?? null);
         foreach (Element::children($element) as $key) {
             $child = $element[$key];
             if (
@@ -666,6 +667,8 @@ final class EntityForms
                 || false === ($child['#access'] ?? true)
                 || true === ($child['#disabled'] ?? false)
                 || \is_string($key) && str_starts_with($key, '_collaborate_')
+                // A paragraph's or an inline entity's field too, with all it holds. An option's key is a value.
+                || !$options && $this->sensitive((string) $key)
             ) {
                 continue;
             }
@@ -1030,9 +1033,15 @@ final class EntityForms
 
     private function excluded(string $name): bool
     {
-        $base = strtolower(str_replace(['_', '-'], '', (string) strtok($name, '[')));
+        $base = (string) strtok($name, '[');
 
-        return \in_array((string) strtok($name, '['), self::INTERNAL, true) || \in_array($base, $this->sensitive, true);
+        return \in_array($base, self::INTERNAL, true) || $this->sensitive($base);
+    }
+
+    /** Whether the configuration holds a field's name sensitive: its value never enters a draft. */
+    private function sensitive(string $name): bool
+    {
+        return \in_array(strtolower(str_replace(['_', '-'], '', $name)), $this->sensitive, true);
     }
 
     /** The editor a formatted text's format is edited with (`ckeditor5`), or null for a plain textarea. */
@@ -1061,9 +1070,19 @@ final class EntityForms
         return \is_string($editor) ? $editor : null;
     }
 
-    /** Marks every item of the form, the element a peer's field mark outlines. */
-    private static function markRows(array &$element): void
+    /**
+     * Marks every item of the form, the element a peer's field mark outlines; of its collections, those the draft
+     * carries alone: the page would take the items of another for ones a peer removed.
+     *
+     * @param array<string, SchemaField> $fields
+     */
+    private static function mark(array &$element, array $fields): void
     {
+        $attributes = \is_array($element['#attributes'] ?? null) ? $element['#attributes'] : [];
+        $path = $attributes['data-collaborate-collection'] ?? null;
+        if (\is_string($path) && !isset($fields[FieldNames::collection($path)])) {
+            $element['#attributes'] = array_diff_key($attributes, ['data-collaborate-collection' => true]);
+        }
         foreach (Element::children($element) as $key) {
             if (!\is_array($element[$key])) {
                 continue;
@@ -1074,7 +1093,7 @@ final class EntityForms
             ) {
                 $element[$key]['#wrapper_attributes']['data-collaborate-row'] = '';
             }
-            self::markRows($element[$key]);
+            self::mark($element[$key], $fields);
         }
     }
 

@@ -82,9 +82,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   on" of a translation being added stays out of its draft.
 - Drupal: a term's parents, the choice of any select or radios, an emptied
   number and a decimal (2.5 and 2.50) no longer differ from the saved record
-  once saved. The save
-  recorded them in another form than the next page read, which then told of a
-  conflict and refused to save until it was reviewed.
+  once saved. The save recorded them in another form than the next page read,
+  which then told of a conflict and refused to save until it was reviewed.
 - Drupal: an editor still on the page after a colleague saved can save too,
   when all the colleague changed is in the draft. Drupal refused it as
   "modified by another user"; it still does when anything else changed. A term,
@@ -190,6 +189,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On Drupal, an item or a paragraph a colleague adds while the page waits for an
   answer of Drupal's own ("Add another item" just pressed, say) is added once that
   answer is there, and so is a removal. The page stopped following the draft.
+- Drupal: a field named in `drafts.sensitive_fields` is out of the draft in a
+  paragraph or an entity edited inline too, where its value was shared. So are
+  the rows of a list of such a name.
 
 ### Removed
 

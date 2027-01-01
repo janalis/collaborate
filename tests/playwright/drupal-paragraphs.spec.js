@@ -1,4 +1,4 @@
-import { articleWithParts, expect, savedParts, test } from './lib/drupal.js';
+import { articleWithParts, expect, savedCodes, savedParts, test } from './lib/drupal.js';
 
 // Paragraphs, shared as a collection's items: each paragraph's subform follows the draft, a paragraph one editor
 // adds is added to the other's page, of its type, and one removed is removed there.
@@ -95,5 +95,36 @@ test.describe("an article's paragraphs edited by two editors", () => {
     await expect(alice.part(0)).toHaveValue('Said');
     await alice.save(id);
     await expect.poll(() => savedParts(id)).toEqual([['quote', 'Said']]);
+  });
+
+  test('keeps a list of a sensitive name to its page, and saves it', async ({ editor }) => {
+    const id = articleWithParts('An account', [['account', 'Login']]);
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+    const text = '[name$="[field_account][0][value]"]';
+    const codes = '[name*="[backup_codes]"][name$="[value]"]';
+    await alice.page.locator(codes).first().fill('Alice only');
+    await alice.page.locator(text).fill('Login by Alice');
+    await expect(bob.page.locator(text)).toHaveValue('Login by Alice');
+    await expect(bob.page.locator(codes).first()).toHaveValue('');
+    await expect(alice.bar).toContainText('Unsaved changes');
+    await alice.save(id);
+    await expect(bob.bar).toContainText('All changes saved by alice.');
+    expect(savedCodes(id)).toEqual(['Alice only']);
+
+    // A row Drupal adds to it is the page's own too.
+    await alice.edit(id);
+    await bob.edit(id);
+    await expect(alice.page.locator(codes).first()).toHaveValue('Alice only');
+    await alice.page.locator('input[name*="backup_codes"][name$="_add_more"]').click();
+    await expect(alice.page.locator(codes)).toHaveCount(3);
+    await alice.page.locator(codes).nth(1).fill('Another');
+    await alice.page.locator(text).fill('Login again');
+    await expect(bob.page.locator(text)).toHaveValue('Login again');
+    await expect(bob.page.locator(codes)).toHaveCount(2);
+    await alice.save(id);
+    expect(savedCodes(id)).toEqual(['Alice only', 'Another']);
   });
 });

@@ -112,6 +112,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   once its new socket opens.
 - A pointer scrolled out of sight, covered or gone no longer shows again at its
   old place when another collaborator moves.
+- A hidden tab no longer shows its reader as present when a collaborator edits the
+  field it had the focus in.
 
 ### Removed
 

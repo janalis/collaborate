@@ -270,6 +270,36 @@ test('a pointer out of sight stays hidden while another peer moves, and shows ag
   expect(cursor.hidden).toBe(false);
 });
 
+test('a hidden tab shares nothing of an edit a peer makes in it', async () => {
+  document.querySelector('main').innerHTML =
+    '<form data-collaborate><button id="target">Target</button><input name="title" value="Draft"></form>';
+  await start();
+  const input = document.querySelector('input');
+  input.focus();
+  now = 1000;
+  await vi.advanceTimersByTimeAsync(1000);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  const sent = () =>
+    fetcher.mock.calls.filter(([url]) => url === '/events').map(([, { body }]) => JSON.parse(body).kind);
+  expect(sent().at(-1)).toBe('leave');
+  const before = sent().length;
+  // The draft stays connected while the tab is hidden: a replay writes the field, and dispatches its input.
+  input.value = 'Drafted';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  now = 3000;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent()).toHaveLength(before);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  document.dispatchEvent(new Event('visibilitychange'));
+  now = 5000;
+  await vi.advanceTimersByTimeAsync(10);
+  now = 6000;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent().slice(before, before + 2)).toEqual(['hello', 'move']);
+});
+
 test('lays the pointers out again once the page resizes', async () => {
   let resized;
   vi.stubGlobal(

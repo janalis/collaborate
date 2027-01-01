@@ -321,7 +321,8 @@ export function initCursors(
   // `state` sends the pointer or caret, or hides them; `reply` answers a hello with them, or a heartbeat.
   /** @param {string} kind */
   function publish(kind) {
-    if (stopped || denied || !userId || !navigator.onLine) return;
+    // A hidden tab left: a peer's edit replayed in its focused field is no word of its reader.
+    if (stopped || denied || !userId || !navigator.onLine || document.hidden) return;
     if (silentAlone && !presence.users.size && kind !== 'hello' && kind !== 'reply') return;
     if (kind === 'hello') pendingHello = kind;
     else pending = kind;

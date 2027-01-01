@@ -22,5 +22,8 @@
     "sass": "1.107.1",
     "typescript": "6.0.3",
     "vitest": "^5.0.4"
+  },
+  "overrides": {
+    "es-toolkit": "^1.53.1"
   }
 }

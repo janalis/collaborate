@@ -48,8 +48,11 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     /** The bar's, dialogs' and notices' strings, by the key the client reads them under (domain `collaborate`). */
     public const array MESSAGES = FormDraft::MESSAGES;
 
-    /** @var \WeakMap<FormInterface, string> Collections whose list data was rekeyed by stable keys, with their paths. */
+    /** @var \WeakMap<FormInterface, string> Collections rekeyed by stable keys the record does not store, with their paths. */
     private \WeakMap $lists;
+
+    /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, array-key>}> The record's own collections a form edits by reference, with the key each stable key stands for. */
+    private \WeakMap $collections;
 
     /** Describes the fields of the root form, reading the collections it rekeyed from {@see $lists}. */
     private readonly FormSchemaDescriber $schema;
@@ -80,6 +83,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
         array $ownerMappers = [],
     ) {
         $this->lists = new \WeakMap();
+        $this->collections = new \WeakMap();
         $this->schema = new FormSchemaDescriber($this->lists, $identifier, $keys, $importMap, $options, $ownerMappers);
     }
 
@@ -118,6 +122,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                     $listKeys = [];
                 }
                 $keyed = [];
+                $names = [];
                 foreach ($data as $key => $_) {
                     $recordId = $this->schema->recordId($data[$key]);
                     $stable = null !== $recordId
@@ -127,9 +132,14 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                         $stable = 'p' . $stable;
                     }
                     $keyed[$stable] = $data[$key];
+                    $names[$stable] = $key;
                 }
                 if (\is_array($data) && array_is_list($data)) {
                     $this->lists[$form] = $path;
+                }
+                if ($data instanceof Collection && $form->getConfig()->getByReference()) {
+                    $this->lists[$form] = $path;
+                    $this->collections[$form] = [$data, $names];
                 }
                 $event->setData($data instanceof Collection ? new ArrayCollection($keyed) : $keyed);
             },
@@ -161,13 +171,20 @@ final class CollaborateFormExtension extends AbstractTypeExtension
             FormEvents::SUBMIT,
             function (FormEvent $event): void {
                 $form = $event->getForm();
-                $data = self::arrayOrNull($event->getData());
-                if (!isset($this->lists[$form]) || null === $data) {
-                    return;
+                $submitted = self::entries($event->getData());
+                $edited = $this->collections[$form] ?? null;
+                if (null !== $edited && $submitted instanceof Collection) {
+                    [$collection, $names] = $edited;
+                    self::synchronize($collection, $names, $submitted);
+                    $event->setData($collection);
+                } elseif (isset($this->lists[$form]) && \is_array($submitted)) {
+                    // The stable keys name the form's children only: a plain array goes back to the record as a list,
+                    // in the submitted order the children follow.
+                    $event->setData(array_values(array_replace(
+                        array_intersect_key($form->all(), $submitted),
+                        $submitted,
+                    )));
                 }
-                // The stable keys name the form's children only: a plain array goes back to the record as a list,
-                // in the submitted order the children follow.
-                $event->setData(array_values(array_replace(array_intersect_key($form->all(), $data), $data)));
             },
             -1024,
         );
@@ -377,6 +394,29 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     private static function entries(mixed $data): array|Collection|null
     {
         return \is_array($data) || $data instanceof Collection ? $data : null;
+    }
+
+    /**
+     * Writes submitted entries back to the collection the form edits by reference, as Symfony does without the
+     * stable keys: the record keeps its own collection, where Doctrine would delete the rows of a replaced one, and
+     * an entry nobody changed is not touched.
+     *
+     * @param Collection<array-key, mixed> $collection
+     * @param array<string, array-key>     $names      the key of each entry the form was built with, by stable key
+     * @param Collection<array-key, mixed> $submitted  the entries, by stable key
+     */
+    private static function synchronize(Collection $collection, array $names, Collection $submitted): void
+    {
+        foreach ($names as $stable => $key) {
+            if (!$submitted->containsKey($stable)) {
+                $collection->remove($key);
+            } elseif ($submitted->get($stable) !== $collection->get($key)) {
+                $collection->set($key, $submitted->get($stable));
+            }
+        }
+        foreach (array_diff($submitted->getKeys(), array_keys($names)) as $added) {
+            $collection->add($submitted->get($added));
+        }
     }
 
     /** @return array<array-key, mixed>|null */

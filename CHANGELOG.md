@@ -7,6 +7,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Data loss.** A form collection edited by reference (`by_reference: true`,
+  Symfony's default) keeps the record's own Doctrine collection: a save replaced
+  it, and under `orphanRemoval` an unchanged save deleted every row of it, or
+  failed without a setter.
 - A Gedmo translatable property declared private in a parent class has its own
   draft per locale: its locales shared one, so a French page showed the English
   draft's text, and a false conflict.

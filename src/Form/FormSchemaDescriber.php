@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Form;
 
+use Doctrine\Common\Collections\Collection;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
 use Janalis\Collaborate\Draft\DraftJournal;
@@ -49,8 +50,8 @@ final class FormSchemaDescriber
     private array $sensitive;
 
     /**
-     * @param \WeakMap<FormInterface, string> $lists the collections whose list data the extension rekeyed by stable
-     *   keys, shared with it: their entries are read from their children
+     * @param \WeakMap<FormInterface, string> $lists the collections the extension rekeyed by stable keys the record
+     *   does not store, shared with it: their entries are read from their children
      * @param Options $options the `collaborate.drafts` configuration
      * @param list<class-string> $ownerMappers the data mappers of compound fields that map their parent's property
      *   to an inner control themselves (EasyAdmin's autocomplete): their children read the parent's value
@@ -231,9 +232,12 @@ final class FormSchemaDescriber
         mixed $owner,
     ): mixed {
         /** @var array<array-key, mixed>|object $owner A compound form holds an object or an array. */
-        if (isset($this->lists[$form]) && \is_array($owner) && array_is_list($owner)) {
-            // SUBMIT stored the entries as a list; the stable keys name the children only, which hold
-            // the entries it was built from.
+        if (
+            isset($this->lists[$form])
+            && ($owner instanceof Collection || \is_array($owner) && array_is_list($owner))
+        ) {
+            // SUBMIT stored the entries under the record's own keys; the stable keys name the children only,
+            // which hold the entries it was built from.
             $owner = array_map(static fn(FormInterface $entry): mixed => $entry->getData(), $form->all());
         }
         $config = $child->getConfig();

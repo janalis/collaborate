@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Tests\Unit\Form;
 
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\ORMSetup;
+use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\Persistence\Mapping\ClassMetadata as PersistenceClassMetadata;
 use Doctrine\Persistence\ObjectManager;
@@ -35,6 +41,9 @@ use Janalis\Collaborate\Tests\Fixtures\Draft\PageContext;
 use Janalis\Collaborate\Tests\Fixtures\Draft\PositionedEntryType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\RichTextType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Tag;
+use Janalis\Collaborate\Tests\Fixtures\Form\Album;
+use Janalis\Collaborate\Tests\Fixtures\Form\Track;
+use Janalis\Collaborate\Tests\Fixtures\Form\TrackType;
 use Janalis\Collaborate\Tests\Fixtures\TestUser;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -254,7 +263,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     protected function getTypes(): array
     {
-        return [new PositionedEntryType(), new RichTextType()];
+        return [new PositionedEntryType(), new RichTextType(), new TrackType()];
     }
 
     /** @return array{grant: string, url: string, csrf: string, invitation: string, editUrl: string, isNew: bool, messages: array<string, string>, config: array<string, int>} */
@@ -1279,6 +1288,244 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         $values = $snapshot();
         self::assertSame('2026', $values['Record[year]']);
         self::assertSame('1.5', $values['Record[ratio]']);
+    }
+
+    /** @param array<string, mixed> $options */
+    private function tracks(object $record, array $options = []): FormInterface
+    {
+        $this->page->entity = $record;
+
+        return $this->factory
+            ->createNamedBuilder('Album', FormType::class, $record, ['data_class' => $record::class])
+            ->add(
+                'tracks',
+                CollectionType::class,
+                $options
+                + [
+                    'entry_type' => TrackType::class,
+                    'allow_add' => true,
+                    'allow_delete' => true,
+                ],
+            )
+            ->getForm();
+    }
+
+    private function track(int $id, string $title): Track
+    {
+        $track = new Track(title: $title);
+        $track->id = $id;
+
+        return $track;
+    }
+
+    public function testACollectionEditedByReferenceStaysTheRecordsOwn(): void
+    {
+        $album = new Album();
+        $collection = $album->tracks;
+        $first = $this->track(1, 'First');
+        $second = $this->track(2, 'Second');
+        // Not a list: an earlier removal left a gap.
+        $collection->set(3, $first);
+        $collection->set(5, $second);
+
+        $form = $this->tracks($album);
+        self::assertSame(['i1', 'i2'], array_keys($form->get('tracks')->all()));
+        $form->submit(['tracks' => ['i1' => ['title' => 'First'], 'i2' => ['title' => 'Edited']]]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([3 => $first, 5 => $second], $collection->toArray());
+        self::assertSame('Edited', $second->title);
+
+        // Reordered: the record's collection stores no order.
+        $this->tracks($album)->submit([
+            'tracks' => ['i2' => ['title' => 'Edited'], 'i1' => ['title' => 'First']],
+        ]);
+        self::assertSame([3 => $first, 5 => $second], $collection->toArray());
+
+        $this->tracks($album)->submit([
+            'tracks' => ['n1' => ['title' => 'Added'], 'i2' => ['title' => 'Edited']],
+        ]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([5, 6], $collection->getKeys());
+        self::assertSame($second, $collection->get(5));
+        self::assertSame('Added', $collection->get(6)?->title);
+
+        $this->tracks($album)->submit(['tracks' => []]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([], $collection->toArray());
+    }
+
+    public function testACollectionEditedByReferenceNeedsNoSetter(): void
+    {
+        $record = new class($this->track(1, 'First')) {
+            /** @var Collection<array-key, Track> */
+            private Collection $tracks;
+
+            public function __construct(Track $track)
+            {
+                $this->tracks = new ArrayCollection([$track]);
+            }
+
+            /** @return Collection<array-key, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+        };
+        $collection = $record->getTracks();
+
+        $this->tracks($record)->submit([
+            'tracks' => ['i1' => ['title' => 'Edited'], 'n1' => ['title' => 'Added']],
+        ]);
+
+        self::assertSame($collection, $record->getTracks());
+        self::assertSame(
+            ['Edited', 'Added'],
+            $collection->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
+    public function testACollectionEditedByValueGoesThroughTheAdderAndRemover(): void
+    {
+        $record = new class([$this->track(1, 'First'), $this->track(2, 'Second')]) {
+            /** @var list<string> */
+            public array $calls = [];
+
+            /** @var Collection<array-key, Track> */
+            private Collection $tracks;
+
+            /** @param list<Track> $tracks */
+            public function __construct(array $tracks)
+            {
+                $this->tracks = new ArrayCollection($tracks);
+            }
+
+            /** @return Collection<array-key, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+
+            public function addTrack(Track $track): void
+            {
+                $this->calls[] = 'add ' . $track->title;
+                $this->tracks->add($track);
+            }
+
+            public function removeTrack(Track $track): void
+            {
+                $this->calls[] = 'remove ' . $track->title;
+                $this->tracks->removeElement($track);
+            }
+        };
+
+        $this->tracks($record, ['by_reference' => false])->submit([
+            'tracks' => ['i2' => ['title' => 'Second'], 'n1' => ['title' => 'Added']],
+        ]);
+
+        self::assertSame(['remove First', 'add Added'], $record->calls);
+    }
+
+    public function testANewRecordsPlainArrayOfEntriesIsStoredAsAList(): void
+    {
+        $record = new class {
+            /** @var array<array-key, Track>|null */
+            public ?array $tracks = [];
+        };
+
+        $this->tracks($record)->submit(['tracks' => ['n1' => ['title' => 'One'], 'n2' => ['title' => 'Two']]]);
+        self::assertSame([0, 1], array_keys($record->tracks ?? []));
+        self::assertSame('Two', $record->tracks[1]->title ?? null);
+    }
+
+    public function testASavedSnapshotReadsTheEntriesOfACollectionEditedByReference(): void
+    {
+        $record = new class {
+            /** @var Collection<array-key, string> */
+            public Collection $tracks;
+
+            public function __construct()
+            {
+                $this->tracks = new ArrayCollection(['one', 'two', 'three']);
+            }
+        };
+        $collection = $record->tracks;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->tracks($record, ['entry_type' => TextType::class]);
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['tracks' => ['n1' => 'new', 'p2' => 'three', 'p0' => 'edited']]);
+        });
+
+        self::assertSame($collection, $record->tracks);
+        self::assertSame([0 => 'edited', 2 => 'three', 3 => 'new'], $collection->toArray());
+        self::assertSame(['n1', 'p2', 'p0'], $values['Album[tracks][__collection__]']);
+        self::assertSame('edited', $values['Album[tracks][p0]']);
+        self::assertSame('three', $values['Album[tracks][p2]']);
+        self::assertSame('new', $values['Album[tracks][n1]']);
+    }
+
+    public function testACollectionItsFormTransformsIsLeftToItsTransformer(): void
+    {
+        $record = new class {
+            /** @var Collection<array-key, string> */
+            public Collection $tracks;
+
+            public function __construct()
+            {
+                $this->tracks = new ArrayCollection(['one']);
+            }
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Album', FormType::class, $record, [
+            'data_class' => $record::class,
+        ])->add('tracks', CollectionType::class, ['entry_type' => TextType::class, 'allow_add' => true]);
+        $builder->get('tracks')->addModelTransformer(
+            new CallbackTransformer(
+                static fn(?Collection $tracks): array => $tracks?->toArray() ?? [],
+                static fn(array $tracks): Collection => new ArrayCollection(array_values($tracks)),
+            ),
+        );
+
+        $builder->getForm()->submit(['tracks' => ['p0' => 'one', 'n1' => 'two']]);
+
+        self::assertSame(['one', 'two'], $record->tracks->toArray());
+    }
+
+    public function testDoctrineKeepsTheRowsOfACollectionEditedByReference(): void
+    {
+        $configuration = ORMSetup::createAttributeMetadataConfig([\dirname(__DIR__, 2) . '/Fixtures/Form'], true);
+        $configuration->enableNativeLazyObjects(true);
+        $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $em = new EntityManager($connection, $configuration);
+        new SchemaTool($em)->createSchema($em->getMetadataFactory()->getAllMetadata());
+        $album = new Album();
+        foreach (['First', 'Second'] as $title) {
+            $album->tracks->add(new Track($album, $title));
+        }
+        $em->persist($album);
+        $em->flush();
+        $titles = static fn(): array => $connection->fetchAllKeyValue(
+            'SELECT id, title FROM form_fixture_track ORDER BY id',
+        );
+        $save = function (array $tracks) use ($em): void {
+            $em->clear();
+            $album = $em->find(Album::class, 1);
+            \assert($album instanceof Album);
+            $this->tracks($album, ['entry_options' => [
+                'empty_data' => static fn(FormInterface $entry): Track => new Track(
+                    $album,
+                    (string) $entry->get('title')->getData(),
+                ),
+            ]])->submit(['tracks' => $tracks]);
+            $em->flush();
+        };
+
+        // Nothing changed: no row goes.
+        $save(['i1' => ['title' => 'First'], 'i2' => ['title' => 'Second']]);
+        self::assertSame([1 => 'First', 2 => 'Second'], $titles());
+
+        $save(['i2' => ['title' => 'Edited'], 'n1' => ['title' => 'Added']]);
+        self::assertSame([2 => 'Edited', 3 => 'Added'], $titles());
     }
 
     public function testAReopenedPlainListTakesTheKeysItsLastSaveRecorded(): void

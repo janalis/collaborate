@@ -169,14 +169,14 @@ export function initializeCollections(session) {
     }
 
     /**
-     * The host could not add an entry: the page cannot follow the collection.
+     * The page cannot show an entry of the draft, which its next scan would read as removed here, for everyone: the
+     * page stops following the draft, and its Save stays blocked.
      *
      * @param {string} key
      */
     function unrenderable(key) {
       failed.add(key);
-      session.setStatus('incompatible');
-      session.report('prototype', path);
+      if (!session.stopped) session.incompatible('prototype', path, `entry ${key}`);
     }
 
     /**
@@ -240,7 +240,10 @@ export function initializeCollections(session) {
         bridge()
           .collections.containers.map((selector) => container.querySelector(selector))
           .find(Boolean);
-      if (!parent) return;
+      if (!parent) {
+        for (const [key] of ordered) if (!nodes.has(key)) unrenderable(key);
+        return;
+      }
       const added = arrived.splice(0).filter((node) => node.isConnected);
       let prototype;
       let placeholder;
@@ -258,14 +261,12 @@ export function initializeCollections(session) {
         }
         if (!node) {
           prototype ??= prototypeOf(container);
-          if (!prototype) {
-            session.setStatus('incompatible');
-            session.report('prototype', path);
+          placeholder ??= placeholderOf(container);
+          node = prototype ? parseEntry(prototype.replaceAll(placeholder, key)) : null;
+          if (!node) {
+            unrenderable(key);
             continue;
           }
-          placeholder ??= placeholderOf(container);
-          node = parseEntry(prototype.replaceAll(placeholder, key));
-          if (!node) continue;
           node.dataset.collaborateItem = key;
           parent.append(node);
           nodes.set(key, node);

@@ -49,8 +49,7 @@ function fixture(rows = [row('p0', 'First'), row('t1')], members = { p0: { alive
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     stopped: false,
     ensureField(name) {
       this.state.fields[name] ||= { type: 'member', initial: { alive: false, order: 0, recordId: null } };
@@ -189,8 +188,9 @@ test.each([
   hooks.create.mockImplementation(create);
   peerAdds(session, 'nPeer');
   await flush();
-  expect(session.setStatus).toHaveBeenCalledWith('incompatible');
-  expect(session.report).toHaveBeenCalledWith('prototype', 'notes');
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'notes', 'entry nPeer');
+  session.scanCollections();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
   stop();
 });
 
@@ -202,7 +202,7 @@ test('renders nothing more once the session stopped while the host was adding a 
   session.stopped = true;
   resolve(null);
   await flush();
-  expect(session.setStatus).toHaveBeenCalledTimes(1);
+  expect(session.incompatible).not.toHaveBeenCalled();
   stop();
 });
 

@@ -2817,6 +2817,44 @@ test('a batch refused again with nothing new to read waits before it is sent aga
   expect(form.dataset.collaborateState).toBe('draft');
 });
 
+const COLLECTION = (prototype) =>
+  `<div data-collaborate-collection="Record[items]" data-prototype='${prototype}'><div class="ea-form-collection-items"><div class="accordion"></div></div></div>`;
+const PEER_ENTRY = { type: 'member', initial: { alive: false, order: 0, recordId: null } };
+
+test.each([
+  ['without a prototype', COLLECTION('')],
+  ['whose prototype renders no entry', COLLECTION('text only')],
+  ['with no place for its entries', '<div data-collaborate-collection="Record[items]" data-prototype="x"></div>'],
+])('a page %s stops instead of deleting the entry a peer added for everyone, and blocks Save', async (_, html) => {
+  const schema = { 'Record[items][@n1]': PEER_ENTRY };
+  const { session, form, state, fetcher } = fixture(html, schema);
+  // A draft the page follows before the peer adds the entry.
+  delete state.fields['Record[items][@n1]'];
+  await session.ready;
+  state.fields['Record[items][@n1]'] = { ...PEER_ENTRY, value: { alive: true, order: 1, recordId: null }, version: 1 };
+  state.revision = 1;
+  await expect(session.pull()).rejects.toThrow('entry');
+  expect(form.dataset.collaborateState).toBe('incompatible');
+  expect(session.stopped).toBe(true);
+  session.scanCollections();
+  expect(session.adapters.get('Record[items][@n1]').next()).toBeNull();
+  const submitted = new Event('submit', { bubbles: true, cancelable: true });
+  form.dispatchEvent(submitted);
+  expect(submitted.defaultPrevented).toBe(true);
+  await vi.waitFor(() =>
+    expect(reports(fetcher)).toEqual([expect.objectContaining({ cause: 'prototype', field: 'Record[items]' })])
+  );
+  expect(form.dataset.collaborateState).toBe('incompatible');
+});
+
+test('a page that joins a draft with an entry it cannot render keeps saying so', async () => {
+  const initial = { alive: true, order: 1, recordId: null };
+  const { session, form, hub } = fixture(COLLECTION(''), { 'Record[items][@n1]': { ...PEER_ENTRY, initial } });
+  await session.ready;
+  expect(form.dataset.collaborateState).toBe('incompatible');
+  expect(hub.join).not.toHaveBeenCalled();
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();

@@ -160,6 +160,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   before it is sent again, and the fields of a removed collection entry are
   forgotten even when the host rendered the collection without it. An edit
   pending in such an entry was sent without pause.
+- A page that cannot show an entry a peer added (its collection has no
+  prototype, one that renders no entry, or no place for its entries) stops
+  following the draft and blocks Save. It deleted the entry for everyone.
 
 ### Removed
 

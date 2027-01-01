@@ -436,7 +436,8 @@ export class DraftSession {
       this.form.removeEventListener('submit', this.earlySubmit, true);
       if (this.configuration.invitation) this.bar.invitation(this.configuration.invitation);
       this.startTimers();
-      this.settled();
+      // An entry this page cannot show stopped it already, and its state says so.
+      if (!this.stopped) this.settled();
       this.showNotice();
       // Every Save and replay comes after this: `this.conflicts` holds a set of conflicts from here on.
       this.renderConflicts(this.state.conflicts || {});
@@ -1387,6 +1388,7 @@ export class DraftSession {
     this.state.savedRevision = state.savedRevision;
     this.state.savedBy = state.savedBy;
     if (Object.keys(state.fields).length) this.scanCollections?.();
+    if (this.stopped) throw new Error('Collaborate entry cannot be shown.');
     if (state.recordId && this.configuration.isNew && !this.submitting) {
       this.recordCreated(state.recordId);
       throw new Error('Collaborate record created.');

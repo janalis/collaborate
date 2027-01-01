@@ -717,6 +717,32 @@ describe('the hub and the service worker', () => {
     alone.bell.stop();
   });
 
+  test('follows the hub again once a page entered without loading brings another grant', async () => {
+    const root = render([{ id: 1 }]);
+    const fetcher = server({ 'GET /notifications': () => html(list([{ id: 2 }, { id: 1 }])) });
+    const { bell, hub } = start(root, { fetcher });
+    const enter = (detail) => document.dispatchEvent(new CustomEvent('collaborate:enter', { detail }));
+    // Nothing was refused: the hub itself carries the grant.
+    enter({ grant: 'second' });
+    expect(hub.join).toHaveBeenCalledOnce();
+    hub.members[0].denied();
+    enter(undefined);
+    enter({ room: 'other' });
+    expect(hub.join).toHaveBeenCalledOnce();
+    enter({ grant: 'third' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+    hub.members.at(-1).opened();
+    expect(root.dataset.connected).toBe('true');
+    // What was published while nobody listened is asked for.
+    await vi.waitFor(() => expect(badgeOf(root).textContent).toBe('2'));
+    enter({ grant: 'fourth' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+    hub.members.at(-1).denied();
+    bell.stop();
+    enter({ grant: 'fifth' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+  });
+
   test('hears the service worker: asks for its list, and tells the host of the notification once', async () => {
     vi.useFakeTimers();
     const root = render([]);

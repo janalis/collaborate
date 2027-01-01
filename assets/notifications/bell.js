@@ -113,6 +113,8 @@ export function initBell(
   /** @type {(() => void) | null} */
   let leave = null;
   let stopped = false;
+  // The page's grant was refused: another one entered without loading (`collaborate:enter`) joins again.
+  let refused = false;
   // A notice came while the menu was open: the list is asked for once it is closed.
   let owed = false;
   // The list is asked for because of what happened elsewhere, rather than on this very page.
@@ -457,6 +459,7 @@ export function initBell(
     if (!hub) return;
     let streamed = false;
     let lost = false;
+    refused = false;
     leave = hub.join({
       channel: 'notifications',
       receive: () => hear(),
@@ -475,6 +478,7 @@ export function initBell(
       },
       denied: () => {
         leave = null;
+        refused = true;
         root.dataset.connected = 'false';
       },
     });
@@ -502,6 +506,14 @@ export function initBell(
     hear();
   }
 
+  /** @param {Event} event the host's `collaborate:enter`, whose grant the hub has taken */
+  function enter(event) {
+    if (!refused || typeof (/** @type {CustomEvent} */ (event).detail?.grant) !== 'string') return;
+    join();
+    // The hub keeps no history: what was published since the refusal is asked for.
+    hear();
+  }
+
   function stop() {
     stopped = true;
     clearTimeout(/** @type {number} */ (timer));
@@ -509,6 +521,7 @@ export function initBell(
     menu.removeEventListener('click', click);
     unbindMenu();
     document.removeEventListener('collaborate:notifications-changed', pageChanged);
+    document.removeEventListener('collaborate:enter', enter);
     serviceWorker?.removeEventListener('message', pushed);
     window.removeEventListener('pagehide', hide);
     window.removeEventListener('pageshow', show);
@@ -517,6 +530,7 @@ export function initBell(
   menu.addEventListener('click', click);
   const unbindMenu = popoverMenu(toggle, menu, { closed });
   document.addEventListener('collaborate:notifications-changed', pageChanged);
+  document.addEventListener('collaborate:enter', enter);
   serviceWorker?.addEventListener('message', pushed);
   window.addEventListener('pagehide', hide);
   window.addEventListener('pageshow', show);

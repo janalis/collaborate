@@ -124,6 +124,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   server cross.
 - "Mark all as read" in the bell leaves the keyboard focus in the menu, on its next
   item, instead of losing it with the button.
+- The bell follows the hub again once a page entered without loading
+  (`collaborate:enter`) brings a new grant, after its old one was refused.
 
 ### Removed
 

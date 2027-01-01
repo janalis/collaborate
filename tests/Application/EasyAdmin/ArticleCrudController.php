@@ -58,7 +58,9 @@ final class ArticleCrudController extends AbstractCrudController
             ->setFormTypeOption('input', 'datetime_immutable')
             ->setRequired(false)
             ->hideOnIndex();
-        yield AssociationField::new('category')->autocomplete()->setRequired(false)->hideOnIndex();
+        // `?html` renders its items as HTML: EasyAdmin then inserts an option's label as it is.
+        $html = $this->getContext()?->getRequest()->query->has('html') ?? false;
+        yield AssociationField::new('category')->autocomplete(renderAsHtml: $html)->setRequired(false)->hideOnIndex();
         // Never shared: an unmapped password stays on the page that typed it.
         yield TextField::new('previewPassword')
             ->setFormType(PasswordType::class)

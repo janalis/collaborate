@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer
+  picked shows as plain text: the label their browser sent was inserted as
+  markup, and could run a script in the pages of the other editors.
+
 ### Fixed
 
 - **Data loss.** A form collection edited by reference (`by_reference: true`,

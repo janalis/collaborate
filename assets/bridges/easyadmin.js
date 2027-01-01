@@ -47,6 +47,8 @@ export const EASYADMIN = registerBridge({
   },
   // EasyAdmin's slug widget writes its field, without an event, when its target is typed in or its lock clicked.
   slug: '[data-ea-slug-field]',
+  // An association or a choice rendered as HTML: its items' template inserts the option's text as it is.
+  htmlOptions: '[data-ea-autocomplete-render-items-as-html="true"]',
   // `saveAndContinue` keeps the editor on the record; never "save and add another", which opens an empty form.
   submitters: ['saveAndContinue', 'saveAndReturn'],
 });

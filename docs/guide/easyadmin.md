@@ -36,7 +36,10 @@ With them:
   collection's prototype and announced with EasyAdmin's
   `ea.collection.item-added` event, so its own row behaviors attach. Saved
   autocomplete values follow EasyAdmin's association mapper, and the slug
-  widget's writes reach peers.
+  widget's writes reach peers. In an autocomplete that renders its items as
+  HTML (`autocomplete(renderAsHtml: true)`), a choice a peer picked shows as
+  plain text until the form is saved and opened again: a page trusts no markup another
+  browser sent.
 - **The dirty-form prompt.** A page that reloads on its own (after a
   Discard, a compaction, or when the editor chose the saved record) skips
   EasyAdmin's "unsaved changes" prompt: the draft holds what the reload

@@ -101,6 +101,9 @@ final class EntityForms
     /** The form state value naming the controls that started at the present second, which a rebuild submits. */
     private const string PRESENT = 'collaborate_present';
 
+    /** The form state value keeping the lists its builds left out. */
+    private const string SHARED = 'collaborate_shared';
+
     /** Form API's own values, never a field of the entity. */
     private const array INTERNAL = ['form_build_id', 'form_token', 'form_id', 'op', 'changed'];
 
@@ -112,6 +115,9 @@ final class EntityForms
 
     /** The entity form a description is of: the prototypes of its paragraphs are built on it. */
     private ?ContentEntityFormInterface $form = null;
+
+    /** @var array<string, bool> false for each list a build of the form left out */
+    private array $shared = [];
 
     /** @var list<string> */
     private readonly array $rich;
@@ -252,7 +258,9 @@ final class EntityForms
         if (($sharing['record']['new'] || $sharing['entity']->isNewTranslation()) && !$state->has(self::PRESENT)) {
             $state->set(self::PRESENT, self::present($form));
         }
+        $this->recall($state);
         $scope = $this->scope($form, $sharing, self::names($state));
+        $state->set(self::SHARED, $this->shared);
         $state->set('collaborate_scope', $scope);
         $form[LoadedRecord::CONTROL] =
             ['#value' => $this->loaded->posted($sharing['entity'], $form, $this->fields($form), $state)]
@@ -290,6 +298,14 @@ final class EntityForms
         return $form;
     }
 
+    /** What the form's earlier builds left out, kept with its state by the server. */
+    private function recall(FormStateInterface $state): void
+    {
+        /** @var array<string, bool>|null $shared */
+        $shared = $state->get(self::SHARED);
+        $this->shared = $shared ?? [];
+    }
+
     /** The page's address, without what Drupal's AJAX adds to it. */
     private static function address(Request $request): string
     {
@@ -318,6 +334,7 @@ final class EntityForms
         $object = $state->getFormObject();
         \assert($object instanceof ContentEntityFormInterface);
         $this->form = $object;
+        $this->recall($state);
         // The form as submitted: what its controls hold, its items under their keys.
         $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
         // The save compares the record with what the draft last saw of it: the form the record builds now.
@@ -664,8 +681,7 @@ final class EntityForms
             $child = $element[$key];
             if (
                 !\is_array($child)
-                || false === ($child['#access'] ?? true)
-                || true === ($child['#disabled'] ?? false)
+                || !ItemAccess::given($child)
                 || \is_string($key) && str_starts_with($key, '_collaborate_')
                 // A paragraph's or an inline entity's field too, with all it holds. An option's key is a value.
                 || !$options && $this->sensitive((string) $key)
@@ -789,6 +805,13 @@ final class EntityForms
         if (!\is_string($path)) {
             return [];
         }
+        if (
+            false === ($this->shared[$path] ?? true)
+            || true !== ($widget[ItemKeys::WHOLE] ?? false)
+            || ItemAccess::withholds($widget)
+        ) {
+            return $this->unshared($path);
+        }
         $entries = [];
         $empty = null;
         foreach (Element::children($widget) as $delta) {
@@ -823,13 +846,16 @@ final class EntityForms
         if (\is_array($paragraphs)) {
             // A paragraph of any type a peer adds: each type's subform.
             /** @var array{types: list<string>, mode: string} $paragraphs */
-            return $fields + $this->paragraphPrototypes($paragraphs, $path);
+            $prototype = $this->paragraphPrototypes($paragraphs, $path);
+
+            return [] === $prototype ? $this->unshared($path) : $fields + $prototype;
         }
         [$source, $from] = $empty ?? ([] === $entries ? [null, null] : [$entries[0][2], $entries[0][0]]);
         if (null === $source) {
-            return $fields;
+            return $this->unshared($path);
         }
         $prefix = $path . '[' . $from . ']';
+        $prototype = [];
         foreach (self::unweighted($this->fields($widget[$source]), $path, (string) $from) as $name => $field) {
             if (!str_starts_with($name, $prefix)) {
                 continue;
@@ -845,15 +871,27 @@ final class EntityForms
             if (isset($field['formName'])) {
                 $field['formName'] = FieldNames::entryPrototype($path) . substr($field['formName'], \strlen($prefix));
             }
-            $fields[FieldNames::entryPrototype($path) . substr($name, \strlen($prefix))] = $field;
+            $prototype[FieldNames::entryPrototype($path) . substr($name, \strlen($prefix))] = $field;
         }
 
-        return $fields;
+        return [] === $prototype ? $this->unshared($path) : $fields + $prototype;
+    }
+
+    /**
+     * Leaves a list out of the draft, for good: an item the page then removes shows no more what it withheld.
+     *
+     * @return array<string, never>
+     */
+    private function unshared(string $path): array
+    {
+        $this->shared[$path] = false;
+
+        return [];
     }
 
     /**
      * The fields of a new paragraph of each type, under the placeholder of its key: its subform, as Paragraphs
-     * builds it, on a form of its own.
+     * builds it, on a form of its own. None when a type's form withholds a control of it.
      *
      * @param array{types: list<string>, mode: string} $paragraphs
      *
@@ -861,7 +899,7 @@ final class EntityForms
      */
     private function paragraphPrototypes(array $paragraphs, string $path): array
     {
-        $fields = [];
+        $prototypes = [];
         $storage = $this->entities->getStorage('paragraph');
         foreach ($paragraphs['types'] as $type) {
             $paragraph = $storage->create(['type' => $type]);
@@ -882,10 +920,13 @@ final class EntityForms
             );
             $built = $this->builder->doBuildForm('collaborate_paragraph_' . $type, $subform, $state);
             ItemKeys::rename($built);
-            $fields += $this->fields($built);
+            if (ItemAccess::withholds($built)) {
+                return [];
+            }
+            $prototypes += $this->fields($built);
         }
 
-        return $fields;
+        return $prototypes;
     }
 
     /**

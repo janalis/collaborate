@@ -10,6 +10,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer
   picked shows as plain text: the label their browser sent was inserted as
   markup, and could run a script in the pages of the other editors.
+- Drupal: a multi-value field is shared only with editors who may use every text
+  format and create and edit every paragraph type and field its items may have,
+  and may edit every item it holds. Drupal withheld such an item from them, but
+  the draft took it for one a colleague could have added since: it gave their
+  page the item's text, and took edits of it that colleagues then saw and saved.
+  Affected: sites whose editors do not all have the same text formats, or the same
+  access to paragraphs, their types or their fields. The other editors now edit
+  the field on their own page only. To share a list of texts with them, limit the
+  formats its field takes ("Allowed text formats") to ones they may use.
 
 ### Fixed
 

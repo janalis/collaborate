@@ -1,0 +1,596 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\collaborate\Functional;
+
+use Behat\Mink\Driver\BrowserKitDriver;
+use Drupal\Component\Uuid\Php;
+use Drupal\Core\Entity\EntityDisplayRepositoryInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\editor\Entity\Editor;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\filter\Entity\FilterFormat;
+use Drupal\node\NodeInterface;
+use Drupal\paragraphs\Entity\Paragraph;
+use Drupal\paragraphs\Entity\ParagraphsType;
+use Janalis\Collaborate\Draft\DraftJournal;
+use Janalis\Collaborate\Draft\FieldNames;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\BrowserKit\AbstractBrowser;
+
+/**
+ * Editors who may not use the same text formats, on one draft.
+ *
+ * @phpstan-import-type View from DraftJournal
+ */
+#[RunTestsInSeparateProcesses]
+final class TextFormatAccessTest extends SharedFormTestBase
+{
+    protected static $modules = [
+        'node',
+        'field',
+        'text',
+        'filter',
+        'editor',
+        'ckeditor5',
+        'inline_entity_form',
+        'options',
+        'paragraphs',
+        'collaborate',
+        'collaborate_test_access',
+    ];
+
+    private const array WRITER = [
+        'use collaborate',
+        'access content',
+        'create article content',
+        'edit any article content',
+        'use text format basic',
+        'use text format limited',
+    ];
+
+    private const array EDITOR = [...self::WRITER, 'use text format full'];
+
+    /** The status the draft's server answered last. */
+    private int $answered = 0;
+
+    /** @var array{grant: string, url: string, csrf: string} the configuration of the form opened last */
+    private array $shared = ['grant' => '', 'url' => '', 'csrf' => ''];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->drupalCreateContentType(['type' => 'article']);
+        $filtered = [
+            'filter_html' => [
+                'status' => true,
+                'settings' => [
+                    'allowed_html' => '<p> <br> <strong>',
+                    'filter_html_help' => false,
+                    'filter_html_nofollow' => false,
+                ],
+            ],
+        ];
+        foreach (['basic' => $filtered, 'limited' => $filtered, 'full' => []] as $format => $filters) {
+            FilterFormat::create([
+                'format' => $format,
+                'name' => ucfirst($format),
+                'filters' => $filters,
+                // Who may use it starts with it.
+                'weight' => 'full' === $format ? -5 : 0,
+            ])->save();
+        }
+        foreach (['basic', 'full'] as $format) {
+            Editor::create([
+                'format' => $format,
+                'editor' => 'ckeditor5',
+                'settings' => ['toolbar' => ['items' => ['bold']], 'plugins' => []],
+                'image_upload' => ['status' => false],
+            ])->save();
+        }
+    }
+
+    /** Its entries are one list, and an entry added later any of them: the editor's page keeps the field to itself. */
+    public function testAFieldWithAnItemInAFormatTheEditorMayNotUseStaysOutOfTheirDraft(): void
+    {
+        $this->articleField('field_texts', 'text_long', 'text_textarea', ['cardinality' => -1]);
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_texts' => [
+                ['value' => '<p>Withheld</p>', 'format' => 'full'],
+                ['value' => '<p>Open</p>', 'format' => 'basic'],
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        self::assertArrayHasKey(FieldNames::collection('field_texts'), $this->joinDraft()['fields']);
+        $this->assertSession()->elementExists('css', '[data-collaborate-collection="field_texts"]');
+
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertSame([], $this->named('field_texts', $this->grantScope()['fields']));
+        // Its script follows no row of it, and removes none.
+        $this->assertSession()->elementNotExists('css', '[data-collaborate-collection]');
+        $joined = $this->joined();
+        self::assertStringNotContainsString('Withheld', json_encode($joined, \JSON_THROW_ON_ERROR));
+        self::assertSame(400, $this->append($joined, 'field_texts[p0][value]', 'operations'));
+
+        $this->open($node);
+        $this->saveShared(['title[0][value]' => 'Renamed']);
+        self::assertSame('Renamed', $this->stored($node)->label());
+        self::assertSame(
+            [
+                ['value' => '<p>Withheld</p>', 'format' => 'full'],
+                ['value' => '<p>Open</p>', 'format' => 'basic'],
+            ],
+            $this->texts($this->stored($node), 'field_texts'),
+        );
+    }
+
+    /** A list takes a text in any format of its field, which a colleague may add and not have saved. */
+    public function testAListOfFormattedTextsIsSharedWithWhoMayUseEveryFormatItTakes(): void
+    {
+        $this->articleField('field_texts', 'text_long', 'text_textarea', ['cardinality' => -1]);
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_texts' => [
+                ['value' => '<p>Open</p>', 'format' => 'basic'],
+            ],
+        ]);
+        $writer = $this->drupalCreateUser(self::WRITER);
+        $this->open($node, $writer);
+        self::assertSame([], $this->named('field_texts', $this->grantScope()['fields']));
+
+        $this->allow('node', 'article', 'field_texts');
+        $this->open($node);
+        self::assertSame(['p0'], $this->initial(FieldNames::collection('field_texts')));
+    }
+
+    public function testAParagraphsTextInAFormatTheEditorMayNotUseKeepsTheFieldOutOfTheirDraft(): void
+    {
+        $this->paragraphs();
+        $this->allow('paragraph', 'rich', 'field_rich', []);
+        $this->assertWithheld($this->nodeOf([
+            ['rich', 'Secret', 'full'],
+            ['rich', 'Open',   'basic'],
+        ]));
+    }
+
+    /** Paragraphs builds no control of one its user may not edit: there is none to tell it by. */
+    public function testAParagraphTheEditorMayNotEditKeepsTheFieldOutOfTheirDraft(): void
+    {
+        $this->paragraphs();
+        $this->assertWithheld($this->nodeOf([['rich', 'Withheld', 'basic']]));
+        $this->assertWithheld($this->nodeOf([
+            ['rich', 'Open',     'basic'],
+            ['rich', 'Withheld', 'basic'],
+        ]));
+    }
+
+    /** A type withheld altogether has fields of the names of another's, which would grant them. */
+    public function testAParagraphTypeTheEditorMayNotEditKeepsTheFieldOutOfTheirDraft(): void
+    {
+        $this->paragraphs(['rich', 'locked']);
+        $node = $this->nodeOf([['rich', 'Open', 'basic']]);
+        $editor = $this->drupalCreateUser(self::EDITOR);
+        $this->open($node, $editor);
+        $joined = $this->joined();
+        $added = 'nlocked-' . new Php()->generate();
+        self::assertSame(200, $this->append($joined, "field_parts[@{$added}]", 'value', [
+            'alive' => true,
+            'order' => 2,
+            'recordId' => null,
+        ]));
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertSame([], $this->named('field_parts', $this->joined()['fields']));
+    }
+
+    /** An inline form's entity is withheld as a paragraph is: of one page, of a type, or of its creation. */
+    public function testInlineEntitiesAreSharedWithWhoMayCreateAndEditThemAll(): void
+    {
+        $this->drupalCreateContentType(['type' => 'page']);
+        $this->articleField('field_pages', 'entity_reference', 'inline_entity_form_simple', [
+            'cardinality' => -1,
+            'settings' => ['target_type' => 'node'],
+        ]);
+        $field = FieldConfig::loadByName('node', 'article', 'field_pages');
+        self::assertInstanceOf(FieldConfig::class, $field);
+        $field->setSetting('handler_settings', ['target_bundles' => ['page' => 'page']])->save();
+        $this->allow('node', 'page', 'body');
+        $own = [...self::WRITER, 'create page content', 'edit own page content'];
+        $all = [...self::WRITER, 'create page content', 'edit any page content'];
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_pages' => [
+                $this->drupalCreateNode([
+                    'type' => 'page',
+                    'title' => 'Inline',
+                    'body' => ['value' => 'Body', 'format' => 'basic'],
+                ]),
+            ],
+        ]);
+        $shared = [];
+        foreach ([
+            'all' => $all,
+            'own' => $own,
+            'create' => array_diff($all, ['edit any page content']),
+            'edit' => array_diff($all, ['create page content']),
+        ] as $may => $permissions) {
+            $this->open($node, $this->drupalCreateUser(array_values($permissions)));
+            $shared[$may] = [] !== $this->named('field_pages', $this->grantScope()['fields']);
+        }
+        self::assertSame(['all' => true, 'own' => false, 'create' => false, 'edit' => false], $shared);
+    }
+
+    /** One of its texts being the same, each paragraph an editor may edit is shared with them. */
+    public function testParagraphsTheEditorMayEditAreShared(): void
+    {
+        $this->paragraphs();
+        $this->open($this->nodeOf([
+            ['rich', 'One', 'basic'],
+            ['rich', 'Two', 'basic'],
+        ]), $this->drupalCreateUser(self::WRITER));
+        self::assertSame(['p0', 'p1'], $this->initial(FieldNames::collection('field_parts')));
+    }
+
+    /** A multiple select posts under a name of its own (`name[]`), which is the draft's. */
+    public function testAnItemWhoseMultipleSelectIsWithheldKeepsTheFieldOutOfTheDraft(): void
+    {
+        $this->paragraphs();
+        $this->addField('field_kinds', 'list_string', 'options_select', [
+            'cardinality' => -1,
+            'settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B']],
+        ]);
+        $node = $this->nodeOf([
+            ['rich', 'Open',  'basic'],
+            ['rich', 'Kinds', 'basic'],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        self::assertArrayHasKey('field_parts[__name__][subform][field_kinds][]', $this->grantScope()['fields']);
+
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertSame([], $this->named('field_parts', $this->grantScope()['fields']));
+
+        $this->open($this->nodeOf([['rich', 'Open', 'basic']]));
+        self::assertArrayHasKey('field_parts[p0][subform][field_kinds][]', $this->grantScope()['fields']);
+    }
+
+    /**
+     * Every kind of item crossed with every state of a control its form holds: a list is shared with who may edit all
+     * of it, and with no one else.
+     */
+    public function testAListIsSharedOnlyWithWhoMayEditEveryItemOfIt(): void
+    {
+        // "other" and "retired" have the field names of "rich"; the field no longer takes "retired".
+        $types = ['rich', 'other', 'retired', 'locked'];
+        $this->paragraphs($types);
+        $this->addField(
+            'field_kinds',
+            'list_string',
+            'options_select',
+            [
+                'cardinality' => -1,
+                'settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B']],
+            ],
+            $types,
+        );
+        // A field of its own: an item of another type offers no control for it, having none.
+        $this->addField('field_note', 'string', 'string_textfield', [], ['other']);
+        $nodes = [
+            'own type' => $this->nodeOf([
+                ['rich', 'Open',   'basic'],
+                ['rich', 'Marked', 'basic'],
+            ]),
+            'other type' => $this->nodeOf([
+                ['rich',  'Open',   'basic'],
+                ['other', 'Marked', 'basic'],
+            ]),
+            'retired type' => $this->nodeOf([
+                ['rich',    'Open',   'basic'],
+                ['retired', 'Marked', 'basic'],
+            ]),
+            'denied' => $this->nodeOf([
+                ['rich', 'Open',            'basic'],
+                ['rich', 'Withheld Marked', 'basic'],
+            ]),
+        ];
+        $full = [];
+        foreach (['own type' => 'rich', 'other type' => 'other', 'retired type' => 'retired'] as $kind => $type) {
+            $full[$kind] = $this->nodeOf([
+                ['rich', 'Open',   'basic'],
+                [$type,  'Marked', 'full'],
+            ]);
+        }
+        $this
+            ->config('field.field.node.article.field_parts')
+            ->set('settings', [
+                'handler' => 'default:paragraph',
+                'handler_settings' => ['negate' => 0, 'target_bundles' => ['rich' => 'rich', 'other' => 'other']],
+            ])
+            ->save();
+        $this->rebuildAll();
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+
+        $states = [
+            'enabled' => null,
+            'disabled' => ['field_rich', '#disabled'],
+            'no access' => ['field_rich', '#access'],
+            'multiple select, no access' => ['field_kinds', '#access'],
+            'multiple select, disabled' => ['field_kinds', '#disabled'],
+        ];
+        $shared = [];
+        foreach ($states as $state => $withheld) {
+            foreach ([false, true] as $new) {
+                \Drupal::state()->set(
+                    'collaborate_test_access.withheld',
+                    null === $withheld
+                        ? null
+                        : [
+                            'widget' => $withheld[0],
+                            'property' => $withheld[1],
+                            'new' => $new,
+                        ],
+                );
+                if ($new) {
+                    // What a colleague adds and has not saved: its type's own form is what tells.
+                    $shared["added, {$state}"] = $this->sharesParts($nodes['own type']);
+                    continue;
+                }
+                foreach ($nodes as $kind => $node) {
+                    $shared["{$kind}, {$state}"] = $this->sharesParts($node);
+                }
+                $this->open($nodes['own type']);
+                $this->submitForm([], 'field_parts_1_remove');
+                $shared["removed, {$state}"] = [] !== $this->named('field_parts', $this->grantScope()['fields']);
+            }
+        }
+        foreach ($full as $kind => $node) {
+            $shared["{$kind}, format withheld"] = $this->sharesParts($node);
+        }
+        // What a page sends for its items' keys tells nothing of them.
+        $withheld = [
+            'denied' => $nodes['denied'],
+            'format withheld' => $full['own type'],
+            'no access' => $nodes['own type'],
+        ];
+        foreach ($withheld as $kind => $node) {
+            \Drupal::state()->set(
+                'collaborate_test_access.withheld',
+                'no access' !== $kind
+                    ? null
+                    : [
+                        'widget' => 'field_rich',
+                        'property' => '#access',
+                        'new' => false,
+                    ],
+            );
+            foreach ([
+                'blank' => '',
+                'duplicate' => 'p0',
+                'forged' => 'nrich-other',
+                'invalid' => '../',
+            ] as $how => $key) {
+                $this->open($node);
+                $keys = $this->getSession()->getPage()->findAll('css', 'input[name$="[_collaborate_key]"]');
+                self::assertCount(2, $keys);
+                $keys[1]->setValue($key);
+                $this->submitForm([], 'field_parts_rich_add_more');
+                $shared["{$how} key, {$kind}"] = [] !== $this->named('field_parts', $this->grantScope()['fields']);
+            }
+        }
+
+        $open = [
+            'own type, enabled',
+            'other type, enabled',
+            'removed, enabled',
+            'added, enabled',
+        ];
+        self::assertSame($open, array_keys(array_filter($shared)));
+        self::assertCount(45, $shared);
+    }
+
+    private function sharesParts(NodeInterface $node): bool
+    {
+        $this->open($node);
+
+        return [] !== $this->named('field_parts', $this->grantScope()['fields']);
+    }
+
+    /** The first of a node's paragraphs, or its last, is withheld from a writer: their draft shares none. */
+    private function assertWithheld(NodeInterface $node): void
+    {
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        self::assertArrayHasKey(FieldNames::collection('field_parts'), $this->joined()['fields']);
+
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertSame([], $this->named('field_parts', $this->grantScope()['fields']));
+        $joined = $this->joined();
+        self::assertSame([], $this->named('field_parts', $joined['fields']));
+        foreach (range(0, \count($node->get('field_parts')) - 1) as $delta) {
+            $name = "field_parts[p{$delta}][subform][field_rich][0][value]";
+            self::assertSame(400, $this->append($joined, $name, 'operations'));
+        }
+    }
+
+    /**
+     * Adds paragraphs holding one formatted text to articles.
+     *
+     * @param list<string> $types
+     */
+    private function paragraphs(array $types = ['rich']): void
+    {
+        foreach ($types as $type) {
+            ParagraphsType::create(['id' => $type, 'label' => $type])->save();
+        }
+        $this->addField('field_rich', 'text_long', 'text_textarea', [], $types);
+        foreach ($types as $type) {
+            $this->allow('paragraph', $type, 'field_rich');
+        }
+        $this->articleField('field_parts', 'entity_reference_revisions', 'paragraphs', [
+            'cardinality' => -1,
+            'settings' => ['target_type' => 'paragraph'],
+        ]);
+    }
+
+    /**
+     * Adds a field to paragraphs and their form.
+     *
+     * @param array<string, mixed> $storage the field storage's other values
+     * @param list<string>         $types
+     */
+    private function addField(
+        string $name,
+        string $type,
+        string $widget,
+        array $storage = [],
+        array $types = ['rich'],
+    ): void {
+        FieldStorageConfig::create(['field_name' => $name, 'entity_type' => 'paragraph', 'type' => $type]
+        + $storage)->save();
+        $displays = \Drupal::service('entity_display.repository');
+        self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $displays);
+        foreach ($types as $bundle) {
+            FieldConfig::create(['field_name' => $name, 'entity_type' => 'paragraph', 'bundle' => $bundle])->save();
+            $displays->getFormDisplay('paragraph', $bundle)->setComponent($name, ['type' => $widget])->save();
+        }
+    }
+
+    /**
+     * Sets the formats a text field takes, every editor's by default.
+     *
+     * @param list<string> $formats each there is when none
+     */
+    private function allow(string $entity, string $bundle, string $name, array $formats = ['basic', 'limited']): void
+    {
+        $field = FieldConfig::loadByName($entity, $bundle, $name);
+        self::assertInstanceOf(FieldConfig::class, $field);
+        $field->setSetting('allowed_formats', $formats)->save();
+    }
+
+    /** @param list<array{string, string, string}> $parts each paragraph's type, and its text with its format */
+    private function nodeOf(array $parts): NodeInterface
+    {
+        return $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_parts' => array_map(static fn(array $part): Paragraph => Paragraph::create([
+                'type' => $part[0],
+                'field_rich' => ['value' => "<p>{$part[1]}</p>", 'format' => $part[2]],
+            ]), $parts),
+        ]);
+    }
+
+    /** Opens a node's edit form as one editor. */
+    private function open(NodeInterface $node, ?AccountInterface $editor = null): void
+    {
+        if (null !== $editor) {
+            $this->drupalLogin($editor);
+        }
+        $this->drupalGet($node->toUrl('edit-form'));
+        $form = $this->assertSession()->elementExists('css', 'form[data-collaborate]');
+        /** @var array{grant: string, url: string, csrf: string} $shared */
+        $shared = json_decode((string) $form->getAttribute('data-collaborate'), true, flags: \JSON_THROW_ON_ERROR);
+        $this->shared = $shared;
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     *
+     * @return array<string, mixed> those of a field of the entity
+     */
+    private function named(string $field, array $fields): array
+    {
+        return array_filter(
+            $fields,
+            static fn(string $name): bool => str_contains($name, $field),
+            \ARRAY_FILTER_USE_KEY,
+        );
+    }
+
+    /** @return list<array{value: string, format: string}> the texts of a field, each with its format */
+    private function texts(NodeInterface $node, string $field): array
+    {
+        /** @var list<array{value: string, format: string}> $texts */
+        $texts = $node->get($field)->getValue();
+
+        return array_map(static fn(array $text): array => [
+            'value' => $text['value'],
+            'format' => $text['format'],
+        ], $texts);
+    }
+
+    /** @return View the draft as the server answers the page joining it */
+    private function joined(): array
+    {
+        $joined = $this->request('join');
+        self::assertSame(200, $this->answered);
+
+        /** @var View */
+        return $joined;
+    }
+
+    /**
+     * Sends the page's draft an edit of a field, as its script does.
+     *
+     * @param View $joined
+     *
+     * @return int the response's status
+     */
+    private function append(array $joined, string $field, string $kind, mixed $value = null): int
+    {
+        $version = $joined['fields'][$field]['version'] ?? 0;
+        $edit = 'value' === $kind
+            ? ['value' => $value]
+            : [
+                'operations' => [[
+                    '__className' => 'InsertOperation',
+                    'baseVersion' => $version,
+                    'position' => ['root' => 'main', 'path' => [0, 0], 'stickiness' => 'toNone'],
+                    'nodes' => [['data' => 'x']],
+                    'shouldReceiveAttributes' => false,
+                ]],
+            ];
+        $this->request(
+            'append',
+            $edit
+            + [
+                'id' => bin2hex(random_bytes(16)),
+                'field' => $field,
+                'kind' => $kind,
+                'generation' => $joined['generation'],
+                'seen' => $joined['revision'],
+                'version' => $version,
+            ],
+        );
+
+        return $this->answered;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     *
+     * @return array<array-key, mixed>
+     */
+    private function request(string $action, array $body = []): array
+    {
+        $driver = $this->getSession()->getDriver();
+        self::assertInstanceOf(BrowserKitDriver::class, $driver);
+        $client = $driver->getClient();
+        self::assertInstanceOf(AbstractBrowser::class, $client);
+        $client->request(
+            'POST',
+            str_replace('__action__', $action, $this->shared['url']),
+            server: ['CONTENT_TYPE' => 'application/json', 'HTTP_X_CSRF_TOKEN' => $this->shared['csrf']],
+            content: json_encode(['grant' => $this->shared['grant']] + $body, \JSON_THROW_ON_ERROR),
+        );
+        $response = $client->getInternalResponse();
+        $this->answered = $response->getStatusCode();
+        // @mago-expect analysis:mixed-assignment an answer, checked right below
+        $answer = json_decode($response->getContent(), true);
+
+        return \is_array($answer) ? $answer : [];
+    }
+}

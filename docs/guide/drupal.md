@@ -172,6 +172,24 @@ rides on the item through Drupal's rebuilds.
 Fields of limited cardinality show all their rows; they are shared row by
 row. File and image fields upload on their own and are not keyed.
 
+### Who shares a list
+
+A multi-value field is shared whole, or not at all: a draft cannot tell an
+item a colleague just added from one its reader may not see. It is shared with
+the editors who may use every text format, and create and edit every type of
+paragraph or inline entity, that its items may have, and who may edit each item
+it holds and each of their fields. The others edit the field on their own page,
+as without a draft.
+
+- Limit the formats a field of texts takes (its **Allowed text formats**) to
+  ones its editors may use: a field that takes them all is shared only with
+  those who may use them all.
+- A list whose form disables or hides a control of some item is not shared
+  either, nor is one that holds an item in a format, or of a type, its field no
+  longer takes, or a paragraph type that may contain itself.
+- A module that removes a control from an item's form (`unset()`), instead of
+  denying access to it, is not noticed: use `#access`, or an access hook.
+
 ## Paragraphs and inline entities
 
 A [Paragraphs](https://www.drupal.org/project/paragraphs) field's
@@ -193,7 +211,7 @@ are, under the paragraph's key.
 
 [Inline Entity Form](https://www.drupal.org/project/inline_entity_form)'s
 **simple** widget is a multi-value field whose items are the referenced
-entities' forms: they are shared the same way, and the entities a page adds
+entities' forms: they are shared [the same way](#who-shares-a-list), and the entities a page adds
 inline are created once, by the save.
 
 ## Translations

@@ -14,6 +14,8 @@ use Drupal\Core\Field\WidgetInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\Element;
 use Drupal\file\Plugin\Field\FieldWidget\FileWidget;
+use Drupal\inline_entity_form\Plugin\Field\FieldWidget\InlineEntityFormSimple;
+use Drupal\paragraphs\Plugin\Field\FieldWidget\ParagraphsWidget;
 use Janalis\Collaborate\Draft\DraftAccess;
 use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Security\CurrentUserInterface;
@@ -48,8 +50,14 @@ final class ItemKeys
     /** The property naming a Paragraphs widget's types and their form mode, for the prototypes of new items. */
     public const string PARAGRAPHS = '#collaborate_paragraphs';
 
-    /** Paragraphs' widget: its items are paragraphs, each with its subform. */
-    private const string PARAGRAPHS_WIDGET = 'Drupal\\paragraphs\\Plugin\\Field\\FieldWidget\\ParagraphsWidget';
+    /** The property telling whether a widget's list is its user's whole ({@see ItemAccess}). */
+    public const string WHOLE = '#collaborate_whole';
+
+    /** The property marking the entity's form that is an item of a list, which the list's access covers. */
+    public const string INLINE = '#collaborate_inline';
+
+    /** The property marking the item of a paragraph the page removed, which Paragraphs keeps without its controls. */
+    public const string REMOVED = '#collaborate_removed';
 
     /** A key an item may take. */
     private const string PATTERN = '/^[a-zA-Z0-9_-]{1,80}$/D';
@@ -112,10 +120,20 @@ final class ItemKeys
         }
         $widget = &$form['widget'];
         $widget[self::WIDGET] = true;
+        $plugin = $context['widget'];
+        $items = $context['items'];
+        \assert($plugin instanceof WidgetInterface && $items instanceof FieldItemListInterface);
+        $widget[self::WHOLE] = ItemAccess::whole($items, $plugin);
         $keyless = [];
         foreach (Element::children($widget) as $delta) {
             if (!\is_int($delta) || !\is_array($widget[$delta])) {
                 continue;
+            }
+            if ($plugin instanceof InlineEntityFormSimple && \is_array($widget[$delta]['inline_entity_form'] ?? null)) {
+                $widget[$delta]['inline_entity_form'][self::INLINE] = true;
+            }
+            if ($plugin instanceof ParagraphsWidget && 'remove' === self::state($state, $context, $delta, 'mode')) {
+                $widget[$delta][self::REMOVED] = true;
             }
             if (isset($widget[$delta]['_weight']) && \is_array($widget[$delta]['_weight'])) {
                 $widget[$delta]['_weight']['#delta'] = max(
@@ -127,7 +145,7 @@ final class ItemKeys
                 $keyless[] = $delta;
             }
         }
-        $paragraphs = self::paragraphs($context);
+        $paragraphs = $plugin instanceof ParagraphsWidget ? self::paragraphs($plugin) : null;
         if (null !== $paragraphs) {
             $widget[self::PARAGRAPHS] = $paragraphs;
             self::openParagraphs($widget);
@@ -147,8 +165,9 @@ final class ItemKeys
             return;
         }
         // A paragraph this page added is an item at once: an empty one is one of its own.
-        $entity = null === $paragraphs ? null : self::paragraph($state, $context, $added);
-        if (null !== $entity && $entity->isNew()) {
+        // @mago-expect analysis:mixed-assignment what the widget keeps, checked right below
+        $entity = null === $paragraphs ? null : self::state($state, $context, $added, 'entity');
+        if ($entity instanceof ContentEntityInterface && $entity->isNew()) {
             $widget[$added][self::KEY]['#default_value'] =
                 'n' . $entity->bundle() . '-' . \Drupal::service('uuid')->generate();
         }
@@ -179,18 +198,12 @@ final class ItemKeys
     }
 
     /**
-     * The paragraph types a Paragraphs widget adds, and the form mode of their subforms; null for another widget.
+     * The paragraph types a Paragraphs widget adds, and the form mode of their subforms.
      *
-     * @param array<string, mixed> $context
-     *
-     * @return array{types: list<string>, mode: string}|null
+     * @return array{types: list<string>, mode: string}
      */
-    private static function paragraphs(array $context): ?array
+    private static function paragraphs(ParagraphsWidget $widget): array
     {
-        $widget = $context['widget'] ?? null;
-        if (!\is_object($widget) || !is_a($widget, self::PARAGRAPHS_WIDGET)) {
-            return null;
-        }
         $mode = $widget->getSetting('form_display_mode');
 
         return [
@@ -200,21 +213,19 @@ final class ItemKeys
     }
 
     /**
-     * A paragraph of the widget's state, as Paragraphs keeps it between rebuilds.
+     * What Paragraphs keeps of an item between rebuilds.
      *
      * @param array<string, mixed> $context
      */
-    private static function paragraph(FormStateInterface $state, array $context, int $delta): ?ContentEntityInterface
+    private static function state(FormStateInterface $state, array $context, int $delta, string $property): mixed
     {
         $items = $context['items'] ?? null;
         if (!$items instanceof FieldItemListInterface) {
             return null;
         }
         $parents = \is_array($context['form']['#parents'] ?? null) ? $context['form']['#parents'] : [];
-        $entity =
-            WidgetBase::getWidgetState($parents, $items->getName(), $state)['paragraphs'][$delta]['entity'] ?? null;
 
-        return $entity instanceof ContentEntityInterface ? $entity : null;
+        return WidgetBase::getWidgetState($parents, $items->getName(), $state)['paragraphs'][$delta][$property] ?? null;
     }
 
     /**

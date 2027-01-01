@@ -1360,6 +1360,25 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame([], $collection->toArray());
     }
 
+    public function testACollectionGivenOtherDataForgetsTheFormer(): void
+    {
+        $former = new ArrayCollection([$this->track(1, 'Former')]);
+        $record = (object) ['tracks' => $former];
+        $empty = ['empty_data' => static fn(): Collection => new ArrayCollection()];
+        $form = $this->tracks($record, $empty);
+        $form->get('tracks')->setData(null);
+        $form->submit(['tracks' => ['n1' => ['title' => 'Added']]]);
+        self::assertSame(['Former'], $former->map(static fn(Track $track): string => $track->title)->toArray());
+        self::assertNotSame($former, $record->tracks);
+
+        // A list, then an array whose keys say something.
+        $record = (object) ['tracks' => [$this->track(1, 'Former')]];
+        $form = $this->tracks($record);
+        $form->get('tracks')->setData(['en' => new Track(title: 'Hello')]);
+        $form->submit(['tracks' => ['en' => ['title' => 'Hello']]]);
+        self::assertSame(['en'], array_keys($record->tracks));
+    }
+
     public function testAnEntryAddedToAKeyedCollectionKeepsItsKey(): void
     {
         $collection = new ArrayCollection(['en' => $this->track(1, 'Hello'), 'n1' => $this->track(2, 'Other')]);

@@ -123,6 +123,8 @@ final class CollaborateFormExtension extends AbstractTypeExtension
             FormEvents::PRE_SET_DATA,
             function (FormEvent $event) use ($context): void {
                 $form = $event->getForm();
+                // What the form held before it is given other data.
+                unset($this->lists[$form], $this->collections[$form]);
                 if (!$this->isCollection($form) || null === $this->user()) {
                     return;
                 }

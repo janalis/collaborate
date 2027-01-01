@@ -160,6 +160,44 @@ test("waits for the row the host adds for a peer's entry, keeping the entry aliv
   stop();
 });
 
+/** A widget without an item, as Drupal renders a table without rows: no body to put one in. */
+const EMPTY_WIDGET = '<div data-collaborate-collection="notes"><table></table></div>';
+
+test('has the host add the first entries of a collection it renders without a place for them', async () => {
+  const { session, form, stop } = fixture([], {});
+  form.innerHTML = EMPTY_WIDGET;
+  session.scanCollections();
+  hooks.create.mockImplementation(async (_container, key) => {
+    await flush();
+    const before = [...form.querySelectorAll('tr.item input')].map((input) => input.name.slice(6).split(']')[0]);
+    form.innerHTML = widget([...before, key].map((name) => row(name)));
+    return form.querySelector(`[name="notes[${key}][value]"]`).closest('tr');
+  });
+  peerAdds(session, 'nPeer', 1);
+  // Another scan while the host adds it asks for it no second time, and does not take it for removed.
+  session.scanCollections();
+  expect(hooks.create).toHaveBeenCalledOnce();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  await vi.waitFor(() => expect(form.querySelectorAll('tr.item')).toHaveLength(1));
+  await flush();
+  expect(form.querySelector('tr.item').dataset.collaborateItem).toBe('nPeer');
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  expect(session.incompatible).not.toHaveBeenCalled();
+  stop();
+});
+
+test('cannot follow a collection without a place for the entry its host made in the page', () => {
+  const { session, form, stop } = fixture([], {});
+  form.innerHTML = EMPTY_WIDGET;
+  session.scanCollections();
+  hooks.create.mockImplementation(() => document.createElement('tr'));
+  peerAdds(session, 'nPeer', 1);
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'notes', 'entry nPeer');
+  session.scanCollections();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  stop();
+});
+
 test('detaches the fields of an entry removed while the host rendered its whole widget again', () => {
   const { session, form, stop } = fixture([row('p0', 'First'), row('p1', 'Second')], {
     p0: { alive: true, order: 1 },

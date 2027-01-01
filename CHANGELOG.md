@@ -175,6 +175,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   even when the server fails as it refreshes. It stayed without one.
 - A second Save within 60 seconds of one that left the page where it is sends first what
   was typed in between. It was posted without reaching the draft, and then shown twice.
+- The first paragraph added to an empty Drupal Paragraphs field shows on the other
+  editors' pages. The field has no table body until then, and their pages had no place
+  for the entry.
 
 ### Removed
 

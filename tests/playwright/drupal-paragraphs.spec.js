@@ -61,6 +61,23 @@ test.describe("an article's paragraphs edited by two editors", () => {
     expect(savedParts(id)).toHaveLength(2);
   });
 
+  // Drupal renders no table body in a field without an item: the one added brings it.
+  test('adds the first paragraph of an empty field to the other page, and saves it', async ({ editor }) => {
+    const id = articleWithParts('First part', []);
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+    await expect(bob.form.locator('[data-collaborate-collection="field_parts"] tbody')).toHaveCount(0);
+    await alice.page.locator('[name="field_parts_quote_add_more"]').click();
+    await expect(alice.parts).toHaveCount(1);
+    await expect(bob.parts).toHaveCount(1);
+    await alice.part(0).fill('The first');
+    await expect(bob.part(0)).toHaveValue('The first');
+    await bob.save(id);
+    await expect.poll(() => savedParts(id)).toEqual([['quote', 'The first']]);
+  });
+
   test('removes a paragraph on the other page, and saves without it', async ({ editor }) => {
     const id = articleWithParts('Fewer parts', [
       ['text', 'Opening'],

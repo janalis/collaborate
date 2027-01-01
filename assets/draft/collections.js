@@ -241,7 +241,10 @@ export function initializeCollections(session) {
           .collections.containers.map((selector) => container.querySelector(selector))
           .find(Boolean);
       if (!parent) {
-        for (const [key] of ordered) if (!nodes.has(key)) unrenderable(key);
+        // A host that adds the entries itself brings their place with the first one (Drupal renders no table body
+        // without a row).
+        const host = bridge().collections.create;
+        for (const [key] of ordered) if (!nodes.has(key) && (!host || create(key))) unrenderable(key);
         return;
       }
       const added = arrived.splice(0).filter((node) => node.isConnected);

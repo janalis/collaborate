@@ -1709,9 +1709,13 @@ export class DraftSession {
       // Back from the page a Save left: edits made since then are sent again.
       this.posted = false;
       this.startTimers();
-      await this.refreshRecord();
-      await this.flush();
-      this.connect();
+      try {
+        await this.refreshRecord();
+        await this.flush();
+      } finally {
+        // With the grant just renewed when it could be, and whatever failed: the page follows the draft again.
+        this.connect();
+      }
     })()
       .catch((error) => this.failed(error))
       .finally(() => {

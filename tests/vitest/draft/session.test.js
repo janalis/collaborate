@@ -3013,6 +3013,16 @@ test('pages that lost the same server do not ask it again together', async () =>
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
+test('a page back from the cache joins the hub again even when its refresh fails', async () => {
+  const { session, hub } = fixture();
+  await session.ready;
+  session.suspend();
+  expect(hub.members).toHaveLength(0);
+  vi.spyOn(session, 'refreshRecord').mockRejectedValue(new HttpError('busy', 503));
+  await session.resume();
+  expect(hub.members).toHaveLength(1);
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();

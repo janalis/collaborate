@@ -171,6 +171,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the draft when a peer's edit arrives.
 - While the server fails, a page asks it less and less often, up to every
   `drafts.replay.disconnected` seconds (5). It asked about seven times a second.
+- A page back through the back/forward cache follows the draft's stream again
+  even when the server fails as it refreshes. It stayed without one.
 
 ### Removed
 

@@ -81,7 +81,7 @@ final class OtherFormsTest extends SharedFormTestBase
         $this->assertSession()->addressEquals('admin/structure/taxonomy/manage/tags/overview');
         $this->drupalGet($term->toUrl('edit-form'));
         $this->assertSession()->fieldValueEquals('name[0][value]', 'After');
-        self::assertArrayNotHasKey('name[0][value]', $this->joinDraft()['conflicts']);
+        self::assertSame([], $this->joinDraft()['conflicts']);
     }
 
     public function testABlockSavedOnTheWayToItsPlacementIsCreatedOnce(): void

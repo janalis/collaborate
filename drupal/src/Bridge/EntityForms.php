@@ -19,6 +19,7 @@ use Drupal\Core\EventSubscriber\MainContentViewSubscriber;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Form\OptGroup;
 use Drupal\Core\Render\Element;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\TypedData\TranslatableInterface;
@@ -87,6 +88,15 @@ final class EntityForms
 
     /** A date's controls: a draft kept from before they had a value of their own takes the record's. */
     private const string DATE_SCHEMA = 'drupal-date:1';
+
+    /** A select's or radios' choice, as its control tells it: a clean draft kept from before takes the record's. */
+    private const string CHOICE_SCHEMA = 'drupal-choice:1';
+
+    /** A number's text: a clean draft kept from before takes the record's. */
+    private const string NUMBER_SCHEMA = 'drupal-number:1';
+
+    /** The option core's widgets add for no choice. */
+    private const string NONE = '_none';
 
     /** The form state value naming the controls that started at the present second, which a rebuild submits. */
     private const string PRESENT = 'collaborate_present';
@@ -474,6 +484,8 @@ final class EntityForms
         return match (true) {
             \is_bool($as) => (bool) $value,
             \is_array($as) => \is_array($value) ? array_values($value) : [],
+            // No choice and no number are null, as an empty text never is.
+            null === $value => null,
             \is_string($as) => \is_scalar($value) ? (string) $value : '',
             \is_int($as) => is_numeric($value) ? (int) $value : $value,
             default => '' === $value ? null : $value,
@@ -907,23 +919,79 @@ final class EntityForms
             // A radio is its group's: the radios element names the value.
             return (
                 'radios' === $type
-                    ? [$name => ['type' => 'value', 'initial' => self::value($value), 'formName' => $name]]
+                    ? [$name => [
+                        'type' => 'value',
+                        'initial' => \is_scalar($value) && !\in_array((string) $value, ['', self::NONE], true)
+                            ? (string) $value
+                            : null,
+                        'formName' => $name,
+                        'schema' => self::CHOICE_SCHEMA,
+                    ]]
                     : []
             );
         }
-        $multiple = 'select' === $type && true === ($control['#multiple'] ?? false);
-        $key = $multiple ? $name . '[]' : $name;
+        if ('select' === $type) {
+            return self::select($control, $name, $value);
+        }
 
-        return [$key => [
+        if ('number' === $type) {
+            return [$name => [
+                'type' => 'value',
+                'initial' => self::number($value),
+                'formName' => $name,
+                'schema' => self::NUMBER_SCHEMA,
+            ]];
+        }
+
+        return [$name => [
             'type' => 'value',
             'initial' => match (true) {
-                $multiple => array_values((array) $value),
                 'entity_autocomplete' === $type => self::autocompleteText($value),
                 // A weight is a number: the form submits its text.
                 'weight' === $type => is_numeric($value) ? (int) $value : 0,
                 default => self::value($value),
             },
+            'formName' => $name,
+        ]];
+    }
+
+    /**
+     * A number's text, none for an emptied one: a decimal without the zeros a database ends it with (1.50), or does
+     * not.
+     */
+    private static function number(mixed $value): ?string
+    {
+        if (!is_numeric($value)) {
+            return null;
+        }
+        $text = trim((string) $value);
+
+        return 1 === preg_match('/^-?\d+\.\d+$/D', $text) ? rtrim(rtrim($text, '0'), '.') : $text;
+    }
+
+    /**
+     * A select's choice as its control tells it, whatever the form's default is made of: option keys, as text; the
+     * first option when a single one has none, as browsers show it.
+     *
+     * @return array<string, SchemaField>
+     */
+    private static function select(array $control, string $name, mixed $value): array
+    {
+        $chosen = array_map(
+            strval(...),
+            array_values(array_filter(\is_array($value) ? $value : [$value], \is_scalar(...))),
+        );
+        $multiple = true === ($control['#multiple'] ?? false);
+        $options = \is_array($control['#options'] ?? null) ? OptGroup::flattenOptions($control['#options']) : [];
+        $key = $multiple ? $name . '[]' : $name;
+
+        return [$key => [
+            'type' => 'value',
+            'initial' => $multiple
+                ? array_values(array_diff($chosen, [self::NONE]))
+                : $chosen[0] ?? (string) array_key_first($options),
             'formName' => $key,
+            'schema' => self::CHOICE_SCHEMA,
         ]];
     }
 

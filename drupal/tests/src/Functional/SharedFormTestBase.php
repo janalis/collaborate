@@ -83,7 +83,7 @@ abstract class SharedFormTestBase extends BrowserTestBase
     /**
      * Joins the draft of the page's form and saves the form with one of its buttons, as the page's script does.
      *
-     * @param array<string, string> $values what the editor changed, by control name
+     * @param array<string, string|bool|list<string>> $values what the editor changed, by control name
      */
     protected function saveShared(array $values = [], string $button = 'Save'): void
     {
@@ -126,12 +126,18 @@ abstract class SharedFormTestBase extends BrowserTestBase
      * Adds a field to articles and their form.
      *
      * @param array<string, mixed> $storage the field storage's other values
+     * @param array<string, mixed> $field   the field's
      */
-    protected function articleField(string $name, string $type, string $widget, array $storage = []): void
-    {
+    protected function articleField(
+        string $name,
+        string $type,
+        string $widget,
+        array $storage = [],
+        array $field = [],
+    ): void {
         FieldStorageConfig::create(['field_name' => $name, 'entity_type' => 'node', 'type' => $type]
         + $storage)->save();
-        FieldConfig::create(['field_name' => $name, 'entity_type' => 'node', 'bundle' => 'article'])->save();
+        FieldConfig::create(['field_name' => $name, 'entity_type' => 'node', 'bundle' => 'article'] + $field)->save();
         $displays = \Drupal::service('entity_display.repository');
         self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $displays);
         $displays->getFormDisplay('node', 'article')->setComponent($name, ['type' => $widget])->save();

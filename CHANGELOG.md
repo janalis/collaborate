@@ -74,6 +74,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   outside the draft, for good. A new entity's page takes the draft's defaults,
   so an invited editor's own (the author) are no conflict either; the "Authored
   on" of a translation being added stays out of its draft.
+- Drupal: a term's parents, the choice of any select or radios, an emptied
+  number and a decimal (2.5 and 2.50) no longer differ from the saved record
+  once saved. The save
+  recorded them in another form than the next page read, which then told of a
+  conflict and refused to save until it was reviewed.
 
 ### Removed
 

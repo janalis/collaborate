@@ -98,6 +98,7 @@ services:
       - '@entity_type.manager'
       - '@entity.repository'
       - '@form_builder'
+      - '@Janalis\Collaborate\Draft\DraftJournal'
       - '%collaborate.drafts%'
       - '%collaborate.role%'
       - '%collaborate.editor_version%'

@@ -26,6 +26,8 @@ use Drupal\Core\Url;
 use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Draft\DraftAccess;
+use Janalis\Collaborate\Draft\DraftConflictException;
+use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Draft\DraftSave;
 use Janalis\Collaborate\Draft\FieldDefinitions;
 use Janalis\Collaborate\Draft\FieldNames;
@@ -120,6 +122,7 @@ final class EntityForms
         private readonly EntityTypeManagerInterface $entities,
         private readonly EntityRepositoryInterface $repository,
         private readonly FormBuilderInterface $builder,
+        private readonly DraftJournal $journal,
         array $options = [],
         private readonly string $role = 'use collaborate',
         private readonly string $editorVersion = 'drupal',
@@ -234,7 +237,7 @@ final class EntityForms
         $object = $state->getFormObject();
         $this->form = $object instanceof ContentEntityFormInterface ? $object : null;
         ItemKeys::rename($form);
-        if ($sharing['record']['new'] && !$state->has(self::PRESENT)) {
+        if (($sharing['record']['new'] || $sharing['entity']->isNewTranslation()) && !$state->has(self::PRESENT)) {
             $state->set(self::PRESENT, self::present($form));
         }
         $scope = $this->scope($form, $sharing, self::names($state));
@@ -526,13 +529,47 @@ final class EntityForms
      */
     private function scope(array $form, array $sharing, array $except): array
     {
-        /** @var Scope */
-        return $this->drafts->scope(
+        $scope = $this->drafts->scope(
             $sharing['record'],
             $sharing['permission'],
             $sharing['request'],
             array_diff_key($this->fields($form), $except),
         );
+
+        return $scope['new'] ? ['fields' => $this->started($scope)] + $scope : $scope;
+    }
+
+    /**
+     * A new entity's fields, each from what its draft started with: nothing else holds the entity, and a page opened
+     * later, or by another editor, has defaults of its own (a date relative to now, the author), which differ from
+     * the draft's without anyone having changed them.
+     *
+     * @param Scope $scope
+     *
+     * @return array<string, SchemaField>
+     */
+    private function started(array $scope): array
+    {
+        $fields = $scope['fields'];
+        try {
+            // Its fields alone: no event is past the last revision a 32-bit column holds.
+            $draft = $this->journal->replay($scope['id'], $fields, 2_147_483_647)['fields'];
+        } catch (DraftConflictException) {
+            // No page joined it yet: it starts with this one's.
+            return $fields;
+        }
+        foreach ($draft as $name => $state) {
+            $own = $fields[$name] ?? null;
+            if (
+                null === $own
+                || [$own['type'], $own['schema'] ?? null] !== [$state['type'], $state['schema'] ?? null]
+            ) {
+                continue;
+            }
+            $fields[$name]['initial'] = $state['saved'];
+        }
+
+        return $fields;
     }
 
     /** @return array<string, true> the controls a new entity's form started at the present second */

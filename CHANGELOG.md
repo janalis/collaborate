@@ -68,6 +68,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Drupal: an editor invited to a new entity's draft can save it, and a new entity
   whose address has a query (`?destination=`) keeps its draft. The form posted to
   an address naming the draft twice, or inside another parameter, and was refused.
+- Drupal: a new entity whose form has a default relative to now (a date "+7 days"),
+  and a translation being added by who may administer nodes, can be saved. Each
+  Save opens the form again, seconds later: its dates then read as changed
+  outside the draft, for good. A new entity's page takes the draft's defaults,
+  so an invited editor's own (the author) are no conflict either; the "Authored
+  on" of a translation being added stays out of its draft.
 
 ### Removed
 

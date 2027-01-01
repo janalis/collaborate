@@ -173,15 +173,26 @@ export class CollaborateHub {
       this.reconnect();
       return;
     }
-    live.renew(live.token).catch(() =>
+    live.renew(live.token).catch((error) =>
       // A socket that closed meanwhile is retried as any stream lost, once its loss is told; one that went
       // silent, or refused the token, is replaced. A newer connection under way answers for the members.
       setTimeout(() => {
         if (this.live !== live || this.controller !== live.attempt.controller) return;
         this.live = null;
+        this.#silent(error);
         this.connect();
       }, 0)
     );
+  }
+
+  /**
+   * A socket that refuses a renewal, which names a code, still delivers until it is replaced. One that did not
+   * answer may have been dead for long, what was published meanwhile lost: the members hear of it as the next opens.
+   *
+   * @param {{ code?: number }} error
+   */
+  #silent(error) {
+    if (error.code === undefined) this.lost = true;
   }
 
   /**
@@ -304,8 +315,9 @@ export class CollaborateHub {
           Object.assign(live, { token: session.token, at });
           this.#opened(live.attempt, session);
           return;
-        } catch {
+        } catch (error) {
           if (signal.aborted) return;
+          this.#silent(/** @type {any} */ (error));
         }
       }
       // Set from the session above.

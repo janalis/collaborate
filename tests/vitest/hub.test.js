@@ -1067,6 +1067,36 @@ describe('transports', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  test('tells its members of what a silent socket may have lost, however its silence was found', async () => {
+    const fetcher = vi.fn(async () => socketSession());
+    const hub = new CollaborateHub(layer, fetcher, transports);
+    const bell = member('notifications');
+    hub.join(bell);
+    await vi.advanceTimersByTimeAsync(0);
+    open();
+    expect(bell.closed).not.toHaveBeenCalled();
+    // The probe of a device back online goes unacknowledged.
+    renew.mockRejectedValueOnce(new Error('unacknowledged'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bell.closed).not.toHaveBeenCalled();
+    open();
+    expect(bell.closed).toHaveBeenCalledOnce();
+    expect(bell.opened).toHaveBeenCalledTimes(2);
+    expect(bell.closed.mock.invocationCallOrder[0]).toBeLessThan(bell.opened.mock.invocationCallOrder[1]);
+    // So does a renewal with a new session.
+    renew.mockRejectedValueOnce(new Error('unacknowledged'));
+    hub.reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    open();
+    expect(bell.closed).toHaveBeenCalledTimes(2);
+    expect(bell.opened).toHaveBeenCalledTimes(3);
+    // One renewed in place lost nothing.
+    hub.reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bell.closed).toHaveBeenCalledTimes(2);
+  });
+
   test('sends on the open socket only while its session takes cursor events', async () => {
     const send = vi.fn(() => true);
     const fetcher = vi

@@ -107,6 +107,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Through a bus with the `doctrine_transaction` middleware, a push is sent to its
   transport once its notification is committed: another worker could take it
   before, find no notification and drop it.
+- A page whose WebSocket had gone silent (a device waking up, a connection a NAT
+  dropped) asks again for the notifications and saved views it may have missed
+  once its new socket opens.
 
 ### Removed
 

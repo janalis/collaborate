@@ -143,6 +143,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   edge, not one character to the left.
 - On a device web push reaches, a notification whose count came while the page had not the
   focus, and its push once it had it back, is shown by the system. Nothing showed it.
+- On the page of all notifications, the older ones loaded while scrolling show as read,
+  or leave, when they are read or cleared on another page. They stayed as they were
+  until the page was loaded again.
 
 ### Removed
 

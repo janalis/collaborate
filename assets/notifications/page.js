@@ -120,7 +120,8 @@ export function initPage(
     if (!row || !list.contains(row)) return () => {};
     return () => {
       const again = [.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll(ROW))].find(
-        (candidate) => candidate.dataset.id === row.dataset.id
+        // The row itself, or the one after it where it is gone: the newest are first.
+        (candidate) => Number(candidate.dataset.id) <= Number(row.dataset.id)
       );
       focusRow(again, focused.dataset.action);
     };
@@ -208,8 +209,8 @@ export function initPage(
   }
 
   /**
-   * The rows older than the ones the server just listed first, which the reader had loaded: they stay as they are,
-   * with the row naming the next ones. None when the first rows are all there is, or when others may lie between.
+   * The rows older than the ones the server just listed, which the reader had loaded, with the row naming the next
+   * ones. None when the first rows are all there is, or when others may lie between.
    *
    * @param {Element[]} rows
    * @returns {HTMLElement[]}
@@ -228,7 +229,7 @@ export function initPage(
 
   /**
    * Asks for the first notifications of the listing again, and shows them in place of the list; for what the bell
-   * heard, in place of the ones they replace, the older ones the reader scrolled to staying under them.
+   * heard, with the older ones as far as the reader scrolled, which change in place.
    *
    * @param {{ unread?: number } | null} [told]
    */
@@ -236,14 +237,32 @@ export function initPage(
     owed = null;
     turn += 1;
     const mine = turn;
-    const rows = await fetchRows(/** @type {string} */ (list.dataset.src));
+    let rows = await fetchRows(/** @type {string} */ (list.dataset.src));
     if (!rows || stopped || mine !== turn) return;
+    const first = rows.filter((row) => row.matches(ROW)).length;
+    let older = told ? olderThan(rows) : [];
+    while (older.length > 0) {
+      const more = /** @type {HTMLElement} */ (rows.at(-1));
+      const next = await fetchRows(/** @type {string} */ (more.dataset.next));
+      if (stopped || mine !== turn) return;
+      // Not listed this time: the rows left stay as they are.
+      if (!next) break;
+      rows = [...rows.slice(0, -1), ...next];
+      older = olderThan(rows);
+    }
     const restore = keepFocus();
-    const older = told ? olderThan(rows) : [];
-    // Left in place rather than written again: the scroll and the focus stay where they are.
-    for (const row of [...list.children]) if (!older.includes(/** @type {HTMLElement} */ (row))) row.remove();
-    list.prepend(...(older.length > 0 ? rows.slice(0, -1) : rows));
     if (told?.unread === 0) for (const row of older) if (row.matches(ROW)) show(row, false);
+    // The older ones are left in place rather than written again: the scroll and the focus stay where they are.
+    const written = (older.length > 0 ? rows.slice(0, -1) : rows).map((row, index) =>
+      inPlace(row, !told || index < first)
+    );
+    const kept = new Set([...written, ...older]);
+    for (const row of [...list.children]) if (!kept.has(row)) row.remove();
+    let at = list.firstElementChild;
+    for (const row of written) {
+      if (row === at) at = at.nextElementSibling;
+      else list.insertBefore(row, at);
+    }
     formatDates(list);
     restore();
     showEmpty();
@@ -262,6 +281,22 @@ export function initPage(
     /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'unread' : 'read']))).hidden = true;
     offered.hidden = false;
     return offered;
+  }
+
+  /**
+   * The row to show for one the server listed: the one shown already, made as the server has it, unless it is written
+   * anew. So is the row naming the next ones, whose button may have the focus.
+   *
+   * @param {Element} listed
+   * @param {boolean} anew
+   */
+  function inPlace(listed, anew) {
+    const { id, unread, next } = /** @type {HTMLElement} */ (listed).dataset;
+    const row = /** @type {HTMLElement | null} */ (list.querySelector(next ? MORE : `${ROW}[data-id="${id}"]`));
+    if (anew || !row) return listed;
+    if (next) row.dataset.next = next;
+    else show(row, unread === 'true');
+    return row;
   }
 
   /** @param {HTMLElement} row */

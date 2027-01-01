@@ -15,6 +15,7 @@ use Drupal\Core\Entity\Entity\EntityFormDisplay;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\EventSubscriber\MainContentViewSubscriber;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
@@ -250,7 +251,11 @@ final class EntityForms
         $form['#attributes']['data-collaborate'] = json_encode($configuration, \JSON_THROW_ON_ERROR);
         self::markRows($form);
         if ($scope['new'] && \is_string($scope['draft'])) {
-            $action = \is_string($form['#action'] ?? null) ? $form['#action'] : $sharing['request']->getRequestUri();
+            $action = \is_string($form['#action'] ?? null) ? $form['#action'] : '';
+            // The page's own address, which Drupal writes into the form last: its query would follow the draft's.
+            if ('' === $action || isset($form['#attached']['placeholders'][$action])) {
+                $action = self::address($sharing['request']);
+            }
             $form['#action'] = FormDraft::action($action, $scope['draft']) ?? $action;
         }
         $sharing['request']->attributes->set(self::REFRESH, [
@@ -265,6 +270,18 @@ final class EntityForms
         $form['#attached']['library'][] = 'core/ckeditor5';
 
         return $form;
+    }
+
+    /** The page's address, without what Drupal's AJAX adds to it. */
+    private static function address(Request $request): string
+    {
+        $query = http_build_query(array_diff_key($request->query->all(), [
+            FormBuilderInterface::AJAX_FORM_REQUEST => true,
+            MainContentViewSubscriber::WRAPPER_FORMAT => true,
+        ]));
+
+        // One slash: two would name another host.
+        return '/' . ltrim($request->getBaseUrl() . $request->getPathInfo(), '/') . ('' === $query ? '' : '?' . $query);
     }
 
     /** Begins the locked save of a signed submission, before the entity is built from it. */

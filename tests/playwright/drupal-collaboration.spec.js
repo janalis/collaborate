@@ -118,6 +118,25 @@ test.describe('a new article', () => {
       )
     ).toBe(1);
   });
+
+  test('is saved by the editor invited to its draft', async ({ editor }) => {
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    // Opened from a listing, which the save goes back to.
+    await alice.page.goto('/node/add/article?destination=/admin/content');
+    await expect(alice.form).toHaveAttribute('data-collaborate-state', 'saved');
+    await bob.page.goto(JSON.parse((await alice.form.getAttribute('data-collaborate')) ?? '{}').invitation);
+    await expect(bob.form).toHaveAttribute('data-collaborate-state', 'saved');
+    const title = `Saved by the invited editor ${Date.now()}`;
+    await alice.title.fill(title);
+    await expect(bob.title).toHaveValue(title);
+    await Promise.all([
+      bob.page.waitForURL('**/admin/content'),
+      bob.page.locator('[data-collaborate-bar] [data-collaborate-save]').click(),
+    ]);
+    await expect(bob.page.locator('main')).toContainText(title);
+    await expect(alice.bar).toContainText('created');
+  });
 });
 
 test.describe('notifications', () => {

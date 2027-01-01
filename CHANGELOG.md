@@ -65,6 +65,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   Drupal's own does: a database that requires TLS refused it.
 - Drupal: cron deletes the expired grants of shared forms, which each page load
   added to the cache table for good.
+- Drupal: an editor invited to a new entity's draft can save it, and a new entity
+  whose address has a query (`?destination=`) keeps its draft. The form posted to
+  an address naming the draft twice, or inside another parameter, and was refused.
 
 ### Removed
 

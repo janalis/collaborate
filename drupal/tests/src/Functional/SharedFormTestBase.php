@@ -19,7 +19,7 @@ use Symfony\Component\BrowserKit\AbstractBrowser;
 /**
  * A page's shared form, joined and saved as its script does: through the journal, then a post naming its revision.
  *
- * @phpstan-import-type Scope from DraftAccess
+ * @phpstan-import-type SignedScope from DraftAccess
  * @phpstan-import-type View from DraftJournal
  */
 abstract class SharedFormTestBase extends BrowserTestBase
@@ -45,10 +45,10 @@ abstract class SharedFormTestBase extends BrowserTestBase
         return $configuration['grant'];
     }
 
-    /** @return Scope what the page's grant signs */
+    /** @return SignedScope what the page's grant signs */
     protected function grantScope(): array
     {
-        /** @var Scope */
+        /** @var SignedScope */
         return json_decode(
             (string) base64_decode(explode('.', $this->sharedGrant())[0], true),
             true,

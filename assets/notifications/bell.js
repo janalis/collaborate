@@ -117,6 +117,9 @@ export function initBell(
   let owed = false;
   // The list is asked for because of what happened elsewhere, rather than on this very page.
   let heard = false;
+  // The requests for the list, numbered: an answer older than the list shown is not news.
+  let asked = 0;
+  let shown = 0;
   // The newest notification the bell has shown: one newer than it, unread, is news.
   let newest = newestShown();
 
@@ -238,8 +241,9 @@ export function initBell(
       owed = true;
       return;
     }
+    const number = ++asked;
     const html = await fetchFragment(settings.src, fetcher);
-    if (stopped || html === null) return;
+    if (stopped || html === null || number < shown) return;
     const nodes = parseFragment(html);
     // An expired session answers the sign-in page: the list is left as it is.
     if (!nodes.some((node) => node instanceof Element && node.matches(HEADER))) return;
@@ -248,6 +252,7 @@ export function initBell(
       owed = true;
       return;
     }
+    shown = number;
     const before = newest;
     menu.replaceChildren(...nodes);
     formatDates(menu);

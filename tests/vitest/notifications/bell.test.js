@@ -394,6 +394,27 @@ describe('the list', () => {
     }
   });
 
+  test('lets no answer that comes late replace a newer list', async () => {
+    const answers = [];
+    const fetcher = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+    const root = render([{ id: 1 }]);
+    const { bell } = start(root, { fetcher });
+    const [first, second] = [bell.refresh(), bell.refresh()];
+    answers[1](html(list([{ id: 3 }, { id: 2 }, { id: 1 }])));
+    await second;
+    answers[0](html(list([{ id: 2 }, { id: 1 }])));
+    await first;
+    expect(badgeOf(root).textContent).toBe('3');
+    expect(menuOf(root).querySelector('[data-id="3"]')).not.toBeNull();
+    // One whose newer request failed is still the latest known.
+    const [third, fourth] = [bell.refresh(), bell.refresh()];
+    answers[3](new Response('', { status: 500 }));
+    await fourth;
+    answers[2](html(list([{ id: 4 }])));
+    await third;
+    expect(menuOf(root).querySelector('[data-id="4"]')).not.toBeNull();
+  });
+
   test('never moves its list under the pointer: an open menu is refreshed once closed', async () => {
     vi.useFakeTimers();
     const root = render([{ id: 1 }]);

@@ -120,6 +120,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   longer shows on the first of them.
 - A name or a topic label holding `$&` or `$$` is written as it is in the sentences of
   the presence and of the notification topics.
+- The bell no longer goes back to an older list and count when two answers of the
+  server cross.
 
 ### Removed
 

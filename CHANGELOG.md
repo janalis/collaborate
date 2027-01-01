@@ -178,6 +178,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The first paragraph added to an empty Drupal Paragraphs field shows on the other
   editors' pages. The field has no table body until then, and their pages had no place
   for the entry.
+- A Save refused because a peer's edit came while the page was already reading the draft
+  reads it again and goes on, instead of asking to save again.
 
 ### Removed
 

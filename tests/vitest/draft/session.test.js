@@ -2827,6 +2827,47 @@ test('a batch refused again with nothing new to read waits before it is sent aga
   expect(form.dataset.collaborateState).toBe('draft');
 });
 
+test('a batch refused while an older replay is under way is rebased on the next one, and sent', async () => {
+  const { session, form, state, fetcher } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'ab' },
+  });
+  await session.ready;
+  clearInterval(session.poll);
+  const control = form.querySelector('input');
+  control.value = 'abX';
+  control.dispatchEvent(new Event('input'));
+  const answer = fetcher.getMockImplementation();
+  let release;
+  const read = new Promise((resolve) => {
+    release = resolve;
+  });
+  const actions = [];
+  fetcher.mockImplementation(async (url, options) => {
+    actions.push(url);
+    if (url !== '/append' || actions.filter((action) => action === url).length > 1) return answer(url, options);
+    // A record saved elsewhere has the page replay, which reads the draft before a peer's edit is in it.
+    const before = Response.json({ ...state, events: [] });
+    fetcher.mockImplementationOnce(async (older) => {
+      actions.push(older);
+      await read;
+      return before;
+    });
+    session.pull();
+    const batch = peerInsert('ab', 'P');
+    state.events.push({ ...batch, id: 'peer', revision: ++state.revision });
+    Object.assign(state.fields['Record[name]'], {
+      version: batch.version + batch.operations.length,
+      initialVersion: batch.version,
+    });
+    setTimeout(release, 20);
+    return answer(url, options);
+  });
+  await session.flush();
+  expect(control.value).toBe('PabX');
+  expect(session.sent()).toBe(true);
+  expect(actions).toEqual(['/replay', '/append', '/replay', '/replay', '/append', '/replay']);
+});
+
 const COLLECTION = (prototype) =>
   `<div data-collaborate-collection="Record[items]" data-prototype='${prototype}'><div class="ea-form-collection-items"><div class="accordion"></div></div></div>`;
 const PEER_ENTRY = { type: 'member', initial: { alive: false, order: 0, recordId: null } };

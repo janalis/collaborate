@@ -1553,6 +1553,9 @@ export class DraftSession {
           if (error instanceof HttpError) error.field = outgoing.field;
           if (statusOf(error) !== 409) throw error;
           conflict = error;
+          // A replay under way may have read the draft before what this batch conflicts with: one asked from here
+          // on tells.
+          await this.pulling;
         }
         await this.pull();
         // Refused on what this page has read, with nothing newer to rebase it on: sent again at once, it would be

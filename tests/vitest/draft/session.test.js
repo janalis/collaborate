@@ -2700,6 +2700,100 @@ test('stops when the saved record is gone or the session redirects to sign-in', 
   expect(form.dataset.collaborateState).toBe('denied');
 });
 
+/** The draft busy (a peer's Save holds it): every append answers 503 until `free()`. */
+function busyAppends(fetcher) {
+  const answer = fetcher.getMockImplementation();
+  let busy = true;
+  fetcher.mockImplementation(async (url, options) =>
+    busy && url === '/append' ? new Response('{}', { status: 503 }) : answer(url, options)
+  );
+  return () => {
+    busy = false;
+  };
+}
+
+test('a text control a host renders again keeps what was typed and not sent, and a Save waits for no one', async () => {
+  const { session, form, state, fetcher } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'saved' },
+  });
+  await session.ready;
+  const free = busyAppends(fetcher);
+  const first = form.querySelector('input');
+  first.value = 'saved, typed';
+  first.dispatchEvent(new Event('input'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+  // The host's rebuild (Drupal's "Add another item"): the field's control is another one.
+  first.outerHTML = '<input name="Record[name]" value="saved, typed">';
+  await new Promise((resolve) => setTimeout(resolve));
+  const second = form.querySelector('input');
+  expect(second).not.toBe(first);
+  expect(second.value).toBe('saved, typed');
+  expect(session.replaced).toEqual([]);
+  // The control gone follows the draft no more.
+  first.value = 'late';
+  first.dispatchEvent(new Event('input'));
+  free();
+  const started = Date.now();
+  await session.flush();
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(session.sent()).toBe(true);
+  expect(second.value).toBe('saved, typed');
+  expect(state.events).toHaveLength(1);
+  second.value = 'saved, typed again';
+  second.dispatchEvent(new Event('input'));
+  await session.flush();
+  expect(state.events).toHaveLength(2);
+});
+
+test('a text control rendered again while its batch is under way takes the acknowledgement as its own', async () => {
+  const { session, form, state, fetcher } = fixture();
+  await session.ready;
+  const answer = fetcher.getMockImplementation();
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  fetcher.mockImplementation(async (url, options) => {
+    if (url === '/append') await held;
+    return answer(url, options);
+  });
+  const first = form.querySelector('input');
+  first.value = 'typed';
+  first.dispatchEvent(new Event('input'));
+  const sending = session.flush();
+  await vi.waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/append')).toBe(true));
+  first.outerHTML = '<input name="Record[name]">';
+  await new Promise((resolve) => setTimeout(resolve));
+  release();
+  await sending;
+  expect(form.querySelector('input').value).toBe('typed');
+  expect(state.events).toHaveLength(1);
+  expect(session.sent()).toBe(true);
+});
+
+test('a choice a host renders again keeps the value picked and not sent, its label with it', async () => {
+  const options = '<option value="a">A</option>';
+  const { session, form, state, fetcher } = fixture(
+    `<select name="Record[type]">${options}<option value="b">Bee</option></select>`,
+    { 'Record[type]': { type: 'value', initial: 'a' } }
+  );
+  await session.ready;
+  const free = busyAppends(fetcher);
+  const first = form.querySelector('select');
+  first.value = 'b';
+  first.dispatchEvent(new Event('change'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+  first.outerHTML = `<select name="Record[type]">${options}</select>`;
+  await new Promise((resolve) => setTimeout(resolve));
+  const second = form.querySelector('select');
+  expect(second.value).toBe('b');
+  expect(second.selectedOptions[0].textContent).toBe('Bee');
+  free();
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'value', value: 'b', labels: { b: 'Bee' } }]);
+  expect(session.sent()).toBe(true);
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();

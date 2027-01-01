@@ -7,6 +7,14 @@ import { TextAdapter } from './text-adapter.js';
 const LABEL_LENGTH = 255;
 
 /**
+ * The adapters of the form's own text controls: one whose control a host rendered again is gone at once, and what it
+ * held goes to the next. (An editor replaced may still be typed in until it goes.)
+ *
+ * @type {WeakSet<object>}
+ */
+export const controlAdapters = new WeakSet();
+
+/**
  * A peer's label as an autocomplete that inserts its items' HTML may show it: its text, escaped. The server checks
  * a label's length, not its markup, so the markup of an option this page never rendered itself is not taken.
  *
@@ -69,6 +77,7 @@ export function initializeText(session, control, name, state) {
       range?.detach();
     }
   };
+  controlAdapters.add(buffer);
   session.register(name, buffer);
   control.value = value();
   const input = () => {
@@ -96,13 +105,15 @@ export function initializeText(session, control, name, state) {
   };
   owner?.addEventListener('input', follow);
   owner?.addEventListener('click', follow);
-  session.addRemover(() => {
+  const destroy = buffer.destroy.bind(buffer);
+  buffer.destroy = () => {
     control.removeEventListener('input', input);
     control.removeEventListener('change', input);
     owner?.removeEventListener('input', follow);
     owner?.removeEventListener('click', follow);
-    buffer.destroy();
-  });
+    destroy();
+  };
+  session.addRemover(() => buffer.destroy());
 }
 
 /**
@@ -214,7 +225,17 @@ export function initializeValue(session, control, name, state) {
     controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
   });
   render(state.initial);
+  // A control a host rendered again: what was picked in the one before and not sent yet.
+  const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
+    session.adapters.get(name)?.next()
+  );
   session.register(name, adapter);
+  if (unsent) {
+    const { id, value, labels: names } = unsent;
+    render(value, names);
+    // Under its own id: the batch may be under way.
+    adapter.send(value, { id, ...(names && { labels: names }) });
+  }
   /** @param {unknown} value */
   adapter.adopt = (value) => {
     render(value);

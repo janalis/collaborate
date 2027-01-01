@@ -7,7 +7,7 @@ import { hubFor } from '../hub.js';
 import { CollaborateBar, confirmAction, STATES } from './bar.js';
 import { initializeCollections } from './collections.js';
 import { renderConflicts } from './conflicts.js';
-import { initializeText, initializeValue, valueAdapter } from './fields.js';
+import { controlAdapters, initializeText, initializeValue, valueAdapter } from './fields.js';
 import { DraftHistory } from './history.js';
 import { grantScope, refreshRecord, renewGrant, request, wireGrant } from './transport.js';
 
@@ -786,7 +786,13 @@ export class DraftSession {
     const removals = this.removals.get(name) ?? 0;
     const prior = this.adapters.get(name);
     // An editor (one that can hold edits) replaced, not gone yet: a field's value control has no going to wait for.
-    if (prior && prior !== buffer && prior.held) this.replaced.push({ field: name, adapter: prior });
+    // A text control rendered again is gone already: this one takes over what it held.
+    if (prior && prior !== buffer && prior.held) {
+      if (controlAdapters.has(prior)) {
+        if (prior.hasPending?.()) this.retiring.push({ field: name, held: prior.held() });
+        prior.destroy?.();
+      } else this.replaced.push({ field: name, adapter: prior });
+    }
     this.adapters.set(name, buffer);
     // What editors of the field gone held unsent (one replaced going after the one that replaced it: two), less what
     // the draft acknowledged since: taken over once the replay is done, each rebased over what the editor applied

@@ -8,6 +8,7 @@ function setup(html, initial, text = false) {
   const form = document.querySelector('form');
   const session = {
     removers: [],
+    adapters: new Map(),
     applying: false,
     addRemover(remove) {
       this.removers.push(remove);

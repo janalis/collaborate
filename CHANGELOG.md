@@ -153,6 +153,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On the page of all notifications, the older ones loaded while scrolling show as read,
   or leave, when they are read or cleared on another page. They stayed as they were
   until the page was loaded again.
+- A form control a host renders again (Drupal's "Add another item") keeps what
+  was typed or picked in it and not sent yet. It was replaced with the draft's
+  value, and every later Save waited 10 seconds for the control gone.
 
 ### Removed
 

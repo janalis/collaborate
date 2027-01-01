@@ -99,6 +99,9 @@ test.each([
   ['a label', '7', { 7: '<img src=x onerror=alert(1)><b>Tom</b> &amp; Co' }, 'Tom &amp; Co'],
   ['a label escaped twice', '7', { 7: '&lt;img src=x onerror=alert(1)&gt;' }, '&lt;img src=x onerror=alert(1)&gt;'],
   ['an id without a label', '<img src=x onerror=alert(1)>7', {}, '7'],
+  ['the id of a label without text', '7', { 7: '<img src="flag.png" alt="France"> ' }, '7'],
+  ['the id of a label cut within its markup', '7', { 7: '<i class="flag' }, '7'],
+  ['an id that reads as markup alone', '<hr>', { '<hr>': '' }, '&lt;hr&gt;'],
 ])("shows %s a peer sent as text in an autocomplete that renders its items' HTML", (_, value, labels, shown) => {
   const { control, adapter } = setup(
     '<select name="field" data-ea-autocomplete-render-items-as-html="true"><option value="">None</option></select>',

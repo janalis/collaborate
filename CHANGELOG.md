@@ -180,6 +180,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   for the entry.
 - A Save refused because a peer's edit came while the page was already reading the draft
   reads it again and goes on, instead of asking to save again.
+- In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer picked whose
+  label holds no text (an image alone, or markup longer than the label may be) shows its
+  id instead of nothing.
 
 ### Removed
 

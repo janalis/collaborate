@@ -16,15 +16,17 @@ const LABEL_LENGTH = 255;
 export const controlAdapters = new WeakSet();
 
 /**
- * A peer's label as an autocomplete that inserts its items' HTML may show it: its text, escaped. The server checks
- * a label's length, not its markup, so the markup of an option this page never rendered itself is not taken.
+ * A peer's label as an autocomplete that inserts its items' HTML may show it: its text, escaped, or the id of a
+ * choice whose label has none (an image alone, markup cut at the label's length). The server checks a label's
+ * length, not its markup, so the markup of an option this page never rendered itself is not taken.
  *
  * @param {string} label
+ * @param {string} id
  */
-function escapedText(label) {
+function escapedText(label, id) {
   const element = document.createElement('span');
   // Parsed in a document of its own, which loads and runs nothing.
-  element.textContent = new DOMParser().parseFromString(label, 'text/html').body.textContent;
+  element.textContent = new DOMParser().parseFromString(label, 'text/html').body.textContent.trim() || id;
   return element.innerHTML;
 }
 
@@ -210,7 +212,7 @@ export function initializeValue(session, control, name, state) {
         if (id && !Array.from(control.options).some((option) => option.value === String(id))) {
           const { htmlOptions } = bridge();
           const named = names[id] ?? String(id);
-          const label = htmlOptions && control.matches(htmlOptions) ? escapedText(named) : named;
+          const label = htmlOptions && control.matches(htmlOptions) ? escapedText(named, String(id)) : named;
           control.add(new Option(label, String(id)));
           control.tomselect?.addOption({ [valueField]: String(id), [labelField]: label });
         }

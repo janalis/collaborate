@@ -141,6 +141,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   text is high. It showed at the end of the line, or not at all.
 - In Firefox, a caret at the start of a wrapped right-to-left line shows at the line's right
   edge, not one character to the left.
+- On a device web push reaches, a notification whose count came while the page had not the
+  focus, and its push once it had it back, is shown by the system. Nothing showed it.
 
 ### Removed
 

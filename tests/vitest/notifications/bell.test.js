@@ -115,7 +115,15 @@ function start(root, options = {}) {
   const hub = options.hub === undefined ? fakeHub() : options.hub;
   const fetcher = options.fetcher ?? server();
   const navigate = vi.fn();
-  const bell = initBell(root, { hub, fetcher, navigate, announced: new Set(), serviceWorker: null, ...options });
+  const bell = initBell(root, {
+    hub,
+    fetcher,
+    navigate,
+    announced: new Set(),
+    unsaid: new Set(),
+    serviceWorker: null,
+    ...options,
+  });
   if (bell) running.push(bell);
   return { bell, hub, fetcher, navigate };
 }
@@ -921,6 +929,31 @@ describe('web push', () => {
     message({ type: 'collaborate:notification', id: 21, body: 'Behind', url: null });
     message({ type: 'collaborate:notification', id: 22, body: 'Looked at', url: null });
     expect(told).toEqual([{ id: '22', text: 'Looked at', url: null }]);
+  });
+
+  test('leaves to the system what the list brought while the page had not the focus, pushed once it has it back', async () => {
+    const env = browser({ permission: 'granted', existing: [1, 2, 3] });
+    const routes = pushRoutes({ 'GET /notifications': () => html(list([{ id: 30, text: 'Thirty' }])) });
+    const { bell } = await pushStart(env, routes);
+    const told = record('collaborate:notification');
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    await bell.refresh();
+    focus.mockReturnValue(true);
+    const port = { postMessage: vi.fn() };
+    const message = (id) =>
+      env.serviceWorker.dispatchEvent(
+        Object.assign(new Event('message'), {
+          data: { type: 'collaborate:notification', id, body: 'Body', url: null },
+          ports: [port],
+        })
+      );
+    message(30);
+    // The page said nothing of it, and does not say it does: the worker has the system show it.
+    expect(told).toEqual([]);
+    expect(port.postMessage).not.toHaveBeenCalled();
+    message(31);
+    expect(told).toEqual([{ id: '31', text: 'Body', url: null }]);
+    expect(port.postMessage).toHaveBeenCalledOnce();
   });
 
   test('stays hidden where web push is off', () => {

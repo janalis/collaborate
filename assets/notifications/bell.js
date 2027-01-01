@@ -32,6 +32,9 @@ const HEADER = '.collaborate-notifications__header';
 // The notifications the host was told of, once each whatever told the page (hub, service worker, bells).
 /** @type {Set<string | undefined>} */
 const told = new Set();
+// Those of them a page without the focus said nothing of, left to the system.
+/** @type {Set<string | undefined>} */
+const left = new Set();
 
 /**
  * A web push public key, base64url as the server gives it, as the bytes `pushManager.subscribe()` takes.
@@ -85,6 +88,7 @@ export const pushSupported = (settings) =>
  *   navigate?: (url: string) => void,
  *   serviceWorker?: ServiceWorkerContainer | null,
  *   announced?: Set<string | undefined>,
+ *   unsaid?: Set<string | undefined>,
  * }} [options]
  */
 export function initBell(
@@ -95,6 +99,7 @@ export function initBell(
     navigate = (url) => location.assign(url),
     serviceWorker = 'serviceWorker' in navigator ? navigator.serviceWorker : null,
     announced = told,
+    unsaid = left,
   } = {}
 ) {
   const settings = settingsOf(root, 'data-collaborate-notifications');
@@ -225,7 +230,10 @@ export function initBell(
   function announce(id, text, url) {
     if (announced.has(id)) return;
     announced.add(id);
-    if (silent()) return;
+    if (silent()) {
+      unsaid.add(id);
+      return;
+    }
     // A host follows the url: it is given none that is no page.
     const target = url !== null && isWebUrl(url) ? url : null;
     document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url: target } }));
@@ -352,8 +360,9 @@ export function initBell(
       return;
     }
     if (data?.type !== 'collaborate:notification') return;
-    // Unanswered, as by a page without a bell or one that just lost the focus, the worker has the system show it.
-    if (!silent()) event.ports[0]?.postMessage(true);
+    // Unanswered, as by a page without a bell, one that just lost the focus, or one that had not got it back when its
+    // list brought this notification, the worker has the system show it.
+    if (!silent() && !unsaid.has(String(data.id))) event.ports[0]?.postMessage(true);
     hear();
     if (data.id !== undefined && data.id !== null)
       announce(String(data.id), typeof data.body === 'string' ? data.body : '', data.url ?? null);

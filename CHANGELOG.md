@@ -126,6 +126,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   item, instead of losing it with the button.
 - The bell follows the hub again once a page entered without loading
   (`collaborate:enter`) brings a new grant, after its old one was refused.
+- A web push is no longer lost when the page that has the focus renders no bell: the
+  system shows it.
 
 ### Removed
 

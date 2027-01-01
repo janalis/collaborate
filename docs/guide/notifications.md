@@ -198,8 +198,9 @@ and exits non-zero on a problem: a deployment calls it.
 worker (`<prefix>/notifications/push/worker.js`, allowed to control the
 whole origin) shows a push in the page of the application that has the
 focus (its bell tells the host, which shows a toast), and as a system
-notification whenever none has it: every page closed, hidden, or behind
-another window. The pages left open count it through the hub without
+notification whenever none has it (every page closed, hidden, or behind
+another window) or the one that has it renders no bell, which the worker
+waits a second for. The pages left open count it through the hub without
 saying it, so it is never shown twice. A click on a system notification
 marks it read and opens where it leads. `skip_online` (off) pushes nothing
 to a user whose page holds the stream of their notifications, focused or

@@ -32,12 +32,15 @@ function scope({
   return self;
 }
 
-function page(url, { visibilityState = 'hidden', focused = false, navigate = null } = {}) {
+/** An open page; one with a `bell` answers the port it is told of a notification with, as bell.js does. */
+function page(url, { visibilityState = 'hidden', focused = false, bell = false, navigate = null } = {}) {
   return {
     url,
     visibilityState,
     focused,
-    postMessage: vi.fn(),
+    postMessage: vi.fn((_message, [port] = []) => {
+      if (bell) port?.postMessage(true);
+    }),
     focus: vi.fn(async function focus() {
       return this;
     }),
@@ -96,15 +99,13 @@ test('shows a push as a notification of the system while no page of the origin i
 test('shows a push in the page that has the focus, and by the system otherwise', async () => {
   const self = await load(scope());
   const behind = page('https://app.example/a', { visibilityState: 'visible' });
-  const looked = page('https://app.example/b', { visibilityState: 'visible', focused: true });
+  const looked = page('https://app.example/b', { visibilityState: 'visible', focused: true, bell: true });
   self.windows = [behind, looked];
   await self.dispatch('push', push({ id: 7, body: 'Comment', url: '/files/7' }));
-  expect(looked.postMessage).toHaveBeenCalledWith({
-    type: 'collaborate:notification',
-    id: 7,
-    body: 'Comment',
-    url: '/files/7',
-  });
+  expect(looked.postMessage).toHaveBeenCalledExactlyOnceWith(
+    { type: 'collaborate:notification', id: 7, body: 'Comment', url: '/files/7' },
+    [expect.any(MessagePort)]
+  );
   // The page behind asks for its list again, without a toast.
   expect(behind.postMessage).toHaveBeenCalledWith({ type: 'collaborate:notifications-changed' });
   expect(self.registration.showNotification).not.toHaveBeenCalled();
@@ -115,6 +116,22 @@ test('shows a push in the page that has the focus, and by the system otherwise',
     expect(client.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'collaborate:notifications-changed' });
   expect(self.registration.showNotification).toHaveBeenCalledOnce();
   expect(self.registration.showNotification).toHaveBeenCalledWith('Eight', expect.objectContaining({ body: 'B' }));
+});
+
+test('has the system show a push when no bell of the page that has the focus says it', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => vi.useRealTimers());
+  const self = await load(scope());
+  self.windows = [page('https://app.example/a', { visibilityState: 'visible', focused: true })];
+  const pushed = self.dispatch('push', push({ id: 7, title: 'Seven', body: 'Comment' }));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(self.registration.showNotification).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await pushed;
+  expect(self.registration.showNotification).toHaveBeenCalledExactlyOnceWith(
+    'Seven',
+    expect.objectContaining({ body: 'Comment' })
+  );
 });
 
 test('says what the server says of a push without a payload, or with one it cannot read', async () => {

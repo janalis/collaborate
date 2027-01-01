@@ -750,13 +750,17 @@ describe('the hub and the service worker', () => {
     const serviceWorker = new EventTarget();
     const told = record('collaborate:notification');
     start(root, { fetcher, serviceWorker });
-    const message = (data) => serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data }));
+    const message = (data, ports = []) =>
+      serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data, ports }));
     message({ type: 'other' });
     message(null);
     // Counted while another page or the system says it: the list again, without a word.
     message({ type: 'collaborate:notifications-changed' });
     message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' });
-    message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' });
+    // The worker is told the page says it: the system need not.
+    const port = { postMessage: vi.fn() };
+    message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' }, [port]);
+    expect(port.postMessage).toHaveBeenCalledOnce();
     message({ type: 'collaborate:notification', id: 8, body: { html: true } });
     message({ type: 'collaborate:notification', id: null });
     message({ type: 'collaborate:notification' });
@@ -870,9 +874,13 @@ describe('web push', () => {
     expect(button().getAttribute('aria-checked')).toBe('true');
     const told = record('collaborate:notification');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    const message = (data) => env.serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data }));
+    const port = { postMessage: vi.fn() };
+    const message = (data) =>
+      env.serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data, ports: [port] }));
     message({ type: 'collaborate:notification', id: 21, body: 'Behind', url: null });
     expect(told).toEqual([]);
+    // Nor does it answer the worker, which has the system show it.
+    expect(port.postMessage).not.toHaveBeenCalled();
     // Announced once all the same: it is not said when the page gets the focus back.
     focus.mockReturnValue(true);
     message({ type: 'collaborate:notification', id: 21, body: 'Behind', url: null });

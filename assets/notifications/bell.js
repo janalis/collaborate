@@ -210,8 +210,13 @@ export function initBell(
   }
 
   /**
-   * Tells the host of a notification, once whatever told the page of it. A page without the focus says nothing
-   * on a device web push reaches: the system shows it there, and a toast nobody looks at would show it twice.
+   * A page without the focus says nothing on a device web push reaches: the system shows it there, and a toast
+   * nobody looks at would show it twice.
+   */
+  const silent = () => subscription !== null && !document.hasFocus();
+
+  /**
+   * Tells the host of a notification, once whatever told the page of it, unless the system shows it.
    *
    * @param {string | undefined} id
    * @param {string} text
@@ -220,7 +225,7 @@ export function initBell(
   function announce(id, text, url) {
     if (announced.has(id)) return;
     announced.add(id);
-    if (subscription !== null && !document.hasFocus()) return;
+    if (silent()) return;
     document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url } }));
   }
 
@@ -342,6 +347,8 @@ export function initBell(
       return;
     }
     if (data?.type !== 'collaborate:notification') return;
+    // Unanswered, as by a page without a bell or one that just lost the focus, the worker has the system show it.
+    if (!silent()) event.ports[0]?.postMessage(true);
     hear();
     if (data.id !== undefined && data.id !== null)
       announce(String(data.id), typeof data.body === 'string' ? data.body : '', data.url ?? null);

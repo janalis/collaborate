@@ -1360,6 +1360,24 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame([], $collection->toArray());
     }
 
+    public function testACollectionEditedByValueIsLeftToTheRecordsSetter(): void
+    {
+        $track = $this->track(1, 'First');
+        $former = new ArrayCollection([$track]);
+        $record = (object) ['tracks' => $former];
+
+        $this->tracks($record, ['by_reference' => false])->submit(['tracks' => ['n1' => ['title' => 'Added']]]);
+
+        // The setter takes the submitted entries; the form changed nothing of what the record held.
+        self::assertSame([$track], $former->toArray());
+        self::assertNotSame($former, $record->tracks);
+        // By the keys of the page's entries.
+        self::assertSame(
+            ['n1' => 'Added'],
+            $record->tracks->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
     public function testACollectionGivenOtherDataForgetsTheFormer(): void
     {
         $former = new ArrayCollection([$this->track(1, 'Former')]);

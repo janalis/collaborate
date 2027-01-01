@@ -10,7 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Data loss.** A form collection edited by reference (`by_reference: true`,
   Symfony's default) keeps the record's own Doctrine collection: a save replaced
   it, and under `orphanRemoval` an unchanged save deleted every row of it, or
-  failed without a setter.
+  failed without a setter. As in Symfony, the record's adder and remover are then
+  not called, which that replacement did: set `by_reference: false` if your adder
+  sets the owning side, or the entries an editor adds are saved without it.
+- A validation error of a collection entry shows by the entry's field when the
+  record stores its entries in a plain array or through an adder and a remover: it
+  showed on the whole form.
 - A save no longer answers a 500 after it stored the record when the draft cannot
   read the record back; the failure is logged. On a New page, saving again
   created the record twice.

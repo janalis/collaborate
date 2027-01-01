@@ -28,6 +28,9 @@ use Symfony\Component\Form\FormInterface;
 use Symfony\Component\Form\FormView;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\OptionsResolver\Options;
+use Symfony\Component\OptionsResolver\OptionsResolver;
+use Symfony\Component\PropertyAccess\PropertyAccess;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
@@ -53,6 +56,9 @@ final class CollaborateFormExtension extends AbstractTypeExtension
 
     /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, non-empty-list<array-key>>}> The record's own collections a form edits by reference, with the keys each stable key stands for. */
     private \WeakMap $collections;
+
+    /** @var \WeakMap<\ArrayObject<string, string>, array<string, string>> The `error_mapping` the host gave each collection, by the one its form reads. */
+    private \WeakMap $errorMappings;
 
     /** Describes the fields of the root form. */
     private readonly FormSchemaDescriber $schema;
@@ -81,12 +87,30 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     ) {
         $this->lists = new \WeakMap();
         $this->collections = new \WeakMap();
+        $this->errorMappings = new \WeakMap();
         $this->schema = new FormSchemaDescriber($identifier, $keys, $importMap, $options);
     }
 
     public static function getExtendedTypes(): iterable
     {
         return [FormType::class];
+    }
+
+    public function configureOptions(OptionsResolver $resolver): void
+    {
+        if (!$this->access->enabled || null === $this->context) {
+            return;
+        }
+        // The validator's extension gives the option its default, whichever of the two comes first.
+        $resolver->setDefined('error_mapping');
+        // A collection's is completed once it is submitted, by mapErrors(); the options of a built form are fixed.
+        $resolver->addNormalizer(
+            'error_mapping',
+            /** @param array<string, string> $mapping */
+            static fn(Options $options, array $mapping): array|\ArrayObject => isset($options['entry_type'])
+                ? new \ArrayObject($mapping)
+                : $mapping,
+        );
     }
 
     public function buildForm(FormBuilderInterface $builder, array $options): void
@@ -183,6 +207,18 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                 }
             },
             -1024,
+        );
+        $builder->addEventListener(
+            FormEvents::POST_SUBMIT,
+            function (FormEvent $event) use ($context): void {
+                $form = $event->getForm();
+                $record = $context->current();
+                if ($form->isRoot() && null !== $record && $form->getConfig()->getData() === $record['entity']) {
+                    $this->mapErrors($form);
+                }
+            },
+            // Before the form is validated.
+            1,
         );
         $builder->addEventListener(
             FormEvents::PRE_SUBMIT,
@@ -406,6 +442,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     {
         foreach ($names as $stable => $keys) {
             $kept = $submitted->containsKey($stable);
+            /** @var mixed $entry */
             $entry = $submitted->get($stable);
             // The form shows the last of several.
             if ($kept && $entry === $collection->get($keys[\count($keys) - 1])) {
@@ -428,6 +465,61 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                 $collection->add($submitted->get($added));
             }
         }
+    }
+
+    /**
+     * Names, in the `error_mapping` of each collection below `$form`, the entry each key of the record's stands for:
+     * a violation is found under that key, and the entry's form has a stable key.
+     */
+    private function mapErrors(FormInterface $form): void
+    {
+        foreach ($form as $child) {
+            $this->mapErrors($child);
+        }
+        /** @var \ArrayObject<string, string>|array<string, string>|null $mapping */
+        $mapping = $form->getConfig()->getOption('error_mapping');
+        if (!$mapping instanceof \ArrayObject) {
+            return;
+        }
+        $stored = self::stored($form);
+        $rules = [];
+        foreach ($form as $name => $entry) {
+            $key = array_search($entry->getData(), $stored, true);
+            if (false !== $key) {
+                $rules['[' . $key . ']'] = $name;
+                // Another entry of the same value is the next.
+                unset($stored[$key]);
+            }
+        }
+        // Forms of one builder share their options: the rules of another are not kept.
+        $this->errorMappings[$mapping] ??= $mapping->getArrayCopy();
+        $mapping->exchangeArray($rules + $this->errorMappings[$mapping]);
+    }
+
+    /**
+     * The entries of a submitted collection as the record holds them, which an adder or a setter may key as it likes;
+     * as its form holds them when its property cannot be read.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function stored(FormInterface $form): array
+    {
+        $owner = $form->getParent();
+        while (null !== $owner && $owner->getConfig()->getInheritData()) {
+            $owner = $owner->getParent();
+        }
+        /** @var mixed $record */
+        $record = $owner?->getData();
+        $path = $form->getPropertyPath();
+        $accessor = PropertyAccess::createPropertyAccessor();
+        $entries = null !== $path
+        && (\is_object($record) || \is_array($record))
+        && $accessor->isReadable($record, $path)
+            ? self::entries($accessor->getValue($record, $path))
+            : null;
+        $entries ??= self::entries($form->getData()) ?? [];
+
+        return $entries instanceof Collection ? $entries->toArray() : $entries;
     }
 
     /** @return array<array-key, mixed>|null */

@@ -42,6 +42,7 @@ use Janalis\Collaborate\Tests\Fixtures\Draft\PositionedEntryType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\RichTextType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Tag;
 use Janalis\Collaborate\Tests\Fixtures\Form\Album;
+use Janalis\Collaborate\Tests\Fixtures\Form\AlbumType;
 use Janalis\Collaborate\Tests\Fixtures\Form\Track;
 use Janalis\Collaborate\Tests\Fixtures\Form\TrackType;
 use Janalis\Collaborate\Tests\Fixtures\TestUser;
@@ -70,6 +71,7 @@ use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\PasswordType;
 use Symfony\Component\Form\Extension\Core\Type\SubmitType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
+use Symfony\Component\Form\Extension\Validator\ValidatorExtension;
 use Symfony\Component\Form\FormBuilder;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormEvents;
@@ -77,6 +79,7 @@ use Symfony\Component\Form\FormInterface;
 use Symfony\Component\Form\FormRenderer;
 use Symfony\Component\Form\Forms;
 use Symfony\Component\Form\FormView;
+use Symfony\Component\Form\PreloadedExtension;
 use Symfony\Component\Form\Test\TypeTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -85,6 +88,8 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validation;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
@@ -264,7 +269,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     protected function getTypes(): array
     {
-        return [new PositionedEntryType(), new RichTextType(), new TrackType()];
+        return [new PositionedEntryType(), new RichTextType(), new TrackType(), new AlbumType()];
     }
 
     /** @return array{grant: string, url: string, csrf: string, invitation: string, editUrl: string, isNew: bool, messages: array<string, string>, config: array<string, int>} */
@@ -1474,6 +1479,242 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame(['remove First', 'add Added'], $record->calls);
     }
 
+    /** Rebuilds the form factory with Symfony's validation, whose extension comes after this one or before. */
+    private function validated(bool $last = true): void
+    {
+        $validation = new ValidatorExtension(
+            Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator(),
+            false,
+        );
+        $builder = Forms::createFormFactoryBuilder()->addTypes($this->getTypes());
+        if ($last) {
+            // The factory asks the extensions of its own types and type extensions last.
+            $this->factory = $builder->addExtensions([
+                new PreloadedExtension([], [FormType::class => [$this->extension]]),
+                $validation,
+            ])->getFormFactory();
+
+            return;
+        }
+        $this->factory = $builder->addExtension($validation)->addTypeExtension($this->extension)->getFormFactory();
+    }
+
+    /** @return list<string> the fields of a submitted form that show an error, each as its path */
+    private static function refused(FormInterface $form, string $path = ''): array
+    {
+        $fields = array_map(static fn(): string => $path, iterator_to_array($form->getErrors(), false));
+        foreach ($form as $name => $child) {
+            $fields = [...$fields, ...self::refused($child, $path . '[' . $name . ']')];
+        }
+
+        return $fields;
+    }
+
+    /** @param list<Track> $tracks */
+    private static function album(array $tracks): Album
+    {
+        $album = new Album();
+        foreach ($tracks as $track) {
+            $album->tracks->add($track);
+        }
+
+        return $album;
+    }
+
+    /** @param list<Track> $tracks */
+    private static function listOfTracks(array $tracks): object
+    {
+        return new class($tracks) {
+            /** @param list<Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                public array $tracks,
+            ) {}
+        };
+    }
+
+    /** @param list<Track> $tracks */
+    private static function tracksWithAnAdder(array $tracks): object
+    {
+        return new class(new ArrayCollection($tracks)) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+
+            public function addTrack(Track $track): void
+            {
+                $this->tracks->add($track);
+            }
+
+            public function removeTrack(Track $track): void
+            {
+                $this->tracks->removeElement($track);
+            }
+        };
+    }
+
+    /** @return iterable<string, array{0: \Closure(list<Track>): object, 1?: bool, 2?: bool}> */
+    public static function collectionsOfValidatedEntries(): iterable
+    {
+        yield 'a collection edited by reference' => [self::album(...)];
+        yield 'a collection edited by reference, this extension first' => [self::album(...), true, false];
+        yield 'a collection its setter replaces' => [self::album(...), false];
+        yield 'a plain array' => [self::listOfTracks(...)];
+        yield 'a collection its adder and remover change' => [self::tracksWithAnAdder(...), false];
+        yield 'a collection with an adder and a remover, edited by reference' => [self::tracksWithAnAdder(...)];
+    }
+
+    /** @param \Closure(list<Track>): object $record */
+    #[DataProvider('collectionsOfValidatedEntries')]
+    public function testAViolationOfAnEntryIsShownByItsField(
+        \Closure $record,
+        bool $byReference = true,
+        bool $validatorLast = true,
+    ): void {
+        $this->validated($validatorLast);
+        $tracks = [$this->track(1, 'One'), $this->track(2, 'Two'), $this->track(3, 'Three')];
+        $form = $this->tracks($record($tracks), ['by_reference' => $byReference]);
+
+        // One is removed, Three comes before Two, and two are added.
+        $form->submit([
+            'tracks' => [
+                'i3' => ['title' => Track::REFUSED],
+                'i2' => ['title' => 'Two'],
+                'n1' => ['title' => 'Added'],
+                'n2' => ['title' => Track::REFUSED],
+            ],
+        ]);
+
+        self::assertSame(['[tracks][i3][title]', '[tracks][n2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfANestedEntryIsShownByItsField(): void
+    {
+        $this->validated();
+        $albums = [];
+        foreach ([1, 2] as $id) {
+            $album = new Album();
+            $album->id = $id;
+            $album->tracks->set(4, $this->track(10 * $id, 'Title'));
+            $album->tracks->set(7, $this->track((10 * $id) + 1, 'Title'));
+            $albums[] = $album;
+        }
+        $record = new class(new ArrayCollection($albums)) {
+            /** @param Collection<int, Album> $albums */
+            public function __construct(
+                #[Assert\Valid]
+                public Collection $albums,
+            ) {}
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Shelf', FormType::class, $record, [
+            'data_class' => $record::class,
+        ]);
+        // A group of the page, which has no data of its own.
+        $group = $builder->create('group', FormType::class, ['inherit_data' => true]);
+        $group->add('albums', CollectionType::class, ['entry_type' => AlbumType::class, 'allow_add' => true]);
+        $form = $builder->add($group)->getForm();
+
+        $form->submit([
+            'group' => [
+                'albums' => [
+                    'i1' => ['tracks' => ['i10' => ['title' => 'Title'], 'i11' => ['title' => 'Title']]],
+                    'i2' => ['tracks' => ['i21' => ['title' => Track::REFUSED], 'n1' => ['title' => Track::REFUSED]]],
+                ],
+            ],
+        ]);
+
+        self::assertSame(
+            [
+                '[group][albums][i2][tracks][i21][title]',
+                '[group][albums][i2][tracks][n1][title]',
+            ],
+            self::refused($form),
+        );
+    }
+
+    public function testAViolationOfAValueIsShownByItsField(): void
+    {
+        $this->validated();
+        $record = new class {
+            /** @var list<string> */
+            #[Assert\All([new Assert\NotIdenticalTo(Track::REFUSED)])]
+            public array $tags = ['one', 'two'];
+        };
+        $this->page->entity = $record;
+        $form = $this->factory
+            ->createNamedBuilder('Record', FormType::class, $record)
+            ->add('tags', CollectionType::class, ['entry_type' => TextType::class, 'allow_add' => true])
+            ->getForm();
+
+        $form->submit(['tags' => ['p1' => Track::REFUSED, 'p0' => 'one', 'n1' => Track::REFUSED]]);
+
+        self::assertSame(['[tags][p1]', '[tags][n1]'], self::refused($form));
+    }
+
+    public function testACollectionKeepsTheErrorMappingOfItsHost(): void
+    {
+        $this->validated();
+        $album = new Album();
+        $album->tracks->add($this->track(1, 'One'));
+        $builder = $this->factory->createNamedBuilder('Album', FormType::class, $album, [
+            'data_class' => Album::class,
+            'error_mapping' => ['id' => 'tracks'],
+        ])->add('tracks', CollectionType::class, [
+            'entry_type' => TrackType::class,
+            'allow_add' => true,
+            'error_mapping' => ['.' => 'i1.title'],
+        ]);
+        $this->page->entity = $album;
+        self::assertSame(['id' => 'tracks'], $builder->getForm()->getConfig()->getOption('error_mapping'));
+        $mapping = static function (FormInterface $form): array {
+            /** @var mixed $mapping */
+            $mapping = $form->get('tracks')->getConfig()->getOption('error_mapping');
+            self::assertInstanceOf(\ArrayObject::class, $mapping);
+
+            return $mapping->getArrayCopy();
+        };
+
+        $form = $builder->getForm();
+        $form->submit(['tracks' => ['i1' => ['title' => 'One'], 'n1' => ['title' => 'Two']]]);
+        self::assertSame(['[0]' => 'i1', '[1]' => 'n1', '.' => 'i1.title'], $mapping($form));
+
+        // Another form of the same builder, whose record holds one entry.
+        $album->tracks->remove(1);
+        $form = $builder->getForm();
+        $form->submit(['tracks' => ['i1' => ['title' => 'One']]]);
+        self::assertSame(['[0]' => 'i1', '.' => 'i1.title'], $mapping($form));
+    }
+
+    public function testTheErrorsOfAFormThatSharesNoDraftAreLeftToSymfony(): void
+    {
+        $this->validated();
+        $album = new Album();
+        $album->tracks->add($this->track(1, 'One'));
+        $form = $this->tracks($album);
+        $this->page->entity = new Album();
+        $form->submit(['tracks' => []]);
+        /** @var mixed $mapping */
+        $mapping = $form->get('tracks')->getConfig()->getOption('error_mapping');
+        self::assertInstanceOf(\ArrayObject::class, $mapping);
+        self::assertCount(0, $mapping);
+
+        $this->extension = ($this->extensionFactory)(false);
+        $this->validated();
+        $form = $this->tracks($album);
+        self::assertSame([], $form->get('tracks')->getConfig()->getOption('error_mapping'));
+        $form->submit(['tracks' => [['title' => Track::REFUSED]]]);
+        self::assertSame(['[tracks][0][title]'], self::refused($form));
+    }
+
     public function testANewRecordsPlainArrayOfEntriesIsStoredAsAList(): void
     {
         $record = new class {
@@ -1534,35 +1775,26 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame(['one', 'two'], $record->tracks->toArray());
     }
 
-    /** @return iterable<string, array{object, bool}> */
+    /** @return iterable<string, array{list<string>|Collection<int, string>, bool}> */
     public static function transformedCollections(): iterable
     {
-        yield 'a plain list' => [
-            new class {
-                /** @var list<string> */
-                public array $tags = ['one'];
-            },
-            true,
-        ];
-        foreach ([
-            'a collection edited by reference' => true,
-            'a collection edited by value' => false,
-        ] as $case => $byReference) {
-            yield $case => [
-                new class {
-                    /** @param Collection<array-key, string> $tags */
-                    public function __construct(
-                        public Collection $tags = new ArrayCollection(['one']),
-                    ) {}
-                },
-                $byReference,
-            ];
-        }
+        yield 'a plain list' => [['one'], true];
+        yield 'a collection edited by reference' => [new ArrayCollection(['one']), true];
+        yield 'a collection edited by value' => [new ArrayCollection(['one']), false];
     }
 
+    /** @param list<string>|Collection<int, string> $tags */
     #[DataProvider('transformedCollections')]
-    public function testASavedSnapshotReadsACollectionAsItsTransformersShowIt(object $record, bool $byReference): void
-    {
+    public function testASavedSnapshotReadsACollectionAsItsTransformersShowIt(
+        array|Collection $tags,
+        bool $byReference,
+    ): void {
+        $record = new class($tags) {
+            /** @param list<string>|Collection<int, string> $tags */
+            public function __construct(
+                public array|Collection $tags,
+            ) {}
+        };
         $this->page->entity = $record;
         $this->page->page = PageContext::EDIT;
         $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
@@ -1991,6 +2223,8 @@ final class CollaborateFormExtensionTest extends TypeTestCase
                 FormEvents::PRE_SET_DATA => [512],
                 FormEvents::PRE_SUBMIT => [2048, -1024],
                 FormEvents::SUBMIT => [-1024],
+                // Before Symfony validates the form (0).
+                FormEvents::POST_SUBMIT => [1],
             ],
             $priorities,
         );
@@ -2224,24 +2458,24 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         $this->page->entity = $track;
         $this->page->page = PageContext::EDIT;
         $form = $this->factory
-            ->createNamedBuilder('Track', FormType::class, $track, ['data_class' => Track::class, 'label' => 'Side A'])
+            ->createNamedBuilder('Track', FormType::class, $track, ['data_class' => Track::class])
             ->add('title', TextType::class, [
                 'getter' => static fn(Track $track, FormInterface $title): string => (
-                    $title->getRoot()->getConfig()->getOption('label') . ': ' . $track->title
+                    $title->getRoot()->getName() . ': ' . $track->title
                 ),
                 'setter' => static function (Track $track, ?string $value): void {
-                    $track->title = substr((string) $value, \strlen('Side A: '));
+                    $track->title = substr((string) $value, \strlen('Track: '));
                 },
             ])
             ->getForm();
         $title = $form->get('title');
 
         $values = $this->snapshot($form, static function () use ($form): void {
-            $form->submit(['title' => 'Side A: Edited']);
+            $form->submit(['title' => 'Track: Edited']);
         });
 
         self::assertSame('Edited', $track->title);
-        self::assertSame('Side A: Edited', $values['Track[title]']);
+        self::assertSame('Track: Edited', $values['Track[title]']);
         self::assertSame(['title' => $title], $form->all());
     }
 

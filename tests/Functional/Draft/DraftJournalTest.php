@@ -2080,6 +2080,36 @@ final class DraftJournalTest extends TestCase
         );
     }
 
+    public function testAWriteBetweenTwoPagesReadsIsAConflictWhicheverJoinsFirst(): void
+    {
+        $now = microtime(true);
+        $read = static fn(string $value): array => ['choice' => ['type' => 'value', 'initial' => $value]];
+        // Both read the record before either joins: one before an outside write, the other after it.
+        self::assertSame([], $this->journal->join('raced', $read('old'), $now - 20)['conflicts']);
+        self::assertSame(['choice' => 'new'], $this->journal->join('raced', $read('new'), $now - 10)['conflicts']);
+
+        self::assertSame([], $this->journal->join('raced-back', $read('new'), $now - 10)['conflicts']);
+        self::assertSame([], $this->journal->join('raced-back', $read('old'), $now - 20)['conflicts']);
+        // A caller that says nothing of its read has read the record now.
+        $this->journal->join('undated', $read('old'));
+        self::assertSame([], $this->journal->join('undated', $read('new'), $now - 10)['conflicts']);
+    }
+
+    public function testAWriteAfterANewSchemasReadIsAConflict(): void
+    {
+        $now = microtime(true);
+        $read = static fn(string $value, string $schema): array => [
+            'body' => ['type' => 'text', 'initial' => $value, 'schema' => $schema],
+        ];
+        $this->journal->join('upgraded', $read('old', 'first'), $now - 30);
+
+        self::assertSame([], $this->journal->join('upgraded', $read('old', 'second'), $now - 20)['conflicts']);
+        self::assertSame(
+            ['body' => 'new'],
+            $this->journal->join('upgraded', $read('new', 'second'), $now - 10)['conflicts'],
+        );
+    }
+
     public function testADraftIdlesByTheTimePassedWhateverTheWritersTimeZones(): void
     {
         $zone = date_default_timezone_get();

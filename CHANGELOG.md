@@ -18,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   each user's: a colleague in another zone could find a draft written a moment ago
   idle, and compact it under the page still editing it. A draft's date is in the
   old zone until its next write.
+- A draft's first page dates the record by when it read it, not by when it joined:
+  an outside write between the two was no conflict for the page that read it, and
+  a headless session's save could overwrite it.
 
 ## [0.7.4] - 2026-12-22
 

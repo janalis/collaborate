@@ -63,8 +63,6 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     /**
      * @param FormDraft $drafts the draft of the root form, whatever builds it: its scope, its configuration, its locked save
      * @param Options $options the `collaborate.drafts` configuration
-     * @param list<class-string> $ownerMappers the data mappers of compound fields that map their parent's property
-     *   to an inner control themselves (EasyAdmin's autocomplete): their children read the parent's value
      */
     public function __construct(
         private readonly DraftAccess $access,
@@ -80,11 +78,10 @@ final class CollaborateFormExtension extends AbstractTypeExtension
         ?ImportMapConfigReader $importMap = null,
         private readonly string $role = 'ROLE_ADMIN',
         array $options = [],
-        array $ownerMappers = [],
     ) {
         $this->lists = new \WeakMap();
         $this->collections = new \WeakMap();
-        $this->schema = new FormSchemaDescriber($this->lists, $identifier, $keys, $importMap, $options, $ownerMappers);
+        $this->schema = new FormSchemaDescriber($this->lists, $identifier, $keys, $importMap, $options);
     }
 
     public static function getExtendedTypes(): iterable

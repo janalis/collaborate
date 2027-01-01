@@ -14,6 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A save no longer answers a 500 after it stored the record when the draft cannot
   read the record back; the failure is logged. On a New page, saving again
   created the record twice.
+- A draft reads the saved record as the form does: through a field's `getter` or a
+  custom data mapper, which failed the save, and with any scalar as the string its
+  control shows. A number or boolean in a custom field type was a conflict after
+  every save.
 - A Gedmo translatable property declared private in a parent class has its own
   draft per locale: its locales shared one, so a French page showed the English
   draft's text, and a false conflict.

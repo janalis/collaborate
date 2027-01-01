@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Janalis\Collaborate\Tests\Unit;
 
 use EasyCorp\Bundle\EasyAdminBundle\EasyAdminBundle;
-use EasyCorp\Bundle\EasyAdminBundle\Form\Type\CrudAutocompleteType;
 use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
 use Janalis\Collaborate\Bridge\Bridge;
 use Janalis\Collaborate\Bridge\EasyAdmin\EasyAdminFormContext;
@@ -25,7 +24,6 @@ use Janalis\Collaborate\DependencyInjection\Section\TypesSection;
 use Janalis\Collaborate\DependencyInjection\Section\UpdatesSection;
 use Janalis\Collaborate\DependencyInjection\Section\WebPushSection;
 use Janalis\Collaborate\Doctrine\ChangeCollector;
-use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
 use Janalis\Collaborate\Hub\HubGuard;
 use Janalis\Collaborate\Hub\RenewSubscriber;
@@ -246,10 +244,6 @@ final class CollaborateBundleTest extends TestCase
         self::assertSame('easyadmin', $registered->getParameter('collaborate.bridge'));
         self::assertSame(Bridge::EasyAdmin->regions(), $registered->getParameter('collaborate.cursors.regions'));
         self::assertTrue($registered->hasDefinition(EasyAdminFormContext::class));
-        self::assertSame(
-            [CrudAutocompleteType::class],
-            $registered->getDefinition(CollaborateFormExtension::class)->getArgument('$ownerMappers'),
-        );
         self::assertSame(
             '%collaborate.bridge%',
             $registered->getDefinition(CollaborateExtension::class)->getArgument(10),

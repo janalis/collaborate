@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Form;
 
-use Doctrine\Common\Collections\Collection;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Doctrine\RecordIdentifier;
 use Janalis\Collaborate\Draft\DraftJournal;
@@ -14,10 +13,13 @@ use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Draft\RecordIdentifierInterface;
 use Symfony\Component\AssetMapper\ImportMap\ImportMapConfigReader;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\Form\DataMapperInterface;
 use Symfony\Component\Form\DataTransformerInterface;
+use Symfony\Component\Form\Form;
+use Symfony\Component\Form\FormConfigBuilder;
 use Symfony\Component\Form\FormInterface;
-use Symfony\Component\PropertyAccess\PropertyAccess;
-use Symfony\Component\PropertyAccess\PropertyPathInterface;
+use Symfony\Component\Form\Util\InheritDataAwareIterator;
 
 /**
  * Describes the editable fields of a shared root form: the field schema its draft is scoped by and the grant
@@ -53,8 +55,6 @@ final class FormSchemaDescriber
      * @param \WeakMap<FormInterface, string> $lists the collections the extension rekeyed by stable keys the record
      *   does not store, shared with it: their entries are read from their children
      * @param Options $options the `collaborate.drafts` configuration
-     * @param list<class-string> $ownerMappers the data mappers of compound fields that map their parent's property
-     *   to an inner control themselves (EasyAdmin's autocomplete): their children read the parent's value
      */
     public function __construct(
         private readonly \WeakMap $lists,
@@ -62,7 +62,6 @@ final class FormSchemaDescriber
         private readonly FieldKeyResolverInterface $keys = new FieldKeyResolver(),
         private readonly ?ImportMapConfigReader $importMap = null,
         array $options = [],
-        private readonly array $ownerMappers = [],
     ) {
         $this->richText = $options['rich_text']['block_prefixes'] ?? [];
         $this->schemaOption = $options['rich_text']['schema_option'] ?? null;
@@ -80,6 +79,7 @@ final class FormSchemaDescriber
     {
         $fields = [];
         $name = '' === $prefix ? $form->getName() : $prefix;
+        $values = $fresh ? $this->freshValues($form) : [];
         foreach ($form as $child) {
             if ($this->excluded($child)) {
                 continue;
@@ -117,21 +117,33 @@ final class FormSchemaDescriber
                         ] + $unordered;
                     $fields += $prototype->getConfig()->getCompound()
                         ? $this->fields($prototype, $new, FieldNames::entryPrototype($path))
-                        : $this->describe($prototype, FieldNames::entryPrototype($path), $new, null, $fresh);
+                        : $this->describe(
+                            $prototype,
+                            FieldNames::entryPrototype($path),
+                            $new,
+                            null,
+                            $prototype->getViewData(),
+                        );
                 }
             }
             if ($config->getCompound() && !\in_array('choice', $types, true)) {
                 $fields += $this->fields($child, $new, $path, $fresh);
                 continue;
             }
-            $fields += $this->describe($child, $path, $new, $form, $fresh);
+            $fields += $this->describe(
+                $child,
+                $path,
+                $new,
+                $form,
+                \array_key_exists($child->getName(), $values) ? $values[$child->getName()] : $child->getViewData(),
+            );
         }
 
         return $fields;
     }
 
     /** @return array<string, SchemaField> */
-    private function describe(FormInterface $child, string $path, bool $new, ?FormInterface $form, bool $fresh): array
+    private function describe(FormInterface $child, string $path, bool $new, ?FormInterface $form, mixed $value): array
     {
         $config = $child->getConfig();
         $types = $this->types($child);
@@ -142,7 +154,7 @@ final class FormSchemaDescriber
             $path .= '[]';
         }
 
-        return $this->describeValue($child, $path, $new, $form, $types, $this->viewValue($child, $form, $fresh));
+        return $this->describeValue($child, $path, $new, $form, $types, $value);
     }
 
     /**
@@ -195,73 +207,70 @@ final class FormSchemaDescriber
         return $fields;
     }
 
-    /** The value a child's control shows: on a fresh form, read again from its owner's current data. */
-    private function viewValue(FormInterface $child, ?FormInterface $form, bool $fresh): mixed
+    /**
+     * The value the control of each child of `$form` shows for what its owner holds now: the submitted form keeps
+     * the submitted one. Stand-ins of the children take it as Symfony gives it to a page that opens the record: from
+     * the form's data mapper, hence through a child's `getter`, and as the string a control without transformers shows.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function freshValues(FormInterface $form): array
     {
-        $propertyPath = $child->getPropertyPath();
-
-        return $fresh && null !== $form && null !== $propertyPath
-            ? $this->freshValue($child, $form, $propertyPath, $form->getData())
-            : $child->getViewData();
-    }
-
-    private function freshValue(
-        FormInterface $child,
-        FormInterface $form,
-        PropertyPathInterface $propertyPath,
-        mixed $owner,
-    ): mixed {
-        if (!\is_object($owner) && !\is_array($owner)) {
-            return $child->getViewData();
-        }
-        $config = $form->getConfig();
-
-        // Compound children address the parent's transformed view data.
-        return $this->propertyValue(
-            $child,
-            $form,
-            $propertyPath,
-            self::transform([...$config->getModelTransformers(), ...$config->getViewTransformers()], $owner),
-        );
-    }
-
-    private function propertyValue(
-        FormInterface $child,
-        FormInterface $form,
-        PropertyPathInterface $propertyPath,
-        mixed $owner,
-    ): mixed {
-        /** @var array<array-key, mixed>|object $owner A compound form holds an object or an array. */
-        if (
-            isset($this->lists[$form])
-            && ($owner instanceof Collection || \is_array($owner) && array_is_list($owner))
-        ) {
-            // SUBMIT stored the entries under the record's own keys; the stable keys name the children only,
-            // which hold the entries it was built from.
-            $owner = array_map(static fn(FormInterface $entry): mixed => $entry->getData(), $form->all());
-        }
-        $config = $child->getConfig();
-
-        // A bridge's mapper may map an association itself to its inner control (EasyAdmin's autocomplete):
-        // [autocomplete] is not a property of the selected entity.
-        $mapper = $form->getConfig()->getDataMapper();
-
-        return self::transform(
+        // SUBMIT stored a collection's entries under the record's own keys; the stable keys name the children only,
+        // which hold the entries it was built from.
+        /** @var array<array-key, mixed>|object|null $owner */
+        $owner = isset($this->lists[$form])
+            ? array_map(static fn(FormInterface $entry): mixed => $entry->getData(), $form->all())
+            : $form->getData();
+        $source = self::mapping($form);
+        $config = $source->getConfig();
+        /** @var array<array-key, mixed>|object|null $shown Compound children address the parent's transformed view data. */
+        $shown = array_reduce(
             [...$config->getModelTransformers(), ...$config->getViewTransformers()],
-            null !== $mapper && \in_array($mapper::class, $this->ownerMappers, true)
-                ? $owner
-                : PropertyAccess::createPropertyAccessor()->getValue($owner, $propertyPath),
+            static fn(mixed $value, DataTransformerInterface $transformer): mixed => $transformer->transform($value),
+            $owner,
         );
+        // A mapper may read any field of its form, those of its groups included.
+        $mapped = new \RecursiveIteratorIterator(new InheritDataAwareIterator(new \ArrayIterator($source->all())));
+        $own = array_filter(
+            $form->all(),
+            static fn(FormInterface $child): bool => !$child->getConfig()->getInheritData(),
+        );
+        $probes = array_map($this->probe(...), $own + iterator_to_array($mapped));
+        /** @var DataMapperInterface $mapper a form with children has one */
+        $mapper = $config->getDataMapper();
+        $mapper->mapDataToForms($shown, new \ArrayIterator($probes));
+
+        return array_map(static fn(FormInterface $probe): mixed => $probe->getViewData(), $probes);
     }
 
-    /** @param list<DataTransformerInterface> $transformers */
-    private static function transform(array $transformers, mixed $value): mixed
+    /** The form whose mapper reads the children of `$form`: a group that inherits its parent's data has none of its own. */
+    private static function mapping(FormInterface $form): FormInterface
     {
-        return array_reduce(
-            $transformers,
-            static fn(mixed $value, DataTransformerInterface $transformer): mixed => $transformer->transform($value),
-            $value,
-        );
+        $parent = $form->getParent();
+
+        return null !== $parent && $form->getConfig()->getInheritData() ? self::mapping($parent) : $form;
+    }
+
+    /** A stand-in of a child that takes its data and transforms it, without children, events or a parent. */
+    private function probe(FormInterface $child): FormInterface
+    {
+        $config = $child->getConfig();
+        $builder = new FormConfigBuilder($child->getName(), null, new EventDispatcher(), $config->getOptions());
+        $builder->setPropertyPath($child->getPropertyPath());
+        $builder->setMapped($config->getMapped());
+        // The value of a child left out of the schema is not read, and may not be one its transformers take.
+        if (!$this->excluded($child)) {
+            foreach ($config->getModelTransformers() as $transformer) {
+                // Appended: a model transformer goes first by default.
+                $builder->addModelTransformer($transformer, true);
+            }
+            foreach ($config->getViewTransformers() as $transformer) {
+                $builder->addViewTransformer($transformer);
+            }
+        }
+
+        return new Form($builder);
     }
 
     /** @return string|null The class of a form's data, or the class it declares. */
@@ -273,7 +282,7 @@ final class FormSchemaDescriber
     /** A field's initial value, as its control shows it. */
     private static function initial(bool $text, mixed $value): mixed
     {
-        // A text control shows a numeric property as a string; the post-save path reads the property itself.
+        // A text control shows as a string the number its transformers may give.
         if ($text && (\is_int($value) || \is_float($value))) {
             return (string) $value;
         }

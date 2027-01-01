@@ -60,6 +60,7 @@ use Symfony\Component\AssetMapper\ImportMap\RemotePackageStorage;
 use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Form\CallbackTransformer;
+use Symfony\Component\Form\DataMapperInterface;
 use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
 use Symfony\Component\Form\Extension\Core\Type\CollectionType;
@@ -67,6 +68,7 @@ use Symfony\Component\Form\Extension\Core\Type\DateTimeType;
 use Symfony\Component\Form\Extension\Core\Type\FormType;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\PasswordType;
+use Symfony\Component\Form\Extension\Core\Type\SubmitType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
 use Symfony\Component\Form\FormBuilder;
 use Symfony\Component\Form\FormError;
@@ -224,7 +226,6 @@ final class CollaborateFormExtensionTest extends TypeTestCase
                 $importMapped ? $importMap ?? $this->importMap : null,
                 'ROLE_EDITOR',
                 $options,
-                [CrudAutocompleteType::class],
             );
         };
         $this->extension = ($this->extensionFactory)(true);
@@ -1356,16 +1357,13 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     public function testACollectionEditedByReferenceNeedsNoSetter(): void
     {
-        $record = new class($this->track(1, 'First')) {
-            /** @var Collection<array-key, Track> */
-            private Collection $tracks;
+        $record = new class(new ArrayCollection([$this->track(1, 'First')])) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                private readonly Collection $tracks,
+            ) {}
 
-            public function __construct(Track $track)
-            {
-                $this->tracks = new ArrayCollection([$track]);
-            }
-
-            /** @return Collection<array-key, Track> */
+            /** @return Collection<int, Track> */
             public function getTracks(): Collection
             {
                 return $this->tracks;
@@ -1386,20 +1384,16 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     public function testACollectionEditedByValueGoesThroughTheAdderAndRemover(): void
     {
-        $record = new class([$this->track(1, 'First'), $this->track(2, 'Second')]) {
+        $record = new class(new ArrayCollection([$this->track(1, 'First'), $this->track(2, 'Second')])) {
             /** @var list<string> */
             public array $calls = [];
 
-            /** @var Collection<array-key, Track> */
-            private Collection $tracks;
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                private readonly Collection $tracks,
+            ) {}
 
-            /** @param list<Track> $tracks */
-            public function __construct(array $tracks)
-            {
-                $this->tracks = new ArrayCollection($tracks);
-            }
-
-            /** @return Collection<array-key, Track> */
+            /** @return Collection<int, Track> */
             public function getTracks(): Collection
             {
                 return $this->tracks;
@@ -1440,13 +1434,10 @@ final class CollaborateFormExtensionTest extends TypeTestCase
     public function testASavedSnapshotReadsTheEntriesOfACollectionEditedByReference(): void
     {
         $record = new class {
-            /** @var Collection<array-key, string> */
-            public Collection $tracks;
-
-            public function __construct()
-            {
-                $this->tracks = new ArrayCollection(['one', 'two', 'three']);
-            }
+            /** @param Collection<int, string> $tracks */
+            public function __construct(
+                public Collection $tracks = new ArrayCollection(['one', 'two', 'three']),
+            ) {}
         };
         $collection = $record->tracks;
         $this->page->page = PageContext::EDIT;
@@ -1467,13 +1458,10 @@ final class CollaborateFormExtensionTest extends TypeTestCase
     public function testACollectionItsFormTransformsIsLeftToItsTransformer(): void
     {
         $record = new class {
-            /** @var Collection<array-key, string> */
-            public Collection $tracks;
-
-            public function __construct()
-            {
-                $this->tracks = new ArrayCollection(['one']);
-            }
+            /** @param Collection<int, string> $tracks */
+            public function __construct(
+                public Collection $tracks = new ArrayCollection(['one']),
+            ) {}
         };
         $this->page->entity = $record;
         $builder = $this->factory->createNamedBuilder('Album', FormType::class, $record, [
@@ -2046,7 +2034,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame('PERSISTED', $values['en:Article[title]']);
     }
 
-    public function testOnlyTextControlsAreTextAndKeepTheirValuesType(): void
+    public function testASavedSnapshotReadsAScalarAsTheStringItsControlShows(): void
     {
         $record = new class {
             /** @var list<string> */
@@ -2071,14 +2059,188 @@ final class CollaborateFormExtensionTest extends TypeTestCase
             $fields['Record[roles][]'],
         );
         self::assertSame('text', $fields['Record[flag]']['type']);
-        // The saved record is read from its properties: only a text control shows a number as a string, and
-        // keeps any other value as it is.
+        // The saved record is read from its properties, and a control without transformers shows any scalar as a
+        // string: another type would be a conflict with the page that opens the record.
         $this->page->page = PageContext::EDIT;
         $values = $this->snapshot($form, static function () use ($form): void {
             $form->submit(['roles' => ['ROLE_USER'], 'count' => '4', 'flag' => '1']);
         });
-        self::assertSame(4, $values['Record[count]']);
-        self::assertTrue($values['Record[flag]']);
+        self::assertSame('4', $values['Record[count]']);
+        self::assertSame('1', $values['Record[flag]']);
+        self::assertSame(['ROLE_USER'], $values['Record[roles][]']);
+        $reopened = $this->factory->createNamedBuilder('Record', FormType::class, $record, [
+            'data_class' => $record::class,
+        ])->add('count', FormType::class, ['compound' => false])->getForm();
+        self::assertSame(
+            $values['Record[count]'],
+            $this->scope($reopened->createView())['fields']['Record[count]']['initial'],
+        );
+    }
+
+    public function testASavedSnapshotReadsAFieldThroughItsGetter(): void
+    {
+        // The setter stores what it is given in capitals, under a name of its own.
+        $record = new Track(title: 'old');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->factory
+            ->createNamedBuilder('Record', FormType::class, $record, [
+                'data_class' => $record::class,
+            ])
+            ->add('note', TextType::class, [
+                'getter' => static fn(Track $track): string => $track->title,
+                'setter' => static function (Track $track, ?string $value): void {
+                    $track->title = strtoupper((string) $value);
+                },
+            ])
+            ->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['note' => 'new']);
+        });
+
+        self::assertSame('NEW', $values['Record[note]']);
+    }
+
+    public function testASavedSnapshotReadsTheFieldsOfACustomDataMapper(): void
+    {
+        $record = new Track(title: '3 EUR');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $builder
+            ->add('value', TextType::class)
+            ->add('internal', TextType::class, ['disabled' => true])
+            ->add($builder->create('group', FormType::class, [
+                'inherit_data' => true,
+            ])->add('currency', TextType::class))
+            ->setDataMapper(new class implements DataMapperInterface {
+                public function mapDataToForms(mixed $viewData, \Traversable $forms): void
+                {
+                    $forms = iterator_to_array($forms);
+                    \assert($viewData instanceof Track);
+                    [$value, $currency] = explode(' ', $viewData->title);
+                    $forms['value']->setData($value);
+                    $forms['currency']->setData($currency);
+                    $forms['internal']->setData($viewData->title);
+                }
+
+                public function mapFormsToData(\Traversable $forms, mixed &$viewData): void
+                {
+                    $forms = iterator_to_array($forms);
+                    \assert($viewData instanceof Track);
+                    $viewData->title =
+                        (string) $forms['value']->getData() . ' ' . strtoupper((string) $forms['currency']->getData());
+                }
+            });
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['value' => '5', 'group' => ['currency' => 'usd']]);
+        });
+
+        self::assertSame('5 USD', $record->title);
+        self::assertSame(['Record[value]' => '5', 'Record[group][currency]' => 'USD'], $values);
+    }
+
+    public function testATextControlShowsTheNumberOfItsTransformerAsAString(): void
+    {
+        $record = new class {
+            public string $year = '2026';
+            public string $ratio = '1.5';
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'year',
+            TextType::class,
+        )->add('ratio', TextType::class);
+        $builder->get('year')->addViewTransformer(new CallbackTransformer(intval(...), strval(...)));
+        $builder->get('ratio')->addViewTransformer(new CallbackTransformer(floatval(...), strval(...)));
+
+        $fields = $this->scope($builder->getForm()->createView())['fields'];
+
+        self::assertSame('2026', $fields['Record[year]']['initial']);
+        self::assertSame('1.5', $fields['Record[ratio]']['initial']);
+    }
+
+    public function testASavedSnapshotAppliesAFieldsTransformersInTheirOrder(): void
+    {
+        $record = new Track(title: 'old');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'title',
+            TextType::class,
+        );
+        $mark = static fn(string $mark): CallbackTransformer => new CallbackTransformer(
+            static fn(mixed $value): string => (string) $value . $mark,
+            static fn(mixed $value): string => str_replace($mark, '', (string) $value),
+        );
+        $builder->get('title')->addModelTransformer($mark('1'), true)->addModelTransformer($mark('2'), true);
+        $builder->get('title')->addViewTransformer($mark('3'))->addViewTransformer($mark('4'));
+        $form = $builder->getForm();
+        self::assertSame('old1234', $form->get('title')->getViewData());
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['title' => 'new1234']);
+        });
+
+        self::assertSame('new', $record->title);
+        self::assertSame('new1234', $values['Record[title]']);
+    }
+
+    public function testASavedSnapshotReadsAGroupsFieldOfTheSameNameFromItsOwnProperty(): void
+    {
+        $record = new class {
+            public string $title = 'Title';
+            public string $subtitle = 'Subtitle';
+        };
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $builder->add('text', TextType::class, [
+            'property_path' => 'title',
+        ])->add($builder->create('group', FormType::class, ['inherit_data' => true])->add('text', TextType::class, [
+            'property_path' => 'subtitle',
+        ]))->add('save', SubmitType::class);
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['text' => 'One', 'group' => ['text' => 'Two']]);
+        });
+
+        self::assertSame(['Record[text]' => 'One', 'Record[group][text]' => 'Two'], $values);
+    }
+
+    public function testASavedSnapshotDoesNotTransformAFieldLeftOutOfTheDraft(): void
+    {
+        $record = new class {
+            public string $title = 'Title';
+            public string $secret = 'kept';
+        };
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'title',
+            TextType::class,
+        )->add('secret', HiddenType::class);
+        $shown = true;
+        $builder->get('secret')->addModelTransformer(
+            new CallbackTransformer(
+                static function (mixed $value) use (&$shown): mixed {
+                    return $shown ? $value : throw new \LogicException('Read for a draft it is no part of.');
+                },
+                static fn(mixed $value): mixed => $value,
+            ),
+        );
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form, &$shown): void {
+            $form->submit(['title' => 'New', 'secret' => 'kept']);
+            $shown = false;
+        });
+
+        self::assertSame(['Record[title]' => 'New'], $values);
     }
 
     public function testAnEntryWhoseIdIsNoFormKeyIsKeyedByItsPositionOrItsHash(): void

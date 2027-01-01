@@ -164,6 +164,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   prototype, one that renders no entry, or no place for its entries) stops
   following the draft and blocks Save. It deleted the entry for everyone.
 - `HeadlessSession.pause()` holds the peers' edits of a replay already under way.
+- A Save whose answer opens in another window or a frame, or that leaves the
+  page where it is (a download), no longer ends the page's sharing. A page
+  still there 60 seconds after its Save shares its edits again.
 
 ### Removed
 

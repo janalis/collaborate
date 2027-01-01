@@ -31,6 +31,7 @@ function fakeHub() {
   };
   return hub;
 }
+
 const message = (member, data) => member.receive({ data: JSON.stringify(data) }, data);
 
 function fixture(
@@ -2853,6 +2854,79 @@ test('a page that joins a draft with an entry it cannot render keeps saying so',
   await session.ready;
   expect(form.dataset.collaborateState).toBe('incompatible');
   expect(hub.join).not.toHaveBeenCalled();
+});
+
+/** A Save pressed: the form's submissions are dispatched as the browser does, and lead nowhere. */
+async function save(session, form) {
+  const submitter = form.querySelector('button');
+  const submit = (button) =>
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }));
+  vi.spyOn(form, 'requestSubmit').mockImplementation(submit);
+  vi.spyOn(session, 'refreshRecord').mockResolvedValue();
+  submit(submitter);
+  await vi.waitFor(() => expect(form.requestSubmit).toHaveBeenCalledOnce());
+}
+const type = async (session, form, value) => {
+  const control = form.querySelector('input');
+  control.value = value;
+  control.dispatchEvent(new Event('input'));
+  await session.flush();
+};
+
+test.each([
+  ['the form', (form) => form.setAttribute('target', '_blank')],
+  ['its button', (form) => form.querySelector('button').setAttribute('formtarget', 'preview')],
+  ['the page', () => document.head.insertAdjacentHTML('beforeend', '<base target="_blank">')],
+])('a Save %s sends to another window leaves this page sharing what is typed', async (_, aim) => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  aim(form);
+  try {
+    await save(session, form);
+    expect(session.posted).toBe(false);
+    await type(session, form, 'after');
+    expect(state.events).toHaveLength(1);
+  } finally {
+    document.querySelector('base')?.remove();
+  }
+});
+
+test.each([
+  '_self',
+  '_TOP',
+  '_parent',
+  'here',
+])('a Save sent to this very page (%s) sends nothing typed after it, until the page is found to have stayed', async (target) => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  window.name = 'here';
+  form.target = target;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  try {
+    await save(session, form);
+    expect(session.posted).toBe(true);
+    const control = form.querySelector('input');
+    control.value = 'after';
+    control.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(state.events).toHaveLength(0);
+    // A download, or a prompt answered by staying: the page is still there.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.posted).toBe(false);
+    expect(state.events).toHaveLength(1);
+  } finally {
+    window.name = '';
+  }
+});
+
+test.each(['suspend', 'halt'])('a page left by its Save forgets how long it waits to be left (%s)', async (leave) => {
+  const { session, form } = fixture();
+  await session.ready;
+  await save(session, form);
+  expect(session.posted).toBe(true);
+  expect(session.postedTimer).not.toBeNull();
+  session[leave]();
+  expect(session.postedTimer).toBeNull();
 });
 
 test('reports retryable network errors without discarding the local draft', async () => {

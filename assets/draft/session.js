@@ -11,6 +11,24 @@ import { controlAdapters, initializeText, initializeValue, valueAdapter } from '
 import { DraftHistory } from './history.js';
 import { grantScope, refreshRecord, renewGrant, request, wireGrant } from './transport.js';
 
+// How long a page whose form was posted may take to be left, in milliseconds: an edit sent while its Save is under
+// way would fail it, so longer than any answer should take.
+const POSTED_LIMIT = 60_000;
+
+/**
+ * Whether a submission's answer replaces this page, rather than showing in another window or a frame.
+ *
+ * @param {SubmitEvent} submission
+ */
+function navigates({ submitter, target: form }) {
+  const target =
+    submitter?.getAttribute('formtarget') ||
+    /** @type {HTMLFormElement} */ (form).getAttribute('target') ||
+    document.querySelector('base[target]')?.getAttribute('target') ||
+    '';
+  return ['', '_self', '_top', '_parent'].includes(target.toLowerCase()) || target === window.name;
+}
+
 /**
  * What a form's `data-collaborate` attribute holds (FormDraft's Configuration).
  *
@@ -177,6 +195,10 @@ export class DraftSession {
     this.sources = new Map();
     this.revision = 0;
     this.generation = 0;
+    // The form was posted, and this page is being left.
+    this.posted = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this.postedTimer = null;
     // The highest revision a notice announced while a replay was under way (Infinity: unknown).
     this.awaited = 0;
     this.abort = new AbortController();
@@ -482,10 +504,19 @@ export class DraftSession {
     }
     this.submitting = true;
     // The form posts the revision above: an edit sent after it would read as a peer's and fail the save.
-    // A submission that no handler cancelled leaves the page; one blocked by validation dispatches nothing.
+    // A submission that no handler cancelled leaves the page, unless another window shows its answer; one blocked by
+    // validation dispatches nothing.
     /** @param {SubmitEvent} submission */
     const posted = (submission) => {
-      if (!submission.defaultPrevented) this.posted = true;
+      if (submission.defaultPrevented || !navigates(submission)) return;
+      this.posted = true;
+      this.forgetPosted();
+      // A page still there that long after (a download, an empty answer, a prompt answered by staying) goes on.
+      this.postedTimer = setTimeout(() => {
+        this.postedTimer = null;
+        this.posted = false;
+        this.schedule();
+      }, POSTED_LIMIT);
     };
     window.addEventListener('submit', posted);
     try {
@@ -967,8 +998,15 @@ export class DraftSession {
     clearInterval(this.poll);
     clearTimeout(this.timer);
     clearTimeout(this.recordTimer);
+    this.forgetPosted();
     this.timer = null;
     this.recordTimer = null;
+  }
+
+  /** Nothing waits any more to see whether the page a Save posted from is left. */
+  forgetPosted() {
+    clearTimeout(this.postedTimer ?? undefined);
+    this.postedTimer = null;
   }
 
   /**
@@ -1637,6 +1675,7 @@ export class DraftSession {
     clearInterval(this.poll);
     clearTimeout(this.timer);
     clearTimeout(this.recordTimer);
+    this.forgetPosted();
     this.timer = null;
     this.recordTimer = null;
   }

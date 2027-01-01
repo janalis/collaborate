@@ -211,6 +211,16 @@ test('passes over ids drawn anew on every render, which no other page shares', (
   expect(anchorPath(input).selector).toContain('div[id="details"]');
 });
 
+test('names each choice of a group by its own id, or its place, rather than by the name they share', () => {
+  document.querySelector('td').innerHTML =
+    '<input type="radio" name="color" id="color_0"><input type="radio" name="color" id="color_1">' +
+    '<input type="radio" name="size"><input type="radio" name="size"><input name="title">';
+  for (const element of document.querySelectorAll('input')) expect(resolvePath(anchorPath(element))).toBe(element);
+  expect(anchorPath(document.querySelector('#color_1')).selector).toMatch(/input\[id="color_1"\]$/);
+  // A name of its own still comes before an id.
+  expect(anchorPath(document.querySelector('[name="title"]')).selector).toMatch(/input\[name="title"\]$/);
+});
+
 test('anchors a point to semantic record and field identifiers', () => {
   const input = document.querySelector('input');
   const anchor = captureAnchor(input, 110, 70);

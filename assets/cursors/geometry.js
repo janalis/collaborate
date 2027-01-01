@@ -145,6 +145,17 @@ function regionRoot(region) {
 // ULID (`content-ea_form_fieldset_01J…`), other generators a UUID.
 const generatedId = /[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
+/**
+ * Whether the element's name is also a sibling's, as the choices of a group have.
+ *
+ * @param {Element} element
+ * @param {string} name
+ */
+const sharesName = (element, name) =>
+  [.../** @type {HTMLElement} */ (element.parentElement).children].some(
+    (sibling) => sibling !== element && sibling.getAttribute('name') === name
+  );
+
 // Stable semantic attributes survive different scroll positions, translations and viewport widths. A record's
 // key names it however long, the path as a whole being bounded.
 /** @param {Element} element */
@@ -152,6 +163,8 @@ function segment(element) {
   const { keyAttribute, anchorAttributes, anchorClasses } = settings;
   for (const name of keyAttribute ? [keyAttribute, ...anchorAttributes] : anchorAttributes) {
     const value = element.getAttribute(name);
+    // The name of a group leads to its first choice: each goes by its id, else by its place.
+    if (name === 'name' && value && sharesName(element, value)) continue;
     if (name === 'id' && generatedId.test(value ?? '')) continue;
     if (value && (name === keyAttribute || value.length < 160))
       return `${element.localName}[${name}="${CSS.escape(value)}"]`;

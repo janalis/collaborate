@@ -116,6 +116,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   field it had the focus in.
 - "Also open by" goes in the dialog open here, not in a closed one of the same kind
   that comes before it in the page.
+- A pointer on a radio button, or on any control whose siblings share its `name`, no
+  longer shows on the first of them.
 
 ### Removed
 

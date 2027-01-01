@@ -191,7 +191,7 @@ Read with `transport: websocket` alone. The application and
 | `regions` | The [bridge's](./bridges#what-each-bridge-brings) | The regions of a page, `name: selector`, the first one an element is in naming it. Names are lowercase words joined by `-`; events naming another region get 400. |
 | `key_attribute` | `null` | Attribute naming a record wherever a page shows it (`data-key`): a pointer on it is placed from the record, in whatever element the peer's page shows it. |
 | `key_scope` | `body` | Selector of what holds the records the page shows its readers, for markers, popups and finding a peer. A record outside it is never named to peers. |
-| `anchor_attributes` | `[data-id, data-column, name, id]` | Attributes naming an element on the way from its region to a pointer, in order of preference. |
+| `anchor_attributes` | `[data-id, data-column, name, id]` | Attributes naming an element on the way from its region to a pointer, in order of preference. A `name` that a sibling shares, as radio buttons do, is passed over. |
 | `anchor_classes` | `false` | Name an element by a class no sibling shares before its rank. |
 | `caret_regions` | `[]` | Regions whose text fields share their caret; empty for all. |
 | `popups` | `{}` | Kinds of popup a peer may have open on a record, each with `where` (what the presence menu says, `%name%` the record) and `line` (under the popup's title, `%names%` the peers), translated in the `collaborate` domain. In YAML, write `%%name%%`. |

@@ -434,6 +434,10 @@ export class DraftSession {
         // This handler stops EasyAdmin's own double-submit guard: a second Save meanwhile would post the form twice.
         if (this.composing || this.suspended || this.resuming || this.saving) return;
         this.saving = true;
+        // Saved again, the page was not left by the Save before: what was typed since goes to the draft first. Posted
+        // without it, the server would journal the difference, and the page send its edit on top.
+        this.forgetPosted();
+        this.posted = false;
         try {
           // The server's part: what fails there (the network, the server, the draft) is said as always.
           /** @type {unknown} */

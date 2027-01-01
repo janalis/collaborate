@@ -173,6 +173,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `drafts.replay.disconnected` seconds (5). It asked about seven times a second.
 - A page back through the back/forward cache follows the draft's stream again
   even when the server fails as it refreshes. It stayed without one.
+- A second Save within 60 seconds of one that left the page where it is sends first what
+  was typed in between. It was posted without reaching the draft, and then shown twice.
 
 ### Removed
 

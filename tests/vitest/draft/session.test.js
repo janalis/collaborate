@@ -2928,6 +2928,30 @@ test.each([
   }
 });
 
+test('a second Save of a page its first one left where it was sends what was typed in between before it posts', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  await save(session, form);
+  expect(session.posted).toBe(true);
+  const control = form.querySelector('input');
+  control.value = 'typed';
+  control.dispatchEvent(new Event('input'));
+  // Until then, the page may still be leaving: nothing is sent.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(state.events).toHaveLength(0);
+  const posted = [];
+  form.requestSubmit.mockClear();
+  form.addEventListener('submit', () => posted.push({ revision: session.revision, events: state.events.length }));
+  form.dispatchEvent(new SubmitEvent('submit', { cancelable: true, submitter: form.querySelector('button') }));
+  await vi.waitFor(() => expect(form.requestSubmit).toHaveBeenCalledOnce());
+  // Posted without it, the server would journal the difference as its own edit, and the page send it again.
+  expect(posted).toEqual([{ revision: 1, events: 1 }]);
+  expect(session.sent()).toBe(true);
+  // This Save leaves the page in its turn.
+  expect(session.posted).toBe(true);
+  expect(session.postedTimer).not.toBeNull();
+});
+
 test.each(['suspend', 'halt'])('a page left by its Save forgets how long it waits to be left (%s)', async (leave) => {
   const { session, form } = fixture();
   await session.ready;

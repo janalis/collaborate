@@ -249,7 +249,10 @@ final class FormSchemaDescriber
         return null !== $parent && $form->getConfig()->getInheritData() ? self::mapping($parent) : $form;
     }
 
-    /** A stand-in of a child that takes its data and transforms it, without children, events or a parent. */
+    /**
+     * A stand-in of a child that takes its data and transforms it, without children or events. It has the child's
+     * parent, which a `getter` may ask for the fields beside it; the parent does not have it.
+     */
     private function probe(FormInterface $child): FormInterface
     {
         $config = $child->getConfig();
@@ -267,7 +270,7 @@ final class FormSchemaDescriber
             }
         }
 
-        return new Form($builder);
+        return new Form($builder)->setParent($child->getParent());
     }
 
     /** @return string|null The class of a form's data, or the class it declares. */

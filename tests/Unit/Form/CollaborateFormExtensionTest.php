@@ -2163,6 +2163,33 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame('NEW', $values['Record[note]']);
     }
 
+    public function testASavedSnapshotGivesAGetterTheFormOfItsField(): void
+    {
+        $track = $this->track(1, 'Title');
+        $this->page->entity = $track;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->factory
+            ->createNamedBuilder('Track', FormType::class, $track, ['data_class' => Track::class, 'label' => 'Side A'])
+            ->add('title', TextType::class, [
+                'getter' => static fn(Track $track, FormInterface $title): string => (
+                    $title->getRoot()->getConfig()->getOption('label') . ': ' . $track->title
+                ),
+                'setter' => static function (Track $track, ?string $value): void {
+                    $track->title = substr((string) $value, \strlen('Side A: '));
+                },
+            ])
+            ->getForm();
+        $title = $form->get('title');
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['title' => 'Side A: Edited']);
+        });
+
+        self::assertSame('Edited', $track->title);
+        self::assertSame('Side A: Edited', $values['Track[title]']);
+        self::assertSame(['title' => $title], $form->all());
+    }
+
     public function testASavedSnapshotReadsTheFieldsOfACustomDataMapper(): void
     {
         $record = new Track(title: '3 EUR');

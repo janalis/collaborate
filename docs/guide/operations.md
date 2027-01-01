@@ -72,7 +72,7 @@ PostgreSQL 13+ or SQLite 3.35+. Where their SQL differs, it speaks each one's:
 | A draft's row, created once | `INSERT IGNORE` | `ON CONFLICT DO NOTHING` | `INSERT OR IGNORE` |
 | A field's row, written whole | `REPLACE` | `ON CONFLICT DO UPDATE` | `INSERT OR REPLACE` |
 | A draft's row, read to change it | `SELECT … FOR UPDATE` | `SELECT … FOR UPDATE` | a plain `SELECT`: a write locks the database |
-| A draft's named lock | `GET_LOCK` | a session advisory lock | an exclusive lock on a file of the system's temporary directory |
+| A draft's named lock | `GET_LOCK` | a session advisory lock | an exclusive lock on a file beside the database's (an in-memory database's: in a private directory of the system's temporary one) |
 
 - **Named locks** are named
   `collaborate:<16 hex characters of the database name's hash>:<md5 of the draft id>`.

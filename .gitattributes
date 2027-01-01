@@ -18,6 +18,8 @@
 /package.json export-ignore
 /phpunit.xml.dist export-ignore
 /playwright.config.js export-ignore
+/playwright.screenshots.config.js export-ignore
+/SECURITY.md export-ignore
 /tests/ export-ignore
 /tools/ export-ignore
 /tsconfig.json export-ignore

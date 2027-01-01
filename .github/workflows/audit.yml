@@ -1,0 +1,49 @@
+name: audit
+# The security advisories of the locked dependencies, every week: one published since the last push would otherwise
+# only show on the next one, whatever it changes. What a site installs is its own lock's; these are the versions the
+# bundle is tested, built and documented with.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "composer.lock"
+      - "package-lock.json"
+      - "docs/package-lock.json"
+      - ".github/workflows/audit.yml"
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  composer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+      - run: composer audit --locked
+
+  npm:
+    name: npm (${{ matrix.directory }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ['.', docs]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # Development tools only, none of them shipped: a low one waits for its tool's next release.
+      - run: npm audit --audit-level=moderate
+        working-directory: ${{ matrix.directory }}

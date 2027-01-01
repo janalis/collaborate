@@ -52,4 +52,36 @@ final class ModerationTest extends SharedFormTestBase
         $this->drupalGet($node->toUrl('edit-form'));
         self::assertSame([], $this->joinDraft()['conflicts']);
     }
+
+    public function testAColleaguesPendingRevisionAndOursAreBothKept(): void
+    {
+        $this->articleField('field_notes', 'string', 'string_textfield');
+        foreach (['draft', 'published'] as $state) {
+            $node = $this->drupalCreateNode([
+                'type' => 'article',
+                'title' => 'Live',
+                'moderation_state' => 'published',
+                'changed' => time() - 1000,
+            ]);
+            $node
+                ->setTitle('Pending')
+                ->set('moderation_state', 'draft')
+                ->setChangedTime(time() - 900)
+                ->save();
+            $this->drupalGet($node->toUrl('edit-form'));
+            $ours = $this->openedPage();
+            $theirs = ['title[0][value]' => 'Theirs, ' . $state, 'moderation_state[0][state]' => $state];
+            $this->saveShared($theirs);
+            $this->saveOpened($ours, ['field_notes[0][value]' => 'Ours, ' . $state] + $theirs);
+
+            $this->assertSession()->pageTextNotContains('modified by another user');
+            $storage = $this->storage('node');
+            $storage->resetCache();
+            $latest = $storage->loadRevision((int) $storage->getLatestRevisionId((int) $node->id()));
+            self::assertInstanceOf(NodeInterface::class, $latest);
+            self::assertSame('Theirs, ' . $state, $latest->label());
+            self::assertSame('Ours, ' . $state, $latest->get('field_notes')->getString());
+            self::assertSame('draft' === $state ? 'Live' : 'Theirs, published', $this->stored($node)->label());
+        }
+    }
 }

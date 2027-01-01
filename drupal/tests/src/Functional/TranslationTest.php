@@ -130,6 +130,40 @@ final class TranslationTest extends SharedFormTestBase
         self::assertEqualsCanonicalizing([$english, $french], SavedChanges::recordDrafts($request));
     }
 
+    public function testAColleaguesSaveOfTheSameTranslationAndOursAreBothKept(): void
+    {
+        $node = $this->node('Bonjour');
+        foreach (['', 'fr/'] as $prefix) {
+            $this->drupalGet($prefix . self::path($node));
+            $ours = $this->openedPage();
+            $this->saveShared(['title[0][value]' => 'Theirs']);
+            $this->saveOpened($ours, ['title[0][value]' => 'Theirs', 'field_notes[p0][value]' => 'Ours']);
+
+            $this->assertSession()->pageTextNotContains('modified by another user');
+            $saved = $this->stored($node)->getTranslation('' === $prefix ? 'en' : 'fr');
+            self::assertSame('Theirs', $saved->label());
+            self::assertSame('Ours', $saved->get('field_notes')->getString());
+        }
+    }
+
+    /** A page Form API cached holds every translation as it was: none is written back over a colleague's. */
+    public function testAnotherTranslationSavedMeanwhileIsNotReverted(): void
+    {
+        $node = $this->node('Bonjour');
+        $this->drupalGet(self::path($node));
+        $this->submitForm([], 'Add another item');
+        $ours = $this->openedPage();
+        $this->drupalGet('fr/' . self::path($node));
+        $this->saveShared(['title[0][value]' => 'Salut']);
+
+        $this->saveOpened($ours, ['title[0][value]' => 'Hi']);
+
+        $this->assertSession()->pageTextContains('modified by another user');
+        $saved = $this->stored($node);
+        self::assertSame('Salut', $saved->getTranslation('fr')->label());
+        self::assertSame('Hello', $saved->label());
+    }
+
     private function node(?string $french = null): NodeInterface
     {
         $node = $this->drupalCreateNode([
@@ -137,9 +171,14 @@ final class TranslationTest extends SharedFormTestBase
             'title' => 'Hello',
             'field_notes' => ['Note'],
             'field_codes' => ['Code'],
+            'changed' => time() - 1000,
         ]);
         if (null !== $french) {
-            $node->addTranslation('fr', ['title' => $french, 'field_notes' => ['Note']])->save();
+            $node->addTranslation('fr', [
+                'title' => $french,
+                'field_notes' => ['Note'],
+                'changed' => time() - 1000,
+            ])->save();
         }
 
         return $node;

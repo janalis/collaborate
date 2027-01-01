@@ -87,22 +87,45 @@ abstract class SharedFormTestBase extends BrowserTestBase
      */
     protected function saveShared(array $values = [], string $button = 'Save'): void
     {
-        $joined = $this->joinDraft();
-        $driver = $this->getSession()->getDriver();
-        self::assertInstanceOf(BrowserKitDriver::class, $driver);
-        $client = $driver->getClient();
-        self::assertInstanceOf(AbstractBrowser::class, $client);
-        $form = $client->getCrawler()->filter('form[data-collaborate]')->selectButton($button)->form($values);
-        $client->request(
+        $this->saveOpened($this->openedPage(), $values, $button);
+    }
+
+    /** The page as it is now, to save later: an editor's still open while others save. */
+    protected function openedPage(): OpenedPage
+    {
+        return new OpenedPage($this->client()->getCrawler(), $this->sharedGrant(), $this->grantScope());
+    }
+
+    /**
+     * Saves a page opened before, whose script followed the draft since.
+     *
+     * @param array<string, string|bool|list<string>> $values what it shows now, by control name
+     */
+    protected function saveOpened(OpenedPage $page, array $values = [], string $button = 'Save'): void
+    {
+        $scope = $page->scope;
+        $joined = $this->journal()->join($scope['id'], $scope['fields'], $scope['requestedAt'] ?? 0.0);
+        $form = $page->crawler->filter('form[data-collaborate]')->selectButton($button)->form($values);
+        $this->client()->request(
             'POST',
             $form->getUri(),
             $form->getPhpValues()
             + [
-                '_collaborate_grant' => $this->sharedGrant(),
+                '_collaborate_grant' => $page->grant,
                 '_collaborate_generation' => (string) $joined['generation'],
                 '_collaborate_revision' => (string) $joined['revision'],
             ],
         );
+    }
+
+    private function client(): AbstractBrowser
+    {
+        $driver = $this->getSession()->getDriver();
+        self::assertInstanceOf(BrowserKitDriver::class, $driver);
+        $client = $driver->getClient();
+        self::assertInstanceOf(AbstractBrowser::class, $client);
+
+        return $client;
     }
 
     protected function storage(string $type): ContentEntityStorageInterface

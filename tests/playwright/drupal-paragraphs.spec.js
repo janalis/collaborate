@@ -45,6 +45,20 @@ test.describe("an article's paragraphs edited by two editors", () => {
         ['text', 'Opening by Bob'],
         ['quote', 'Closing words'],
       ]);
+
+    // His page was opened before the paragraph was: Drupal refuses it, and the paragraph is saved once.
+    await expect(bob.bar).toContainText('All changes saved by alice.');
+    await bob.title.fill('Titled by Bob');
+    await expect(bob.bar).toContainText('Unsaved changes');
+    await bob.page.locator('[data-collaborate-bar] [data-collaborate-save]').click();
+    await expect(bob.page.locator('body')).toContainText('modified by another user');
+    expect(savedParts(id)).toHaveLength(2);
+
+    // Opened again, it has the draft's unsaved title, and saves it.
+    await bob.page.goto(`/node/${id}/edit`);
+    await expect(bob.title).toHaveValue('Titled by Bob');
+    await bob.save(id);
+    expect(savedParts(id)).toHaveLength(2);
   });
 
   test('removes a paragraph on the other page, and saves without it', async ({ editor }) => {

@@ -133,6 +133,7 @@ final class EntityForms
         private readonly EntityRepositoryInterface $repository,
         private readonly FormBuilderInterface $builder,
         private readonly DraftJournal $journal,
+        private readonly LoadedRecord $loaded,
         array $options = [],
         private readonly string $role = 'use collaborate',
         private readonly string $editorVersion = 'drupal',
@@ -172,6 +173,7 @@ final class EntityForms
         if ('comment' === $object->getEntity()->getEntityTypeId()) {
             return;
         }
+        $form[LoadedRecord::CONTROL] = ['#type' => 'hidden', '#value' => ''];
         // First of the process callbacks: the items the page submitted under their keys go back to their deltas.
         $form['#process'] ??= [];
         array_unshift($form['#process'], [ItemKeys::class, 'onProcess']);
@@ -252,6 +254,9 @@ final class EntityForms
         }
         $scope = $this->scope($form, $sharing, self::names($state));
         $state->set('collaborate_scope', $scope);
+        $form[LoadedRecord::CONTROL] =
+            ['#value' => $this->loaded->posted($sharing['entity'], $form, $this->fields($form), $state)]
+            + (array) ($form[LoadedRecord::CONTROL] ?? []);
         $configuration = $this->drafts->configuration(
             $scope,
             $sharing['user'],
@@ -316,13 +321,17 @@ final class EntityForms
         // The form as submitted: what its controls hold, its items under their keys.
         $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
         // The save compares the record with what the draft last saw of it: the form the record builds now.
-        $record = $this->record($object, $state) ?? $this->signed($sharing);
+        $stored = $this->record($object, $state);
+        $record = null === $stored ? $this->signed($sharing) : $this->fields($stored['form']);
         $this->drafts->begin(
             $sharing['request'],
             $sharing['user'],
             ['fields' => $record] + $scope,
             fn(): array => $this->savedValues($record, $submitted, $object->getEntity()),
         );
+        if (null !== ($stored['entity'] ?? null)) {
+            $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $record);
+        }
     }
 
     /** The entity is saved: the draft's checkpoint waits for the response. */
@@ -335,17 +344,17 @@ final class EntityForms
     }
 
     /**
-     * The fields of the record as stored, as a page opening it now would describe them: the submitted form's own
+     * The record as stored, and the form a page opening it now would show: the submitted form's own
      * defaults are what its last rebuild ("Add another item") was submitted with. Null for a new entity, or a
      * translation being added, which is not stored yet.
      *
-     * @return array<string, SchemaField>|null
+     * @return array{entity: ContentEntityInterface|null, form: array<array-key, mixed>}|null its entity null once deleted
      */
     private function record(ContentEntityFormInterface $object, FormStateInterface $submitted): ?array
     {
         $entity = $object->getEntity();
         if (!$entity instanceof ContentEntityInterface) {
-            return [];
+            return ['entity' => null, 'form' => []];
         }
         if ($entity->isNew()) {
             return null;
@@ -359,7 +368,7 @@ final class EntityForms
         }
         $fresh = $this->stored($entity);
         if (!$fresh instanceof ContentEntityInterface) {
-            return [];
+            return ['entity' => null, 'form' => []];
         }
         $langcode = $entity->language()->getId();
         if (!$entity->isDefaultTranslation()) {
@@ -380,7 +389,7 @@ final class EntityForms
         $this->builder->prepareForm($id, $built, $state);
         $built = $this->builder->doBuildForm($id, $built, $state);
 
-        return $this->fields($built);
+        return ['entity' => $fresh, 'form' => $built];
     }
 
     /** The entity as its edit route loads it: its latest revision where the route asks for it (a moderated type's). */

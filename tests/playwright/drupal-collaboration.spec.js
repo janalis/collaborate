@@ -63,6 +63,31 @@ test.describe('an article edited by two editors', () => {
       .toBeNull();
     await expect(carol.page.locator('body')).toContainText(after);
   });
+
+  test('saves the page an editor still has open after the other one saved', async ({ editor }) => {
+    const id = article('Opened by both');
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+    await bob.title.fill('Titled by Bob');
+    await expect(alice.title).toHaveValue('Titled by Bob');
+    await bob.save(id);
+    await expect(alice.bar).toContainText('All changes saved by bob.');
+
+    await alice.body.click();
+    await alice.page.keyboard.press('End');
+    await alice.page.keyboard.type(' and Alice');
+    await expect(alice.bar).toContainText('Unsaved changes');
+    await alice.save(id);
+    await expect(alice.page.locator('body')).toContainText('Titled by Bob');
+    await expect(alice.page.locator('body')).toContainText('Hello world and Alice');
+
+    // Nothing is left to review on the page opened next.
+    await bob.edit(id);
+    await expect(bob.title).toHaveValue('Titled by Bob');
+    await expect(bob.body).toContainText('Hello world and Alice');
+  });
 });
 
 test.describe('an event edited by two editors', () => {
@@ -82,7 +107,8 @@ test.describe('an event edited by two editors', () => {
     await bob.save(id);
     expect(savedStart(id)).toBe('2027-05-14T12:30:00');
 
-    await alice.edit(id);
+    // Alice stays on the page she had open.
+    await expect(alice.bar).toContainText('All changes saved by bob.');
     await bob.edit(id);
     await expect(bob.page.locator(date)).toHaveValue('2027-05-14');
     await bob.page.locator(date).fill('2027-06-01');

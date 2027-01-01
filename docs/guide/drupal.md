@@ -141,7 +141,7 @@ rebuilds the container, which the services read their options from.
 | Part | Role |
 |---|---|
 | `CollaborateServiceProvider` | Loads the bundle's services into Drupal's container, from the options above, and points them at the module's adapters: the current account and its permissions, Drupal's CSRF tokens, `t()`, its URL generator and its database (through Doctrine DBAL, and an entity manager for the notifications). |
-| Entity forms | Describes a content entity form's fields by their `name`, marks its items and form (`data-collaborate`), begins the locked save when a signed submission validates, and completes it once the entity is saved. Answers the page's refresh (`X-Collaborate-Refresh: 1`) with the form's configuration and token. |
+| Entity forms | Describes a content entity form's fields by their `name`, marks its items and form (`data-collaborate`), begins the locked save when a signed submission validates, lets a page older than its entity go on when all that was saved since is in the draft, and completes the save once the entity is saved. Answers the page's refresh (`X-Collaborate-Refresh: 1`) with the form's configuration and token. |
 | Item keys | Keys the items of a multi-value field of unlimited cardinality, so the draft shares them as a collection: see below. |
 | Entity hooks | Tell the bundle what an insert, update or delete changed: the entity type for the listings, the entity's draft for its editors. |
 | Page | Attaches the module's script and an import map (the bundle's modules, served by the module; Drupal's CKEditor 5 build as `ckeditor5`), renders the layer at the bottom of the page, and marks the page (`data-collaborate-page`). |
@@ -204,8 +204,25 @@ text, and those on the original another. A save of one tells the others'
 editors, whose fields may be shared between languages (Content
 Translation's settings).
 
+## Saving after a colleague
+
+Drupal refuses to save a page older than its entity ("The content has either
+been modified by another user…"). A shared page holds what its colleagues
+saved through the draft, so it may be saved without a reload, when all that
+was saved meanwhile is in the draft.
+
+The module decides it on the server: the page carries a keyed digest of what
+it loaded that the draft does not hold (a media library's selection, a date
+left out, a field the form does not show, another translation), and the save
+compares it with the stored entity's. When they differ, Drupal's refusal
+stands, and the colleague's change is kept. So it is for a term, a block or a
+media item, whose form Drupal would save over the change. Reload the page: its
+draft still has the unsaved changes.
+
 ## Limits
 
+- A paragraph added, removed or reordered by a colleague counts as changed out
+  of the draft: the pages opened before are to be reloaded before they save.
 - Comment forms are not shared, nor are front-end forms.
 - Inline Entity Form's **complex** widget is not shared: the forms it opens
   over AJAX are the editor's own, and the field holds what the last save

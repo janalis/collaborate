@@ -84,6 +84,9 @@ what is missing.
   longer finds it: the items' controls are named by their key.
 - A date with a time is not shared with an editor whose time zone is not the
   site's, nor is "Authored on" on a new node's form.
+- After a colleague saves, a page still open can be saved unless something out
+  of the draft changed, a paragraph added, removed or reordered included:
+  Drupal then asks for a reload.
 - The administration only: front-end forms and comments are not shared.
 
 ## Similar modules

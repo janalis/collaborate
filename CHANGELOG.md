@@ -10,6 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A Gedmo translatable property declared private in a parent class has its own
   draft per locale: its locales shared one, so a French page showed the English
   draft's text, and a false conflict.
+- A plain-text removal that counts more characters than the text holds is refused
+  with a 400 however large the count: the largest integers answered a 500.
 
 ## [0.7.4] - 2026-12-22
 

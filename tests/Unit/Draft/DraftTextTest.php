@@ -297,6 +297,21 @@ final class DraftTextTest extends TestCase
         self::assertSame('ab😀Z😀', new DraftText()->apply('ab😀😀', 0, [self::insert(4)])['text']);
     }
 
+    public function testARemovalLongerThanTheTextIsRefused(): void
+    {
+        $text = new DraftText();
+        // The whole text may go, and no unit more, however large the count is.
+        self::assertSame(['text' => '', 'graveyard' => 3], $text->apply('abc', 0, [self::move(0, 3)]));
+        foreach ([4, \PHP_INT_MAX - 1, \PHP_INT_MAX] as $count) {
+            try {
+                $text->apply('abc', 0, [self::move(1, $count)]);
+                self::fail('A removal past the end of the text was accepted.');
+            } catch (BadRequestHttpException $error) {
+                self::assertSame('Invalid plain-text removal.', $error->getMessage());
+            }
+        }
+    }
+
     /** @return array<string, mixed> */
     private static function insert(int $offset): array
     {

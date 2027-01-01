@@ -91,7 +91,8 @@ in `sessionStorage` under `collaborate-notice:<draft id>`.
   [`drafts.replay.connected`](./configuration#drafts-replay) seconds (30) to
   cover a lost publication; while it is down, every
   `drafts.replay.disconnected` seconds (5). A hub outage loses nothing that
-  was committed; a network outage keeps unsent edits on the open page. Unsent
+  was committed; a network outage keeps unsent edits on the open page, which
+  tries again at once, then less and less often, up to that same time. Unsent
   edits do not survive closing or reloading the page.
 - Leaving a page through the back/forward cache suspends it; coming back
   renews its subscription, refreshes its grant and saved baseline and sends

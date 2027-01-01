@@ -195,6 +195,8 @@ export class DraftSession {
     this.sources = new Map();
     this.revision = 0;
     this.generation = 0;
+    // How many flushes failed in a row: each waits longer than the one before to be tried again.
+    this.failures = 0;
     // The form was posted, and this page is being left.
     this.posted = false;
     /** @type {ReturnType<typeof setTimeout> | null} */
@@ -1230,9 +1232,19 @@ export class DraftSession {
         // A save holds the draft: the server answers at once, and the edits wait here a moment.
         const busy = [429, 503].includes(error?.status);
         if (!busy) this.setStatus(error?.status === 409 ? 'changed' : 'offline');
-        this.schedule(busy ? 1000 : 150);
+        this.schedule(busy ? 1000 : this.retryDelay());
       });
     }, delay);
+  }
+
+  /**
+   * How long to wait after a failure: 150 ms, twice as long after each other one in a row, up to the time between two
+   * replays without the hub. Somewhere in the upper half of it, so that the pages a server failed together do not
+   * all come back together.
+   */
+  retryDelay() {
+    const delay = Math.min(150 * 2 ** this.failures++, this.setting('replayDisconnected', 5000));
+    return delay * (0.5 + Math.random() / 2);
   }
 
   /** The record was saved outside this draft: compare the form with it again, once a second at most. */
@@ -1545,6 +1557,7 @@ export class DraftSession {
     })();
     try {
       await this.running;
+      this.failures = 0;
     } finally {
       this.running = null;
     }

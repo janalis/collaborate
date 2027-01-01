@@ -169,6 +169,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   still there 60 seconds after its Save shares its edits again.
 - A field a script wrote without an event while it had the focus no longer stops
   the draft when a peer's edit arrives.
+- While the server fails, a page asks it less and less often, up to every
+  `drafts.replay.disconnected` seconds (5). It asked about seven times a second.
 
 ### Removed
 

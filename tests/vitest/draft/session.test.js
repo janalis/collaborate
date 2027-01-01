@@ -2970,6 +2970,49 @@ test('a caret a script left inside a pair of the draft is kept before it', async
   expect(control.selectionStart).toBe(2);
 });
 
+test('a server failing again and again is asked less and less often, up to every 5 s, until it answers', async () => {
+  const { session, form, fetcher } = fixture();
+  await session.ready;
+  vi.spyOn(Math, 'random').mockReturnValue(1);
+  vi.useFakeTimers();
+  const answer = fetcher.getMockImplementation();
+  let failing = true;
+  const asked = [];
+  fetcher.mockImplementation(async (url, options) => {
+    asked.push(Date.now());
+    return failing ? new Response('{}', { status: 500 }) : answer(url, options);
+  });
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(20_000);
+  const waits = asked.slice(1).map((time, index) => time - asked[index]);
+  expect(waits).toEqual([150, 300, 600, 1200, 2400, 4800, 5000, 5000]);
+  expect(form.dataset.collaborateState).toBe('offline');
+  failing = false;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(form.dataset.collaborateState).toBe('saved');
+  // Back on its feet: the next failure is retried at once again.
+  failing = true;
+  asked.length = 0;
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(301);
+  expect(asked).toHaveLength(2);
+});
+
+test('pages that lost the same server do not ask it again together', async () => {
+  const { session, fetcher } = fixture();
+  await session.ready;
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  vi.useFakeTimers();
+  fetcher.mockImplementation(async () => new Response('{}', { status: 500 }));
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(150);
+  fetcher.mockClear();
+  await vi.advanceTimersByTimeAsync(74);
+  expect(fetcher).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();

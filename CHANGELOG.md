@@ -110,6 +110,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A page whose WebSocket had gone silent (a device waking up, a connection a NAT
   dropped) asks again for the notifications and saved views it may have missed
   once its new socket opens.
+- A pointer scrolled out of sight, covered or gone no longer shows again at its
+  old place when another collaborator moves.
 
 ### Removed
 

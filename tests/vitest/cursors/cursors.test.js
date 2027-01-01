@@ -246,6 +246,30 @@ test('resolves scroll and layout changes and hides missing anchors', async () =>
   expect(document.querySelector('.collaborate-cursor').hidden).toBe(true);
 });
 
+test('a pointer out of sight stays hidden while another peer moves, and shows again once in sight', async () => {
+  await start();
+  receive();
+  receive({ userId: 3, clientId: 'other-client-12345' });
+  await vi.advanceTimersByTimeAsync(20);
+  const cursor = document.querySelector('.collaborate-cursor[data-user-id="2"]');
+  expect(cursor.hidden).toBe(false);
+  // Alice's target is scrolled out of view: nothing of it is under the point.
+  document.elementFromPoint = vi.fn(() => null);
+  document.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(true);
+  const looked = document.elementFromPoint.mock.calls.length;
+  receive({ userId: 3, clientId: 'other-client-12345', sequence: 2, anchor: { ...anchor, x: 1 } });
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(true);
+  // Nor is it measured for that: the peer that moved alone is.
+  expect(document.elementFromPoint.mock.calls.length).toBe(looked + 1);
+  document.elementFromPoint = vi.fn(() => document.querySelector('button'));
+  document.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(false);
+});
+
 test('lays the pointers out again once the page resizes', async () => {
   let resized;
   vi.stubGlobal(

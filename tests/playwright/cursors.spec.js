@@ -138,7 +138,7 @@ test.describe('shared carets', () => {
   });
 
   test('show a caret that starts a wrapped line there, however close the lines are', async ({ article, editor }) => {
-    const id = await article({ summary: 'm'.repeat(35) });
+    const id = await article({ summary: 'mmmmmm mmmmmm mmmmmm' });
     const alice = await editor('alice');
     const bob = await editor('bob');
     await alice.edit(id);
@@ -146,19 +146,19 @@ test.describe('shared carets', () => {
     await expect(alice.presence.locator('[title="Bob"]')).toBeVisible();
     for (const person of [alice, bob])
       await person.control('summary').evaluate((field) => {
-        // Ten characters a line, each line lower than its text is high.
+        // A word a line, each line lower than its text is high.
         field.style.cssText =
           'font: 16px monospace; line-height: 14px; box-sizing: content-box; padding: 0; width: 10ch; height: 100px';
       });
     await bob.control('summary').focus();
-    await bob.control('summary').evaluate((field) => field.setSelectionRange(10, 10));
+    await bob.control('summary').evaluate((field) => field.setSelectionRange(7, 7));
     const caret = caretOf(alice, BOB);
     await expect(caret).toBeVisible();
-    const left = await alice
-      .control('summary')
-      .evaluate((field) => field.getBoundingClientRect().left + field.clientLeft);
-    const bar = await caret.locator('.collaborate-caret__bar').boundingBox();
-    expect(Math.abs(bar.x - left)).toBeLessThan(3);
+    const field = await alice.control('summary').boundingBox();
+    const bar = caret.locator('.collaborate-caret__bar');
+    // On the second line, where the focus alone did not put it.
+    await expect.poll(async () => (await bar.boundingBox()).y - field.y).toBeGreaterThan(4);
+    expect(Math.abs((await bar.boundingBox()).x - field.x)).toBeLessThan(3);
   });
 
   test('show a caret in a rich-text field', async ({ article, editor }) => {

@@ -83,7 +83,12 @@ describe("Drupal's formatted texts", () => {
     [
       'whose editor is the field’s still, Drupal asking before it changes',
       `<textarea name="body[0][value]" data-editor-active-text-format="basic"></textarea>${select('full')}`,
-      false,
+      true,
+    ],
+    [
+      'whose choice is the field’s, its editor another’s',
+      `<textarea name="body[0][value]" data-editor-active-text-format="full"></textarea>${select('basic')}`,
+      true,
     ],
     [
       'whose editor is another’s',

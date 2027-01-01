@@ -4458,4 +4458,74 @@ describe('a control holding what its field does not', () => {
     expect(session.adapters.has('c:Record[note]')).toBe(false);
     expect(controls(form)[1].value).toBe('Note');
   });
+
+  // Nothing says when a host begins a change it finishes later: what counts is the control as content is used.
+  describe('that changed without a word', () => {
+    const event = (state, values) => ({
+      id: `peer-${state.revision + 1}`,
+      kind: 'value',
+      revision: ++state.revision,
+      version: 0,
+      ...values,
+    });
+    const choice = { 'a:Record[name]': { type: 'value', initial: 'Own', formName: 'Record[name]' } };
+    const input = '<input name="Record[name]" value="Own">';
+
+    test('takes nothing a peer sends', async () => {
+      const { session, form, state } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Peer' }));
+      await session.pull();
+      expect(name.value).toBe('Own');
+      expect(session.left.has('a:Record[name]')).toBe(true);
+      // Back to what the field holds, its next use stops the draft.
+      name.removeAttribute('data-other');
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Again' }));
+      await session.pull().catch(() => {});
+      expect(name.value).toBe('Own');
+      expect(form.dataset.collaborateState).toBe('unavailable');
+    });
+
+    test('posts nothing of its own', async () => {
+      const { session, form, fetcher } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      name.setAttribute('data-other', '');
+      await session.flush();
+      expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toEqual([]);
+      expect(name.value).toBe('Typed');
+    });
+
+    test('takes no saved value a conflict keeps', async () => {
+      const { session, form } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      session.conflicts = { 'a:Record[name]': 'Saved' };
+      await session.reconcile(true);
+      expect(name.value).toBe('Own');
+    });
+
+    test('gives its next editor no content, nor its former one’s edits', async () => {
+      const { session, form } = fixture(html, fields);
+      await session.ready;
+      const [body] = controls(form);
+      const first = { version: 2, receive: vi.fn(), next: () => null, held: () => null, destroy: vi.fn() };
+      const unregister = session.register('a:Record[body]', first);
+      body.setAttribute('data-other', '');
+      const second = { version: 2, receive: vi.fn(), next: () => null, held: () => null };
+      const nothing = session.register('a:Record[body]', second);
+      expect(session.adapters.has('a:Record[body]')).toBe(false);
+      expect(second.receive).not.toHaveBeenCalled();
+      nothing();
+      unregister();
+      expect(session.retiring).toEqual([]);
+      expect(session.shares(body)).toBe(false);
+      expect(session.shares(controls(form)[2])).toBe(true);
+    });
+  });
 });

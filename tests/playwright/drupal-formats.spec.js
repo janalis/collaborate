@@ -102,4 +102,77 @@ test.describe('a text whose editors have different formats', () => {
     expect(saved(id)[0]).toBe('basic_html');
     expect(await executed(dora)).toBe(false);
   });
+
+  // Between a format chosen and its editor there, Drupal asks, filters the text and loads the editor.
+  const summary = (editor) => editor.form.locator('[name="body[0][summary]"]');
+  const typed = async (editor, text) => {
+    const requests = [];
+    const note = (request) => {
+      if (request.url().endsWith('/append')) requests.push(request.postDataJSON().field);
+    };
+    editor.page.on('request', note);
+    await editor.form.locator('[name="body[0][value]"]').fill(text);
+    await editor.title.fill(`${text} title`);
+    await expect.poll(() => requests).toContain('title[0][value]');
+    editor.page.off('request', note);
+    return requests;
+  };
+  const plain = (title) =>
+    Number(
+      drush(`$n = \\Drupal\\node\\Entity\\Node::create(['type' => 'article', 'title' => '${title}',
+        'body' => ['value' => 'Plain', 'summary' => 'Summary', 'format' => 'plain_text']]); $n->save(); echo $n->id();`)
+    );
+
+  test('shares nothing of it while Drupal asks about the format chosen, nor once confirmed', async ({ editor }) => {
+    const id = plain('Asked');
+    const alice = await editor('alice');
+    const dora = await editor('dora');
+    await alice.edit(id);
+    await dora.edit(id);
+    await format(dora).selectOption('full_html');
+    const confirm = dora.page.locator('.ui-dialog button', { hasText: 'Continue' });
+    // Drupal asks for a format whose editor filters; this one may be attached at once.
+    const asked = await confirm.waitFor({ timeout: 3000 }).then(
+      () => true,
+      () => false
+    );
+    const script = '<img src="x" alt="x" onerror="window.executed = true">';
+    await typed(alice, script);
+    await expect(dora.title).toHaveValue(`${script} title`);
+    if (asked) await confirm.click();
+    await expect(dora.body).toBeVisible();
+    await expect(dora.body).toContainText('Plain');
+    await expect(dora.body).not.toContainText('onerror');
+    await expect(summary(dora)).toHaveValue('Summary');
+    expect(await executed(dora)).toBe(false);
+    await dora.save(id);
+    const [stored, value] = saved(id);
+    expect(stored).toBe('full_html');
+    expect(value).not.toContain('onerror');
+  });
+
+  test('takes nothing while Drupal asks, and stops its draft back in the former format', async ({ editor }) => {
+    const id = plain('Cancelled');
+    const alice = await editor('alice');
+    const dora = await editor('dora');
+    await alice.edit(id);
+    await dora.edit(id);
+    await format(dora).selectOption('basic_html');
+    const cancel = dora.page.locator('.ui-dialog button', { hasText: 'Cancel' });
+    await expect(cancel).toBeVisible();
+    // Nothing arrived meanwhile: cancelled, the text is shared as before.
+    await cancel.click();
+    await expect(format(dora)).toHaveValue('plain_text');
+    expect(await typed(alice, 'Before')).toContain('plain_text:body[0][value]');
+    await expect(dora.form.locator('[name="body[0][value]"]')).toHaveValue('Before');
+
+    await format(dora).selectOption('basic_html');
+    await expect(cancel).toBeVisible();
+    await typed(alice, 'Meanwhile');
+    await expect(dora.title).toHaveValue('Meanwhile title');
+    await expect(dora.form.locator('[name="body[0][value]"]')).toHaveValue('Before');
+    await cancel.click();
+    await expect(dora.form).toHaveAttribute('data-collaborate-state', 'unavailable');
+    await expect(dora.form.locator('[name="body[0][value]"]')).toHaveValue('Before');
+  });
 });

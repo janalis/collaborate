@@ -686,6 +686,27 @@ export class DraftSession {
     return false;
   }
 
+  /**
+   * Whether a field's content may be written to its control, or what the control holds sent as the field's: asked as
+   * each is done, as nothing tells when a host begins a change it finishes later.
+   *
+   * @param {string} name
+   */
+  holds(name) {
+    const form = this.formName(name);
+    const control = this.control(form);
+    return (!this.left.has(name) && !(control && bridge().kept(control, name, form))) || this.follow(name);
+  }
+
+  /**
+   * Whether the draft's content may be given to a field's next editor.
+   *
+   * @param {{ name: string }} field
+   */
+  shares(field) {
+    return !this.stopped && this.holds(this.fieldKey(field.name));
+  }
+
   /** The host changed what some controls hold (Drupal: a text's format): those the page now keeps leave the draft. */
   reconsider() {
     if (!this.initialized || this.stopped) return;
@@ -879,6 +900,8 @@ export class DraftSession {
    * @param {Adapter} buffer
    */
   register(name, buffer) {
+    // Its control changed since its editor was asked for: one that follows nothing.
+    if (!this.holds(name)) return () => {};
     const state = this.state.fields[name];
     if (
       Number.isInteger(buffer.version) &&
@@ -919,7 +942,7 @@ export class DraftSession {
       if (current) this.adapters.delete(name);
       this.replaced = this.replaced.filter((other) => other.adapter !== buffer);
       // A field removed meanwhile keeps nothing of it.
-      if (removals !== (this.removals.get(name) ?? 0)) return;
+      if (removals !== (this.removals.get(name) ?? 0) || !this.holds(name)) return;
       // What its editor typed last and had not sent (a format switched within the 150 ms edits wait): the field's
       // next editor takes it over, or one already there, on the version it was made on.
       const kept = this.unsent(name, buffer);
@@ -1514,7 +1537,7 @@ export class DraftSession {
       // The server names a Discard only to the pages showing a field it reset.
       if (event.kind === 'discard') this.superseded(event);
       try {
-        this.adapters.get(event.field)?.receive(event);
+        if (this.holds(event.field)) this.adapters.get(event.field)?.receive(event);
       } catch (error) {
         this.halt('incompatible');
         this.report('replay', event.field, messageOf(error));
@@ -1536,6 +1559,7 @@ export class DraftSession {
       this.recordCreated(state.recordId);
       throw new Error('Collaborate record created.');
     }
+    if (this.stopped) return;
     this.settled();
     if (current) this.renderConflicts(state.conflicts || {});
   }
@@ -1572,7 +1596,7 @@ export class DraftSession {
           const state = this.state.fields[name];
           const adapter = this.adapters.get(name);
           const held = this.retiring.some((retired) => retired.field === name) || this.owing(name);
-          if (state && state.version === (state.savedVersion ?? null) && !adapter?.next() && !held)
+          if (state && state.version === (state.savedVersion ?? null) && !adapter?.next() && !held && this.holds(name))
             adapter?.adopt?.(value);
         }
       }
@@ -1605,6 +1629,7 @@ export class DraftSession {
       for (;;) {
         // A flush already under way when the form was posted sends nothing more.
         if (this.composing || this.posted) return;
+        if (this.stopped) throw new Error('Collaborate session stopped.');
         // An editor awaited meanwhile (one gone with edits it held, a format switched) is waited for too: what it
         // takes over is sent before the flush ends. A draft stopping ends the wait, and the flush, throwing.
         if (Array.from(this.editorWaiters.values()).some((waiter) => !waiter.ready)) {
@@ -1612,7 +1637,8 @@ export class DraftSession {
           continue;
         }
         let outgoing;
-        for (const [field, adapter] of this.adapters) {
+        for (const [field, adapter] of Array.from(this.adapters)) {
+          if (!this.holds(field)) continue;
           const batch = adapter.next();
           if (batch) {
             // `seen` names the revision this edit was made on: one made before a Discard reset its field is refused.

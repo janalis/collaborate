@@ -156,7 +156,8 @@ const emptyRow = (container) =>
 /**
  * Whether a formatted text, or its summary, is in another format than the draft's field: the module names the field
  * after its format (`basic_html:body[0][value]`), as content goes from one format to another through Drupal's own
- * filter alone. The format Drupal's editor is attached for tells: the select may show one not confirmed yet.
+ * filter alone. Both the format chosen and the one Drupal's editor is attached for must be the field's: between the
+ * two, Drupal asks for a confirmation, loads an editor or filters the text.
  *
  * @param {Element} control
  * @param {string} key
@@ -169,10 +170,11 @@ function otherFormat(control, key, name) {
   const text = name.slice(0, name.lastIndexOf('['));
   const value = elements.namedItem(`${text}[value]`);
   const select = elements.namedItem(`${text}[format]`);
-  const shown =
-    (value instanceof Element ? value.getAttribute('data-editor-active-text-format') : null) ??
-    (select instanceof HTMLSelectElement ? select.value : null);
-  return Boolean(shown) && shown !== format;
+  const shown = [
+    value instanceof Element ? value.getAttribute('data-editor-active-text-format') : null,
+    select instanceof HTMLSelectElement ? select.value : null,
+  ];
+  return shown.some((id) => id !== null && id !== format);
 }
 
 export const DRUPAL = registerBridge({

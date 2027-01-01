@@ -558,6 +558,63 @@ final class TextFormatAccessTest extends SharedFormTestBase
         self::assertSame(-1, $former['savedRevision']);
     }
 
+    /** A page that opened a text in one format, and submits it in the one it was saved in since, followed nothing of it. */
+    public function testASaveInAFormatItsPageDidNotOpenSettlesNothingOfIt(): void
+    {
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'body' => [
+                'value' => '<p>Body</p>',
+                'format' => 'basic',
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        $opened = $this->getSession()->getPage()->getContent();
+        self::assertStringContainsString('data-collaborate', $opened);
+        $scope = $this->grantScope();
+        // Saved elsewhere in the same second: Drupal's own check of the time does not tell.
+        $stored = $this->stored($node);
+        $stored
+            ->set('body', ['value' => '<p>Body</p>', 'format' => 'full'])
+            ->setChangedTime((int) $node->getChangedTime())
+            ->save();
+        $full = ['full:body[0][value]' => [
+            'type' => 'rich',
+            'initial' => '<p>Body</p>',
+            'formName' => 'body[0][value]',
+            'schema' => $scope['fields']['basic:body[0][value]']['schema'] ?? '',
+        ]];
+        $draft = $this->journal()->join($scope['id'], $full);
+        $this->journal()->append(
+            $scope['id'],
+            $full,
+            [
+                'id' => bin2hex(random_bytes(16)),
+                'field' => 'full:body[0][value]',
+                'kind' => 'operations',
+                'generation' => $draft['generation'],
+                'seen' => $draft['revision'],
+                'version' => 1,
+                'operations' => [[
+                    '__className' => 'InsertOperation',
+                    'baseVersion' => 1,
+                    'position' => ['root' => 'main', 'path' => [0, 0], 'stickiness' => 'toNone'],
+                    'nodes' => [['data' => 'x']],
+                    'shouldReceiveAttributes' => false,
+                ]],
+            ],
+            1,
+            'Colleague',
+        );
+
+        $this->saveShared(['body[0][value]' => '<p>Own</p>', 'body[0][format]' => 'full']);
+        $field = $this->journal()->replay($scope['id'], $full, 0)['fields']['full:body[0][value]'];
+        // What the colleague wrote in it is not taken for saved.
+        self::assertNotSame($field['version'], $field['savedVersion'] ?? null);
+        self::assertSame('<p>Body</p>', $field['saved']);
+    }
+
     /**
      * @param array<string, mixed> $fields
      *

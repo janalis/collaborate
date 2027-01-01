@@ -246,6 +246,9 @@ format is switched.
 - Switching a text's format takes it out of the page's draft until the form is
   opened again; its other fields stay shared. The format itself is never
   shared.
+- While Drupal asks to confirm a format, nothing is written to the text nor sent
+  from it. When a colleague wrote in it meanwhile and the change is cancelled,
+  the page's draft stops, and its form saves the ordinary way.
 - Once a text is saved in another format, the pages that still show the former
   one stop their draft, and ask for a reload.
 - On a new entity, editors whose default formats differ each write a text of

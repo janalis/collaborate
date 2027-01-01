@@ -337,14 +337,15 @@ final class EntityForms
         $this->recall($state);
         // The form as submitted: what its controls hold, its items under their keys.
         $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
+        $signed = $this->signed($sharing);
         // The save compares the record with what the draft last saw of it: the form the record builds now.
         $stored = $this->record($object, $state);
-        $record = null === $stored ? $this->signed($sharing) : $this->fields($stored['form']);
+        $record = null === $stored ? $signed : $this->fields($stored['form']);
         $this->drafts->begin(
             $sharing['request'],
             $sharing['user'],
             ['fields' => $record] + $scope,
-            fn(): array => $this->savedValues($record, $submitted, $object->getEntity()),
+            fn(): array => $this->savedValues($record, $submitted, $object->getEntity(), $signed),
         );
         if (null !== ($stored['entity'] ?? null)) {
             $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $record);
@@ -453,22 +454,29 @@ final class EntityForms
      *
      * @param array<string, SchemaField> $fields    the page's
      * @param array<string, SchemaField> $submitted the submitted form's, `initial` holding what it submitted
+     * @param array<string, SchemaField> $signed    those the page's grant gave it
      *
      * @return array<string, mixed>
      */
-    private function savedValues(array $fields, array $submitted, ContentEntityInterface $entity): array
+    private function savedValues(array $fields, array $submitted, ContentEntityInterface $entity, array $signed): array
     {
         $values = [];
+        $given = new FieldDefinitions($signed);
         $stored = self::byControl($fields);
         $shown = self::byControl($submitted);
         foreach ($fields + $submitted as $key => $field) {
             if (FieldDefinitions::prototype($key)) {
                 continue;
             }
-            // A text saved in another format than the record's: what the draft holds of the former stays unsaved, and
-            // it followed nothing of the other, which the pages opened next start from the record.
+            // A text saved in another format than the record's, or than the page opened it in: what the draft holds of
+            // the former stays unsaved, and the page followed nothing of the other, which the pages opened next start
+            // from the record.
             $control = $field['formName'] ?? $key;
-            if (($stored[$control] ?? $key) !== $key || ($shown[$control] ?? $key) !== $key) {
+            if (
+                ($stored[$control] ?? $key) !== $key
+                || ($shown[$control] ?? $key) !== $key
+                || $control !== $key && null === $given->definition($key)
+            ) {
                 continue;
             }
             $values[$key] = FieldNames::isMode($key)

@@ -91,6 +91,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   its memory: each fragment held counts for 256 bytes of `max_message_size`.
 - Cursors over the WebSocket hub work with a `cursors.throttle` above 2000 ms: the
   hub dropped every event.
+- The guide and nginx's example write `socket_mode` as `0o660`: YAML reads `0660`
+  as a string, which the configuration refuses.
 
 ### Removed
 

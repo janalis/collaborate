@@ -33,7 +33,7 @@ collaborate:
             publish_socket: null
             listen: '127.0.0.1:8090'
             publish_listen: '127.0.0.1:8091'
-            socket_mode: 0660
+            socket_mode: 0o660
             secret: null                    # required: '%env(COLLABORATE_HUB_SECRET)%'
             previous_secret: null
             allowed_origins: []
@@ -159,7 +159,7 @@ Read with `transport: websocket` alone. The application and
 | `publish_socket` | `null` | A unix socket the application publishes through, `publish_url`'s host then naming the `Host` header alone (`http://localhost`). Needs curl. |
 | `listen` | `127.0.0.1:8090` | The server's browser side: `host:port` or `unix:///path`. `--listen` overrides it. |
 | `publish_listen` | `127.0.0.1:8091` | The server's private side: `host:port` on loopback (anything else needs `--allow-remote-publish`), or `unix:///path`. Differs from `listen`. |
-| `socket_mode` | `0660` | Permissions of the unix sockets the server creates. |
+| `socket_mode` | `0o660` | Permissions of the unix sockets the server creates. |
 | `secret` | `null` | Required. The hub's own secret, 32 bytes or more (not `kernel.secret`): it signs the subscriber tokens and the publish requests. Never a container parameter. |
 | `previous_secret` | `null` | The secret being rotated out: the server still accepts what it signed. |
 | `cursor_events` | `true` | Pages send their pointer, caret and presence over their socket, which the hub validates, stamps and relays at once, rather than posting each to the application. Off, every event is checked against the page grant as on Mercure; see [Cursor events over the socket](./websocket-hub#cursor-events-over-the-socket). |

@@ -183,6 +183,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer picked whose
   label holds no text (an image alone, or markup longer than the label may be) shows its
   id instead of nothing.
+- A form control a host takes out of the page and puts back later is followed again. What
+  was typed in it was not sent, and was lost when the page reloaded on its own.
 
 ### Removed
 

@@ -49,6 +49,7 @@ function escapedText(label, id) {
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
  * @property {(value: any) => void} [adopt]
+ * @property {() => void} [destroy] stops listening to the field's control
  */
 
 /**
@@ -238,6 +239,7 @@ export function initializeValue(session, control, name, state) {
   const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
     session.adapters.get(name)?.next()
   );
+  session.adapters.get(name)?.destroy?.();
   session.register(name, adapter);
   if (unsent) {
     const { id, value, labels: names } = unsent;
@@ -261,9 +263,12 @@ export function initializeValue(session, control, name, state) {
   for (const element of controls) {
     element.addEventListener('input', changed);
     element.addEventListener('change', changed);
-    session.addRemover(() => {
+  }
+  adapter.destroy = () => {
+    for (const element of controls) {
       element.removeEventListener('input', changed);
       element.removeEventListener('change', changed);
-    });
-  }
+    }
+  };
+  session.addRemover(adapter.destroy);
 }

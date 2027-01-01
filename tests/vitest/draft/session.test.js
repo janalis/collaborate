@@ -2804,6 +2804,71 @@ test('a choice a host renders again keeps the value picked and not sent, its lab
   expect(session.sent()).toBe(true);
 });
 
+test('a control a host puts back after another took its place is followed again', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  const first = form.querySelector('input');
+  const placeholder = first.cloneNode();
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  // What was typed in the one between, not sent yet, goes to the one put back.
+  placeholder.value = 'between';
+  placeholder.dispatchEvent(new Event('input'));
+  placeholder.replaceWith(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(first.value).toBe('between');
+  first.value = 'between, then back';
+  first.dispatchEvent(new Event('input'));
+  // Said to be sent, it would be lost to a page that reloads once the draft was compacted.
+  expect(session.sent()).toBe(false);
+  await session.flush();
+  expect(session.sent()).toBe(true);
+  expect(session.adapters.get('Record[name]').value).toBe('between, then back');
+  expect(state.events).toHaveLength(2);
+});
+
+test('a choice a host puts back after another took its place is followed again, and once', async () => {
+  const { session, form, state } = fixture(
+    '<select name="Record[type]"><option>a</option><option>b</option><option>c</option></select>',
+    { 'Record[type]': { type: 'value', initial: 'a' } }
+  );
+  await session.ready;
+  const first = form.querySelector('select');
+  const placeholder = first.cloneNode(true);
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  const between = session.adapters.get('Record[type]');
+  placeholder.replaceWith(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  const schedule = vi.spyOn(session, 'schedule');
+  first.value = 'b';
+  first.dispatchEvent(new Event('change'));
+  // Its listeners of before are gone with what they fed.
+  expect(schedule).toHaveBeenCalledOnce();
+  expect(session.sent()).toBe(false);
+  placeholder.value = 'c';
+  placeholder.dispatchEvent(new Event('change'));
+  expect(between.next()).toBeNull();
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'value', value: 'b' }]);
+});
+
+test('a text control put back beside the one that took its place is followed as text', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  const first = form.querySelector('input');
+  const placeholder = first.cloneNode();
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  placeholder.before(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  first.value = 'typed';
+  first.dispatchEvent(new Event('input'));
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'operations' }]);
+  expect(session.stopped).toBeFalsy();
+});
+
 test('a batch refused again with nothing new to read waits before it is sent again', async () => {
   const { session, form, fetcher } = fixture();
   await session.ready;

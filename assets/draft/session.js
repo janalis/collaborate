@@ -224,8 +224,9 @@ export class DraftSession {
     });
     this.stopping.catch(() => {});
     this.ended = () => end(undefined);
-    /** @type {WeakSet<Element>} */
-    this.bound = new WeakSet();
+    // The adapter each control of the form feeds, and of which field.
+    /** @type {WeakMap<Element, { name: string, adapter: unknown }>} */
+    this.bound = new WeakMap();
     // Set by the modules sharing the session: a received value being written to a control (fields.js and the
     // CKEditor plugin), the scan of the form's collection rows (collections.js), the conflicts the review shows
     // (conflicts.js, once the join answered).
@@ -1112,10 +1113,11 @@ export class DraftSession {
     for (const [name, state] of Object.entries(this.state.fields)) {
       const control = this.form.elements.namedItem(this.formName(name));
       const element = control instanceof RadioNodeList ? control[0] : control;
-      if (!element || !['text', 'value'].includes(state.type) || this.bound.has(element) || outside(element)) continue;
-      this.bound.add(element);
-      if (state.type === 'text' && control instanceof HTMLElement) {
-        initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (control), name, state);
+      if (!element || !['text', 'value'].includes(state.type) || this.followsControl(element) || outside(element))
+        continue;
+      // The first of two a host shows at once, as it puts one in the place of the other.
+      if (state.type === 'text') {
+        initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element), name, state);
       } else {
         initializeValue(
           this,
@@ -1124,7 +1126,19 @@ export class DraftSession {
           state
         );
       }
+      this.bound.set(element, { name, adapter: this.adapters.get(name) });
     }
+  }
+
+  /**
+   * Whether a control feeds its field: one taken out of the page, and put back once another took its place (or its
+   * entry was removed), feeds nothing any more.
+   *
+   * @param {Element} element
+   */
+  followsControl(element) {
+    const bound = this.bound.get(element);
+    return bound !== undefined && this.adapters.get(bound.name) === bound.adapter;
   }
 
   /**

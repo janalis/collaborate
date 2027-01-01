@@ -135,6 +135,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   refuses any other scheme with an `\InvalidArgumentException`, and the bell, the
   page and the service worker follow no such link of an older row (`javascript:`
   ran in the page of its reader).
+- A caret in right-to-left text stands where its reader has it, not one character
+  further.
 
 ### Removed
 

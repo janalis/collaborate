@@ -242,7 +242,7 @@ function mirrorOf(field, layer, mirrors) {
  * @param {number} to
  * @param {number} focus
  * @param {Mirrors} [mirrors]
- * @returns {{ rects: DOMRect[], bar: DOMRect }}
+ * @returns {{ rects: DOMRect[], bar: { left: number, top: number, height: number } }}
  */
 function controlRanges(field, layer, from, to, focus, mirrors) {
   const text = mirrorOf(field, layer, mirrors);
@@ -250,10 +250,15 @@ function controlRanges(field, layer, from, to, focus, mirrors) {
   range.setStart(text, from);
   range.setEnd(text, to);
   const rects = from === to ? [] : [...range.getClientRects()];
-  // The character after the caret: its box starts where the caret stands.
+  // The character after the caret: its line is the caret's, and its box starts where the caret stands, or ends
+  // there in text written from right to left. The browser tells which, unless it has the caret on the line before.
   range.setStart(text, focus);
   range.setEnd(text, focus + 1);
+  /** @type {{ left: number, top: number, bottom: number, height: number }} */
   let bar = range.getBoundingClientRect();
+  range.collapse(true);
+  const own = [...range.getClientRects()].find((rect) => rect.top < bar.bottom && rect.bottom > bar.top);
+  if (own) bar = { left: own.left, top: bar.top, bottom: bar.bottom, height: bar.height };
   if (!bar.height) {
     // An engine may give a lone line break no box: a zero-width marker at the caret has one. The copy's text is
     // put back whole for the other carets of the frame.

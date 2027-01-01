@@ -112,6 +112,31 @@ test.describe('shared carets', () => {
     await expect(caret).toHaveCount(0);
   });
 
+  test('show a caret before right-to-left text at its right edge', async ({ article, editor }) => {
+    const id = await article({ summary: 'שלום עולם' });
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+    await expect(alice.presence.locator('[title="Bob"]')).toBeVisible();
+    for (const person of [alice, bob])
+      await person.control('summary').evaluate((field) => {
+        field.dir = 'rtl';
+      });
+    await bob.control('summary').focus();
+    await bob.control('summary').evaluate((field) => field.setSelectionRange(0, 0));
+    const caret = caretOf(alice, BOB);
+    await expect(caret).toBeVisible();
+    const edge = await alice.control('summary').evaluate((field) => {
+      const style = getComputedStyle(field);
+      // clientLeft and clientWidth leave out the border and the scrollbar.
+      const right = field.getBoundingClientRect().left + field.clientLeft + field.clientWidth;
+      return right - Number.parseFloat(style.paddingRight);
+    });
+    const bar = await caret.locator('.collaborate-caret__bar').boundingBox();
+    expect(Math.abs(bar.x - edge)).toBeLessThan(3);
+  });
+
   test('show a caret in a rich-text field', async ({ article, editor }) => {
     const id = await article({ content: '<p>First</p><p>Second</p>' });
     const alice = await editor('alice');

@@ -37,6 +37,8 @@ beforeEach(() => {
     mirrorStyles.push({ whiteSpace, lineHeight, paddingRight, at: [this.startOffset, this.endOffset] });
     return spanBox;
   };
+  // Where the browser puts a caret of its own, a range with nothing in it: nowhere, but in the tests that say.
+  Range.prototype.getClientRects = () => [];
   document.elementFromPoint = vi.fn(() => document.querySelector('textarea'));
 });
 afterEach(() => {
@@ -153,7 +155,9 @@ describe('resolveCaret', () => {
     const textarea = document.querySelector('textarea');
     textarea.value = 'hello world';
     const rects = [box(0, 30, 50, 16), box(400, 30, 20, 16), ...Array.from({ length: 70 }, () => box(40, 40, 10, 16))];
-    Range.prototype.getClientRects = vi.fn(() => rects);
+    Range.prototype.getClientRects = function () {
+      return this.collapsed ? [] : rects;
+    };
     const geometry = resolveCaret(caret(), layer);
     expect(geometry.bar).toEqual({ x: 30, y: 25, height: 16 });
     expect(geometry.rects[0]).toEqual({ left: 10, top: 30, width: 40, height: 16 });
@@ -192,6 +196,22 @@ describe('resolveCaret', () => {
     expect(second.rects[0].left).toBe(20);
     for (const mirror of mirrors.values()) mirror.remove();
     expect(layer.children).toHaveLength(0);
+  });
+
+  test('stands where the browser puts it, which right-to-left text has at the other edge of the character', () => {
+    const textarea = document.querySelector('textarea');
+    textarea.value = 'שלום';
+    spanBox = box(30, 25, 12, 16);
+    const caret = { region: 'content', selector: 'textarea[name="notes"]', start: 1, end: 1 };
+    let own = [box(5, 7, 0, 16), box(42, 27, 0, 12)];
+    Range.prototype.getClientRects = function () {
+      expect([this.startOffset, this.endOffset]).toEqual([1, 1]);
+      return own;
+    };
+    expect(resolveCaret(caret, layer).bar).toEqual({ x: 42, y: 25, height: 16 });
+    // One the browser has at the end of the line above, or has nowhere: the start of the next character.
+    for (own of [[box(200, 9, 0, 16)], [box(200, 41, 0, 16)], []])
+      expect(resolveCaret(caret, layer).bar).toEqual({ x: 30, y: 25, height: 16 });
   });
 
   test('measures a marker where the character after the caret has no box, and puts the copy back', () => {

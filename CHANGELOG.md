@@ -63,6 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   complete the draft as Save does, instead of leaving its changes unsaved.
 - Drupal: the module's connection takes the PDO options of settings.php, as
   Drupal's own does: a database that requires TLS refused it.
+- Drupal: cron deletes the expired grants of shared forms, which each page load
+  added to the cache table for good.
 
 ### Removed
 

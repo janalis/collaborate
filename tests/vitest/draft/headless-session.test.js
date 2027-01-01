@@ -189,6 +189,32 @@ test('defaults: the field is source, peers are applied as they come, and the sta
   expect(reopened.adapter.value).toBe('x');
 });
 
+test("a pause while a replay is out holds the peers' edits it brings until resumed", async () => {
+  const { journal, request } = host();
+  const answer = request.getMockImplementation();
+  let release;
+  request.mockImplementationOnce(async (...call) => {
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    return answer(...call);
+  });
+  const peer = new HeadlessSession({ state: state(), request: answer });
+  peer.adapter.transact([{ start: 0, end: 0, text: 'P' }]);
+  const session = open({ request });
+  await vi.advanceTimersByTimeAsync(0);
+  peer.destroy();
+  expect(journal.events).toHaveLength(1);
+  session.pause();
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.adapter.value).toBe('ab');
+  expect([session.revision, session.digest]).toEqual([3, 'd0']);
+  session.resume();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.adapter.value).toBe('Pab');
+});
+
 test.each([408, 409, 429, 500])('an HTTP %i is retried at the next replay', async (status) => {
   const request = vi.fn(() => Promise.reject(Object.assign(new Error(`HTTP ${status}`), { status })));
   const onStatus = vi.fn();

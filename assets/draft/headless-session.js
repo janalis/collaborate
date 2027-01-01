@@ -107,7 +107,8 @@ export class HeadlessSession {
   /** @returns {Promise<boolean>} whether the host stored a batch */
   async #step() {
     const state = await this.request('replay', { since: this.revision, digest: this.digest, fields: false });
-    if (this.stopped) return false;
+    // Paused meanwhile: what it brings is replayed again once resumed.
+    if (this.stopped || this.paused) return false;
     if (!state || state.generation !== this.generation) throw new GenerationChanged();
     this.remote(() => {
       for (const event of state.events) this.#receive(event);

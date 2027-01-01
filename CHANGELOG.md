@@ -163,6 +163,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A page that cannot show an entry a peer added (its collection has no
   prototype, one that renders no entry, or no place for its entries) stops
   following the draft and blocks Save. It deleted the entry for everyone.
+- `HeadlessSession.pause()` holds the peers' edits of a replay already under way.
 
 ### Removed
 

@@ -410,8 +410,14 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                 $collection->set($key, $submitted->get($stable));
             }
         }
+        // Keys that say something, a locale say, are kept; those of a list are the page's own, and say nothing.
+        $keyed = array_any($names, static fn(int|string $key): bool => \is_string($key));
         foreach (array_diff($submitted->getKeys(), array_keys($names)) as $added) {
-            $collection->add($submitted->get($added));
+            if ($keyed && !$collection->containsKey($added)) {
+                $collection->set($added, $submitted->get($added));
+            } else {
+                $collection->add($submitted->get($added));
+            }
         }
     }
 

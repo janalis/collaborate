@@ -1355,6 +1355,28 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame([], $collection->toArray());
     }
 
+    public function testAnEntryAddedToAKeyedCollectionKeepsItsKey(): void
+    {
+        $collection = new ArrayCollection(['en' => $this->track(1, 'Hello'), 'n1' => $this->track(2, 'Other')]);
+        $record = (object) ['tracks' => $collection];
+
+        $this->tracks($record)->submit([
+            'tracks' => [
+                'i1' => ['title' => 'Hello'],
+                'i2' => ['title' => 'Other'],
+                'fr' => ['title' => 'Bonjour'],
+                // The record holds another entry under that key, which the page names by its record.
+                'n1' => ['title' => 'Added'],
+            ],
+        ]);
+
+        self::assertSame($collection, $record->tracks);
+        self::assertSame(
+            ['en' => 'Hello', 'n1' => 'Other', 'fr' => 'Bonjour', 0 => 'Added'],
+            $collection->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
     public function testACollectionEditedByReferenceNeedsNoSetter(): void
     {
         $record = new class(new ArrayCollection([$this->track(1, 'First')])) {

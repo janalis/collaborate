@@ -1412,6 +1412,11 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         $this->tracks($record)->submit(['tracks' => $rows]);
         self::assertSame([$twice, $other, $twice], $collection->toArray());
 
+        // The entry before the removed one is unchanged.
+        $kept = new ArrayCollection([$other, $twice, $twice]);
+        $this->tracks((object) ['tracks' => $kept])->submit(['tracks' => ['i2' => $rows['i2']]]);
+        self::assertSame([$other], $kept->toArray());
+
         $this->tracks($record)->submit(['tracks' => ['i2' => $rows['i2']]]);
         self::assertSame([1 => $other], $collection->toArray());
 
@@ -1660,6 +1665,75 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         );
     }
 
+    public function testAViolationOfAnEntryOfACollectionFormIsShownByItsField(): void
+    {
+        $this->validated();
+        $collection = new ArrayCollection([$this->track(1, 'One'), $this->track(2, 'Two')]);
+        $this->page->entity = $collection;
+        // The whole form is a collection, which no record holds.
+        $form = $this->factory->createNamedBuilder('tracks', CollectionType::class, $collection, [
+            'entry_type' => TrackType::class,
+            'constraints' => [new Assert\Valid()],
+        ])->getForm();
+        $form->submit(['i1' => ['title' => 'One'], 'i2' => ['title' => Track::REFUSED]]);
+
+        self::assertSame(['[i2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfAnEntryReadThroughAGetterIsShownByItsField(): void
+    {
+        $this->validated();
+        $record = new class(new ArrayCollection([$this->track(1, 'One'), $this->track(2, 'Two')])) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function read(): Collection
+            {
+                return $this->tracks;
+            }
+        };
+        $form = $this->tracks($record, [
+            'getter' => static fn(object $album): Collection => $record->read(),
+            'setter' => static function (): void {},
+        ]);
+        $form->submit(['tracks' => ['i1' => ['title' => 'One'], 'i2' => ['title' => Track::REFUSED]]]);
+
+        self::assertSame(['[tracks][i2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfAnEntryOfAnArrayIsShownByItsField(): void
+    {
+        $this->validated();
+        $refused = [new Assert\All([new Assert\NotIdenticalTo(Track::REFUSED)])];
+        $record = (object) ['meta' => ['tags' => ['one', 'two'], 'words' => new \ArrayObject(['one', 'two'])]];
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $options = ['entry_type' => TextType::class, 'allow_add' => true];
+        $builder->add(
+            $builder
+                ->create('meta', FormType::class, ['constraints' => [
+                    new Assert\Collection(['tags' => $refused, 'words' => $refused]),
+                ]])
+                ->add('tags', CollectionType::class, $options)
+                // Neither an array nor a Doctrine collection: its entries keep the record's keys.
+                ->add('words', CollectionType::class, $options),
+        );
+        $form = $builder->getForm();
+
+        $form->submit([
+            'meta' => [
+                'tags' => ['p1' => Track::REFUSED, 'p0' => 'one'],
+                'words' => ['one', Track::REFUSED],
+            ],
+        ]);
+
+        self::assertSame(['[meta][tags][p1]', '[meta][words][1]'], self::refused($form));
+    }
+
     public function testAViolationOfAValueIsShownByItsField(): void
     {
         $this->validated();
@@ -1720,7 +1794,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         $album->tracks->add($this->track(1, 'One'));
         $form = $this->tracks($album);
         $this->page->entity = new Album();
-        $form->submit(['tracks' => []]);
+        $form->submit(['tracks' => ['i1' => ['title' => 'One']]]);
         /** @var mixed $mapping */
         $mapping = $form->get('tracks')->getConfig()->getOption('error_mapping');
         self::assertInstanceOf(\ArrayObject::class, $mapping);

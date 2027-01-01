@@ -31,6 +31,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\OptionsResolver\Options;
 use Symfony\Component\OptionsResolver\OptionsResolver;
 use Symfony\Component\PropertyAccess\PropertyAccess;
+use Symfony\Component\PropertyAccess\PropertyPathInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
@@ -51,7 +52,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     /** The bar's, dialogs' and notices' strings, by the key the client reads them under (domain `collaborate`). */
     public const array MESSAGES = FormDraft::MESSAGES;
 
-    /** @var \WeakMap<FormInterface, true> Collections whose data is a plain list, which stores no key. */
+    /** @var \WeakMap<FormInterface, string> Collections whose data is a plain list, which stores no key, with their paths. */
     private \WeakMap $lists;
 
     /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, non-empty-list<array-key>>}> The record's own collections a form edits by reference, with the keys each stable key stands for. */
@@ -158,7 +159,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                     $names[$stable][] = $key;
                 }
                 if (\is_array($data) && array_is_list($data)) {
-                    $this->lists[$form] = true;
+                    $this->lists[$form] = $path;
                 }
                 if ($data instanceof Collection && $form->getConfig()->getByReference()) {
                     $this->collections[$form] = [$data, $names];
@@ -215,7 +216,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
             function (FormEvent $event) use ($context): void {
                 $form = $event->getForm();
                 $record = $context->current();
-                if ($form->isRoot() && null !== $record && $form->getConfig()->getData() === $record['entity']) {
+                if (null !== $record && $form->getConfig()->getData() === $record['entity']) {
                     $this->mapErrors($form);
                 }
             },
@@ -506,19 +507,15 @@ final class CollaborateFormExtension extends AbstractTypeExtension
      */
     private static function stored(FormInterface $form): array
     {
-        $owner = $form->getParent();
-        while (null !== $owner && $owner->getConfig()->getInheritData()) {
-            $owner = $owner->getParent();
-        }
         /** @var mixed $record */
-        $record = $owner?->getData();
+        $record = $form->getParent()?->getData();
+        /** @var PropertyPathInterface $path null for a root form without a name alone, which no record holds */
         $path = $form->getPropertyPath();
         $accessor = PropertyAccess::createPropertyAccessor();
-        $entries = null !== $path
-        && (\is_object($record) || \is_array($record))
-        && $accessor->isReadable($record, $path)
-            ? self::entries($accessor->getValue($record, $path))
-            : null;
+        $entries = null;
+        if ((\is_object($record) || \is_array($record)) && $accessor->isReadable($record, $path)) {
+            $entries = self::entries($accessor->getValue($record, $path));
+        }
         $entries ??= self::entries($form->getData()) ?? [];
 
         return $entries instanceof Collection ? $entries->toArray() : $entries;

@@ -54,6 +54,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   the wrong language. The original keeps the draft it had.
 - Drupal: the pending revision of moderated content is saved from a shared form.
   The save compared the draft with the published revision, and was refused.
+- Drupal: posting a comment no longer answers a 500 to those who may collaborate.
+  Comment forms are not shared, and a form submitted without a draft is not
+  compared with one.
 
 ### Removed
 

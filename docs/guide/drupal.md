@@ -206,6 +206,7 @@ Translation's settings).
 
 ## Limits
 
+- Comment forms are not shared, nor are front-end forms.
 - Inline Entity Form's **complex** widget is not shared: the forms it opens
   over AJAX are the editor's own, and the field holds what the last save
   sent.

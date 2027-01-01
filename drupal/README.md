@@ -84,7 +84,7 @@ what is missing.
   longer finds it: the items' controls are named by their key.
 - A date with a time is not shared with an editor whose time zone is not the
   site's, nor is "Authored on" on a new node's form.
-- The administration only: front-end forms are not shared.
+- The administration only: front-end forms and comments are not shared.
 
 ## Similar modules
 

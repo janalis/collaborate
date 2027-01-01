@@ -154,6 +154,10 @@ final class EntityForms
         if (!\in_array($object->getOperation(), ['default', 'edit', 'add'], true)) {
             return;
         }
+        // A comment is its author's alone, written on the page of what it is about.
+        if ('comment' === $object->getEntity()->getEntityTypeId()) {
+            return;
+        }
         // First of the process callbacks: the items the page submitted under their keys go back to their deltas.
         $form['#process'] ??= [];
         array_unshift($form['#process'], [ItemKeys::class, 'onProcess']);
@@ -256,6 +260,10 @@ final class EntityForms
         $sharing = $this->sharing($state);
         $scope = $state->get('collaborate_scope');
         if (null === $sharing || !\is_array($scope) || $state->getErrors()) {
+            return;
+        }
+        // A plain submission, of a page whose script did not join the draft: there is nothing to compare.
+        if (!$sharing['request']->request->has('_collaborate_grant')) {
             return;
         }
         /** @var Scope $scope */

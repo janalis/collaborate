@@ -835,7 +835,7 @@ final class EntityForms
                 'type' => 'member',
                 'initial' => ['alive' => true, 'order' => \count($keys), 'recordId' => null],
             ];
-            $fields += self::unweighted($this->fields($widget[$delta], false, $fresh), $path, $key);
+            $fields += self::unweighted($this->fields([$widget[$delta]], fresh: $fresh), $path, $key);
         }
         $fields[FieldNames::collection($path)] = ['type' => 'collection', 'initial' => $keys];
         $fields[FieldNames::prototype($path)] = [
@@ -856,12 +856,13 @@ final class EntityForms
         }
         $prefix = $path . '[' . $from . ']';
         $prototype = [];
-        foreach (self::unweighted($this->fields($widget[$source]), $path, (string) $from) as $name => $field) {
+        foreach (self::unweighted($this->fields([$widget[$source]]), $path, (string) $from) as $name => $field) {
             if (!str_starts_with($name, $prefix)) {
                 continue;
             }
             if (null === $empty) {
                 $field['initial'] = match (true) {
+                    FieldNames::isMode($name) => $field['initial'],
                     \is_string($field['initial']) => '',
                     \is_bool($field['initial']) => false,
                     \is_array($field['initial']) => [],

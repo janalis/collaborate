@@ -201,6 +201,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Drupal: a field named in `drafts.sensitive_fields` is out of the draft in a
   paragraph or an entity edited inline too, where its value was shared. So are
   the rows of a list of such a name.
+- Drupal: the formatted texts of a multi-value field are shared as rich text when
+  CKEditor 5 edits them, as a single one is. They were shared as plain text, and
+  the draft stopped as the page opened.
 
 ### Removed
 

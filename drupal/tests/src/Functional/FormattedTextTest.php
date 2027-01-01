@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Drupal\Tests\collaborate\Functional;
 
 use Drupal\collaborate\Storage\Schema;
+use Drupal\Core\Entity\EntityDisplayRepositoryInterface;
 use Drupal\editor\Entity\Editor;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\filter\Entity\FilterFormat;
 use Drupal\node\NodeInterface;
 use Drupal\Tests\BrowserTestBase;
@@ -45,6 +48,45 @@ final class FormattedTextTest extends BrowserTestBase
     {
         self::assertSame('rich', $this->fields($this->article('full'))['body[0][value]']['type'] ?? null);
         self::assertSame('text', $this->fields($this->article('plain'))['body[0][value]']['type'] ?? null);
+    }
+
+    public function testAMultiValueFieldsTextsAreSharedAsTheirFormatsEditorHasThem(): void
+    {
+        FieldStorageConfig::create([
+            'field_name' => 'field_texts',
+            'entity_type' => 'node',
+            'type' => 'text_long',
+            'cardinality' => -1,
+        ])->save();
+        FieldConfig::create(['field_name' => 'field_texts', 'entity_type' => 'node', 'bundle' => 'article'])->save();
+        $displays = \Drupal::service('entity_display.repository');
+        self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $displays);
+        $displays->getFormDisplay('node', 'article')->setComponent('field_texts', ['type' => 'text_textarea'])->save();
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'field_texts' => [
+                ['value' => '<p>Rich</p>', 'format' => 'full'],
+                ['value' => 'Text', 'format' => 'plain'],
+            ],
+        ]);
+
+        $fields = $this->fields($node);
+        self::assertSame('rich', $fields['field_texts[p0][value]']['type'] ?? null);
+        self::assertSame('<p>Rich</p>', $fields['field_texts[p0][value]']['initial'] ?? null);
+        self::assertSame('text', $fields['field_texts[p1][value]']['type'] ?? null);
+        // One a peer adds starts in the default format.
+        self::assertSame('rich', $fields['field_texts[__name__][value]']['type'] ?? null);
+
+        $this->config('collaborate.settings')->set('drafts.rich_text', false)->save();
+        $this->resetAll();
+        // An item added would start in an editor the draft does not follow: the list stays out of it, whole.
+        self::assertSame(
+            [],
+            array_filter(array_keys($this->fields($node)), static fn(int|string $name): bool => str_contains(
+                (string) $name,
+                'field_texts',
+            )),
+        );
     }
 
     public function testWithoutRichTextAFormatEditedWithAnEditorStaysOutOfTheDraft(): void

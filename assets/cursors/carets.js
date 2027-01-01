@@ -232,6 +232,9 @@ function mirrorOf(field, layer, mirrors) {
   return text;
 }
 
+// The blocks of the scripts written from right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko, their presentation forms).
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
 /**
  * The selection's boxes and the caret's in the copy, measured on its text without changing it: the carets of
  * several peers are read from one layout.
@@ -254,15 +257,17 @@ function controlRanges(field, layer, from, to, focus, mirrors) {
   // there in text written from right to left. The browser tells which, unless it has the caret on the line before.
   range.setStart(text, focus);
   range.setEnd(text, focus + 1);
+  const next = range.getBoundingClientRect();
   /** @type {{ left: number, top: number, height: number }} */
-  let bar = range.getBoundingClientRect();
+  let bar = next;
   range.collapse(true);
   // Told by their middles: the boxes of two lines overlap where the lines are closer than their text is high.
   const middle = bar.top + bar.height / 2;
   const own = [...range.getClientRects()].find(
     (rect) => Math.abs(rect.top + rect.height / 2 - middle) < bar.height / 2
   );
-  if (own) bar = { left: own.left, top: bar.top, height: bar.height };
+  if (own || RIGHT_TO_LEFT.test(text.data[focus]))
+    bar = { left: own ? own.left : next.right, top: next.top, height: next.height };
   if (!bar.height) {
     // An engine may give a lone line break no box: a zero-width marker at the caret has one. The copy's text is
     // put back whole for the other carets of the frame.

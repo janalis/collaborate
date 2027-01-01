@@ -209,10 +209,13 @@ describe('resolveCaret', () => {
       return own;
     };
     expect(resolveCaret(caret, layer).bar).toEqual({ x: 42, y: 25, height: 16 });
-    // One the browser has at the end of the line above, or has nowhere: the start of the next character. The boxes
-    // of lines closer than their text is high overlap.
+    // One the browser has at the end of the line above, or has nowhere: the edge the next character starts at. The
+    // boxes of lines closer than their text is high overlap.
     for (own of [[box(200, 9, 0, 16)], [box(200, 41, 0, 16)], [box(200, 12, 0, 16)], [box(200, 38, 0, 16)], []])
-      expect(resolveCaret(caret, layer).bar).toEqual({ x: 30, y: 25, height: 16 });
+      for (const [value, x] of Object.entries({ word: 30, שלום: 42, سلام: 42 })) {
+        textarea.value = value;
+        expect(resolveCaret(caret, layer).bar).toEqual({ x, y: 25, height: 16 });
+      }
   });
 
   test('measures a marker where the character after the caret has no box, and puts the copy back', () => {

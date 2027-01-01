@@ -139,6 +139,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   further.
 - A caret at the start of a wrapped line shows there where the lines are closer than their
   text is high. It showed at the end of the line, or not at all.
+- In Firefox, a caret at the start of a wrapped right-to-left line shows at the line's right
+  edge, not one character to the left.
 
 ### Removed
 

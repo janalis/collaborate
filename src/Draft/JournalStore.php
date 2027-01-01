@@ -48,10 +48,16 @@ final class JournalStore
         return $this->dialect ??= JournalDialect::for($this->connection);
     }
 
-    /** A timestamp as the draft rows store it. */
+    /** A timestamp as the draft rows store it: UTC, whatever time zone the process is in (Drupal sets each user's). */
     public static function now(string $modifier = 'now'): string
     {
-        return new \DateTimeImmutable($modifier)->format('Y-m-d H:i:s.u');
+        return self::timestamp(new \DateTimeImmutable($modifier));
+    }
+
+    /** A moment as the draft rows store it. */
+    public static function timestamp(\DateTimeImmutable $moment): string
+    {
+        return $moment->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
     }
 
     /** Creates the draft's row unless it exists. */

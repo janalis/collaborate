@@ -14,6 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   with a 400 however large the count: the largest integers answered a 500.
 - Lists refresh for the changes of every entity manager: a worker read the
   associations of the first one to flush, and missed the others' lists.
+- Drafts are dated in UTC instead of the process's time zone, which Drupal sets to
+  each user's: a colleague in another zone could find a draft written a moment ago
+  idle, and compact it under the page still editing it. A draft's date is in the
+  old zone until its next write.
 
 ## [0.7.4] - 2026-12-22
 

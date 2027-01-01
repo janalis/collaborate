@@ -706,8 +706,8 @@ class DraftJournal implements ResetInterface
      */
     public function purge(\DateTimeImmutable $now): int
     {
-        $clean = $now->modify('-' . $this->cleanDays . ' days')->format('Y-m-d H:i:s.u');
-        $unsaved = $now->modify('-' . $this->unsavedDays . ' days')->format('Y-m-d H:i:s.u');
+        $clean = JournalStore::timestamp($now->modify('-' . $this->cleanDays . ' days'));
+        $unsaved = JournalStore::timestamp($now->modify('-' . $this->unsavedDays . ' days'));
         $purged = 0;
         foreach ($this->store->stale($clean, $unsaved) as $id) {
             try {

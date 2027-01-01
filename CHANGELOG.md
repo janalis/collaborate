@@ -93,6 +93,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   hub dropped every event.
 - The guide and nginx's example write `socket_mode` as `0o660`: YAML reads `0660`
   as a string, which the configuration refuses.
+- The Traefik example names its network `web`, as the hub's label does.
 
 ### Removed
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Tests\Integration;
 
+use Doctrine\DBAL\DriverManager;
 use Janalis\Collaborate\Bridge\Bridge;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Controller\PushController;
@@ -74,6 +75,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\EventListener\StopWorkerOnMessageLimitListener;
 use Symfony\Component\Messenger\MessageBusInterface;
@@ -300,6 +302,33 @@ final class NotificationsMessengerTest extends NotificationsTestCase
         );
         // The browser stays subscribed: the refusal is the push's.
         self::assertCount(1, $this->em()->getRepository(PushSubscription::class)->findAll());
+    }
+
+    public function testAPushIsSentOnceItsNotificationIsCommitted(): void
+    {
+        $this->signIn('alice');
+        $this->subscribe($this->pushToken($this->open('/admin/library/music')));
+        $dispatcher = static::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        // Another worker, on a connection of its own, may take the push as soon as it is sent.
+        $worker = DriverManager::getConnection($this->em()->getConnection()->getParams());
+        $found = [];
+        $dispatcher->addListener(SendMessageToTransportsEvent::class, static function (SendMessageToTransportsEvent $event) use (
+            $worker,
+            &$found,
+        ): void {
+            $push = $event->getEnvelope()->getMessage();
+            if ($push instanceof SendWebPush) {
+                $found[] = (int) $worker->fetchOne('SELECT COUNT(*) FROM collaborate_notification WHERE id = ?', [
+                    $push->notification,
+                ]);
+            }
+        });
+        $this->share(self::ALICE);
+        $this->consume();
+        $worker->close();
+
+        self::assertSame([1], $found);
     }
 
     /** @return list<Envelope> the push messages sent to the transport so far */

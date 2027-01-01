@@ -12,6 +12,7 @@ use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DispatchAfterCurrentBusStamp;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -61,7 +62,9 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         \assert(null !== $id, 'A notification is pushed once it is saved.');
         foreach ($this->subscriptions->of($notification->recipient) as $subscription) {
             \assert(null !== $subscription->id);
-            $this->bus->dispatch(new SendWebPush($subscription->id, $id));
+            // From a handler, once it is done: in the transaction of a bus that opens one (`doctrine_transaction`),
+            // another worker would take the message before the notification is there to push.
+            $this->bus->dispatch(new SendWebPush($subscription->id, $id), [new DispatchAfterCurrentBusStamp()]);
         }
     }
 

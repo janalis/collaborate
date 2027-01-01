@@ -102,6 +102,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   One refused for good (`PushResult::Refused`, new: a 400, 403 or 413, unusable
   keys) is not retried. A `PushSenderInterface` of your own that answers `Failed`
   for such a refusal is retried too: answer `Refused`.
+- Through a bus with the `doctrine_transaction` middleware, a push is sent to its
+  transport once its notification is committed: another worker could take it
+  before, find no notification and drop it.
 
 ### Removed
 

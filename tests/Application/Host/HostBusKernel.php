@@ -29,6 +29,8 @@ final class HostBusKernel extends HostKernel
         parent::configureApp($container, $services);
         $container->extension('framework', [
             'messenger' => [
+                // A handler's writes are committed once it returns, as Symfony's Doctrine bridge suggests.
+                'buses' => ['messenger.bus.default' => ['middleware' => ['doctrine_transaction']]],
                 'transports' => [self::TRANSPORT => 'in-memory://'],
                 'routing' => [SendNotification::class => self::TRANSPORT, SendWebPush::class => self::TRANSPORT],
             ],

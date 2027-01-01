@@ -61,6 +61,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   compared the draft with a bare new link, of the Tools menu, and was refused.
 - Drupal: "Save and go to list" (terms) and "Save and configure" (blocks)
   complete the draft as Save does, instead of leaving its changes unsaved.
+- Drupal: the module's connection takes the PDO options of settings.php, as
+  Drupal's own does: a database that requires TLS refused it.
 
 ### Removed
 

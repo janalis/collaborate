@@ -40,6 +40,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   at one moment: the reply could hold edits newer than the revision it named, and
   the page applied them twice.
 
+### Removed
+
+- The `$ownerMappers` argument of `CollaborateFormExtension`, which the EasyAdmin
+  bridge alone set: the form's own data mapper tells what it did. An application
+  whose service definition names the argument drops it.
+
 ## [0.7.4] - 2026-12-22
 
 ### Changed

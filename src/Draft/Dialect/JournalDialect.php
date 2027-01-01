@@ -44,6 +44,15 @@ abstract class JournalDialect
      */
     abstract public function writeFields(int $rows): string;
 
+    /** Writes one source field's index whole, replacing the one that exists: draft_id, field, state. */
+    abstract public function writeSourceIndex(): string;
+
+    /** The statement that starts a transaction that reads before it writes, where it has to start as a writer. */
+    public function beginWriting(): ?string
+    {
+        return null;
+    }
+
     /** What a read of a draft's row ends with to hold it until its transaction ends. */
     abstract public function forUpdate(): string;
 

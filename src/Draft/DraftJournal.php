@@ -756,7 +756,7 @@ class DraftJournal implements ResetInterface
     {
         $this->lock($id, min($this->lockSeconds, $this->writerLockSeconds));
         try {
-            return $this->store->db()->transactional($work);
+            return $this->store->writing($work);
         } finally {
             $this->unlock($id);
         }
@@ -772,7 +772,7 @@ class DraftJournal implements ResetInterface
      */
     private function guarded(string $id, \Closure $work): mixed
     {
-        return $this->locks->holds($id) ? $this->store->db()->transactional($work) : $this->exclusive($id, $work);
+        return $this->locks->holds($id) ? $this->store->writing($work) : $this->exclusive($id, $work);
     }
 
     /** A field no edit has reached yet: its record value, saved.

@@ -32,6 +32,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A draft's first page dates the record by when it read it, not by when it joined:
   an outside write between the two was no conflict for the page that read it, and
   a headless session's save could overwrite it.
+- The first edits of two drafts' source fields no longer deadlock on MariaDB and
+  MySQL.
+- On SQLite, a draft's write no longer fails with "database is locked" when the
+  application writes between the journal's first read and its write: it waits.
 
 ## [0.7.4] - 2026-12-22
 

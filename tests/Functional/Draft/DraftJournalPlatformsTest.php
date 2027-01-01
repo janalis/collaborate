@@ -7,6 +7,7 @@ namespace Janalis\Collaborate\Tests\Functional\Draft;
 use Doctrine\Common\EventManager;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\DBAL\Tools\DsnParser;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\Events;
@@ -20,6 +21,7 @@ use Janalis\Collaborate\Draft\Dialect\SqliteDialect;
 use Janalis\Collaborate\Draft\DraftBusyException;
 use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Draft\DraftLocks;
+use Janalis\Collaborate\Draft\DraftSource;
 use Janalis\Collaborate\Draft\DraftText;
 use Janalis\Collaborate\Draft\DraftTooLargeException;
 use Janalis\Collaborate\Draft\DraftValues;
@@ -31,9 +33,11 @@ use Janalis\Collaborate\Draft\FieldNames;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\SourceHistory;
 use Janalis\Collaborate\Entity\Draft;
+use Janalis\Collaborate\Tests\Fixtures\Draft\InterleavingConnection;
 use Janalis\Collaborate\Tests\Fixtures\Draft\JsonAssertions;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -50,6 +54,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 #[CoversClass(PostgreSqlDialect::class)]
 #[CoversClass(SqliteDialect::class)]
 #[CoversClass(PortableSchema::class)]
+#[UsesClass(DraftSource::class)]
 #[UsesClass(DraftText::class)]
 #[UsesClass(DraftValues::class)]
 #[UsesClass(EventValidator::class)]
@@ -181,6 +186,106 @@ final class DraftJournalPlatformsTest extends TestCase
         $first->lock('record', 0);
         $first->unlock('record');
         self::assertTrue(true);
+    }
+
+    /** @return array<string, mixed> a first edit of a source field */
+    private static function sourceEdit(): array
+    {
+        $id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+
+        return [
+            'id' => $id,
+            'generation' => 1,
+            'seen' => 0,
+            'field' => 'source',
+            'kind' => 'operations',
+            'version' => 0,
+            'operations' => [[
+                '__className' => 'SourceTransaction',
+                'id' => $id,
+                'clock' => 1,
+                'baseVersion' => 0,
+                'inserts' => [['id' => $id . ':0', 'after' => ['run' => 'initial', 'offset' => 0], 'text' => 'b']],
+                'deletes' => [],
+            ]],
+        ];
+    }
+
+    /** On SQLite a second writer waits for the first whatever it writes. */
+    #[TestWith(['mysql'])]
+    #[TestWith(['pgsql'])]
+    public function testTheFirstEditsOfTwoDraftsDoNotWaitForEachOther(string $platform): void
+    {
+        $this->database($platform);
+        $fields = ['source' => ['type' => 'source', 'initial' => 'a']];
+        $slow = $this->connect($platform);
+        $peer = new DraftJournal($slow, firstGeneration: 1);
+        $peer->join('b', $fields);
+        $db = $this->connect($platform);
+        $db->executeStatement(
+            'mysql' === $platform ? 'SET SESSION innodb_lock_wait_timeout = 1' : "SET lock_timeout = '1s'",
+        );
+        $journal = new DraftJournal($db, firstGeneration: 1);
+        $journal->join('a', $fields);
+
+        // Another draft's first edit is not committed yet.
+        $slow->beginTransaction();
+        $peer->append('b', $fields, self::sourceEdit(), 2, 'Bob');
+        try {
+            self::assertSame(1, $journal->append('a', $fields, self::sourceEdit(), 1, 'Alice')['revision']);
+        } finally {
+            $slow->rollBack();
+        }
+    }
+
+    public function testAnSqliteWriterDoesNotLoseToAWriteAfterItsFirstRead(): void
+    {
+        $this->database('sqlite');
+        $peer = $this->connect('sqlite');
+        // Readers and a writer go on together only in this mode.
+        self::assertSame('wal', $peer->fetchOne('PRAGMA journal_mode = WAL'));
+        $peer->executeStatement('CREATE TABLE other (value INTEGER)');
+        $peer->executeStatement('PRAGMA busy_timeout = 50');
+        $db = DriverManager::getConnection([
+            'driver' => 'pdo_sqlite',
+            'path' => (string) $this->file,
+            'wrapperClass' => InterleavingConnection::class,
+        ]);
+        \assert($db instanceof InterleavingConnection);
+        $this->connections[] = $db;
+        $journal = new DraftJournal($db, firstGeneration: 1);
+        $journal->join('record', self::FIELDS);
+        $refused = null;
+        // The application writes something else once the journal has read its draft.
+        $db->pattern = 'FROM collaborate_draft_field';
+        $db->before = static function () use ($peer, &$refused): void {
+            try {
+                $peer->executeStatement('INSERT INTO other (value) VALUES (1)');
+                $refused = false;
+            } catch (LockWaitTimeoutException) {
+                $refused = true;
+            }
+        };
+
+        $accepted = $journal->append(
+            'record',
+            self::FIELDS,
+            [
+                'id' => '12345678-1234-1234-1234-123456789abc',
+                'generation' => 1,
+                'seen' => 0,
+                'field' => 'choice',
+                'kind' => 'value',
+                'version' => 0,
+                'value' => 'b',
+            ],
+            1,
+            'Alice',
+        );
+
+        self::assertSame(1, $accepted['revision']);
+        // The journal held the database from its first statement: the other write waits for it, or retries.
+        self::assertTrue($refused);
     }
 
     /** A save the draft moved on from is a conflict, on every platform. */

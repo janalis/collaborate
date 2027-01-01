@@ -48,6 +48,26 @@ final class JournalStore
         return $this->dialect ??= JournalDialect::for($this->connection);
     }
 
+    /**
+     * Runs work that reads the draft and writes it in one transaction.
+     *
+     * @template T
+     * @param \Closure(Connection): T $work
+     *
+     * @return T
+     */
+    public function writing(\Closure $work): mixed
+    {
+        return $this->db()->transactional(function (Connection $db) use ($work): mixed {
+            $begin = $this->dialect()->beginWriting();
+            if (null !== $begin) {
+                $db->executeStatement($begin);
+            }
+
+            return $work($db);
+        });
+    }
+
     /** A timestamp as the draft rows store it: UTC, whatever time zone the process is in (Drupal sets each user's). */
     public static function now(string $modifier = 'now'): string
     {
@@ -301,12 +321,7 @@ final class JournalStore
     /** @param Checkpoint $checkpoint */
     public function writeSourceIndex(string $id, string $field, array $checkpoint): void
     {
-        $this->db()->delete('collaborate_draft_source_index', ['draft_id' => $id, 'field' => $field]);
-        $this->db()->insert('collaborate_draft_source_index', [
-            'draft_id' => $id,
-            'field' => $field,
-            'state' => self::encode($checkpoint),
-        ]);
+        $this->db()->executeStatement($this->dialect()->writeSourceIndex(), [$id, $field, self::encode($checkpoint)]);
     }
 
     /** @return list<string> the fields the journal holds batches of */

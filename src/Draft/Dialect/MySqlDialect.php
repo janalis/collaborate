@@ -21,6 +21,13 @@ final class MySqlDialect extends JournalDialect
         return 'REPLACE INTO collaborate_draft_field (draft_id, name, type, state) VALUES ' . self::values($rows);
     }
 
+    public function writeSourceIndex(): string
+    {
+        // One statement: a DELETE that finds no row locks the gap it would be in, and two drafts' first edits, each
+        // holding that gap, deadlock on their INSERTs.
+        return 'REPLACE INTO collaborate_draft_source_index (draft_id, field, state) VALUES (?, ?, ?)';
+    }
+
     public function forUpdate(): string
     {
         return ' FOR UPDATE';

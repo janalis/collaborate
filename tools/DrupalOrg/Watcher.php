@@ -122,60 +122,80 @@ final class Watcher
 
             return;
         }
+        // One that cannot be mirrored (a fork deleted or private) does not hold up the others; the run still fails.
+        $failures = [];
         foreach ($requests as $request) {
-            $name = 'drupalorg/mr-' . $request['iid'];
-            $marker = \sprintf(self::MR, $request['iid'], $request['sha']);
-            $pull = $github->pullOf($name);
-            // The marker the watcher wrote last, at the end of the body: a description cannot stand for it.
-            if (null !== $pull && str_ends_with(rtrim($pull['body']), $marker)) {
-                continue;
+            try {
+                $this->mirror($drupal, $github, $request, $branch, $remote);
+            } catch (\RuntimeException $error) {
+                $failures[] = '!' . $request['iid'] . ': ' . $error->getMessage();
+                $this->say('Could not mirror !' . $request['iid'] . '.');
             }
-            if (!$this->replay($drupal, $request, $name, $remote, $branch)) {
-                $conflict = '<!-- github-mirror-conflict: ' . $request['sha'] . ' -->';
-                if ($drupal->writable() && !$drupal->noted($request['iid'], $conflict)) {
-                    $this->write('comment on !'
-                    . $request['iid']
-                    . ': its commits do not apply', static fn() => $drupal->comment(
-                        $request['iid'],
-                        "Its commits do not apply on GitHub's `main`: please rebase this merge request on `{$branch}`.\n\n{$conflict}",
-                    ));
-                }
-                continue;
-            }
-            $title = '[drupal.org !' . $request['iid'] . '] ' . $request['title'];
-            $body = \sprintf(
-                "Mirrored from drupal.org merge request [!%d](%s) by **%s** ([drupal.org profile](%s/u/%s)), its commits replayed under `drupal/` with their authors.\n\n%s\n\n---\n\nReview happens here. Once merged, the change reaches drupal.org's `%s` through the split, and the merge request is closed with a link back.\n\n%s\n",
-                $request['iid'],
-                $request['url'],
-                $request['author'],
-                DrupalOrg::SITE,
-                rawurlencode($request['author']),
-                '' === trim($request['description']) ? '_No description._' : self::inert(trim($request['description'])),
-                $branch,
-                $marker,
-            );
-            if (null === $pull) {
-                $url = '';
-                $this->write('open a pull request for !' . $request['iid'], static function () use (
-                    $github,
-                    $name,
-                    $title,
-                    $body,
-                    &$url,
-                ): void {
-                    $url = $github->openPull($name, $title, $body);
-                });
-            } else {
-                $url = $pull['url'];
-                $this->write('update ' . $url, static fn() => $github->editPull($pull['number'], $title, $body));
-            }
-            if ($drupal->writable() && !$drupal->noted($request['iid'], self::MIRRORED)) {
-                $this->write('tell !' . $request['iid'] . ' where it is reviewed', static fn() => $drupal->comment(
+        }
+        if ([] !== $failures) {
+            throw new \RuntimeException(implode("\n", $failures));
+        }
+    }
+
+    /**
+     * Opens or updates the pull request of a merge request, unless it is current.
+     *
+     * @param MergeRequest $request
+     */
+    private function mirror(DrupalOrg $drupal, GitHub $github, array $request, string $branch, string $remote): void
+    {
+        $name = 'drupalorg/mr-' . $request['iid'];
+        $marker = \sprintf(self::MR, $request['iid'], $request['sha']);
+        $pull = $github->pullOf($name);
+        // The marker the watcher wrote last, at the end of the body: a description cannot stand for it.
+        if (null !== $pull && str_ends_with(rtrim($pull['body']), $marker)) {
+            return;
+        }
+        if (!$this->replay($drupal, $request, $name, $remote, $branch)) {
+            $conflict = '<!-- github-mirror-conflict: ' . $request['sha'] . ' -->';
+            if ($drupal->writable() && !$drupal->noted($request['iid'], $conflict)) {
+                $this->write('comment on !'
+                . $request['iid']
+                . ': its commits do not apply', static fn() => $drupal->comment(
                     $request['iid'],
-                    "Mirrored to {$url}: this project is developed on GitHub, and reviewed there. New commits here update it.\n\n"
-                    . self::MIRRORED,
+                    "Its commits do not apply on GitHub's `main`: please rebase this merge request on `{$branch}`.\n\n{$conflict}",
                 ));
             }
+            return;
+        }
+        $title = '[drupal.org !' . $request['iid'] . '] ' . $request['title'];
+        $body = \sprintf(
+            "Mirrored from drupal.org merge request [!%d](%s) by **%s** ([drupal.org profile](%s/u/%s)), its commits replayed under `drupal/` with their authors.\n\n%s\n\n---\n\nReview happens here. Once merged, the change reaches drupal.org's `%s` through the split, and the merge request is closed with a link back.\n\n%s\n",
+            $request['iid'],
+            $request['url'],
+            $request['author'],
+            DrupalOrg::SITE,
+            rawurlencode($request['author']),
+            '' === trim($request['description']) ? '_No description._' : self::inert(trim($request['description'])),
+            $branch,
+            $marker,
+        );
+        if (null === $pull) {
+            $url = '';
+            $this->write('open a pull request for !' . $request['iid'], static function () use (
+                $github,
+                $name,
+                $title,
+                $body,
+                &$url,
+            ): void {
+                $url = $github->openPull($name, $title, $body);
+            });
+        } else {
+            $url = $pull['url'];
+            $this->write('update ' . $url, static fn() => $github->editPull($pull['number'], $title, $body));
+        }
+        if ($drupal->writable() && !$drupal->noted($request['iid'], self::MIRRORED)) {
+            $this->write('tell !' . $request['iid'] . ' where it is reviewed', static fn() => $drupal->comment(
+                $request['iid'],
+                "Mirrored to {$url}: this project is developed on GitHub, and reviewed there. New commits here update it.\n\n"
+                . self::MIRRORED,
+            ));
         }
     }
 

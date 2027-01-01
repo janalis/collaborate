@@ -46,11 +46,14 @@ jobs:
           php-version: '8.5'
           extensions: curl, mbstring
           coverage: none
+      # Each step runs whether or not the one before failed: one merge request that cannot be mirrored holds up nothing.
       - name: Merge requests
         run: php tools/drupalorg.php mrs ${DRY_RUN:+"$DRY_RUN"}
       - name: Issues
+        if: ${{ !cancelled() }}
         run: php tools/drupalorg.php issues ${DRY_RUN:+"$DRY_RUN"}
       - name: Release checklists
+        if: ${{ !cancelled() }}
         run: php tools/drupalorg.php releases ${DRY_RUN:+"$DRY_RUN"}
 
   closed:

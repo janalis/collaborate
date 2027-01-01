@@ -79,7 +79,7 @@ minutes:
 
 | Command | What it does |
 |---|---|
-| `mrs` | Each open merge request targeting `0.x` becomes a pull request, `drupalorg/mr-<iid>`: its commits are replayed onto `main` under `drupal/` (`git format-patch`, `git am -3 --directory=drupal`), with their authors, titled `[drupal.org !<iid>] …` and labelled `drupal.org`. The merge request is told where its review happens; new commits update the pull request. Commits that do not apply get the merge request asked, once, to rebase. |
+| `mrs` | Each open merge request targeting `0.x` becomes a pull request, `drupalorg/mr-<iid>`: its commits are replayed onto `main` under `drupal/` (`git format-patch`, `git am -3 --directory=drupal`), with their authors, titled `[drupal.org !<iid>] …` and labelled `drupal.org`. The merge request is told where its review happens; new commits update the pull request. Commits that do not apply get the merge request asked, once, to rebase. One that cannot be fetched (its fork deleted or private) fails the run, once the others are mirrored. |
 | `issues` | Each new issue of the project becomes an issue, `[drupal.org #<nid>] …`, linking back. drupal.org has no write API: its status is not synced. |
 | `releases` | Closes the release issues drupal.org lists the release of. |
 | `closed <pr>` | Run when a mirrored pull request closes: its merge request is told (merged, or closed) and closed, and the branch deleted. |

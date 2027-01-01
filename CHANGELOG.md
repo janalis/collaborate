@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   draft's text, and a false conflict.
 - A plain-text removal that counts more characters than the text holds is refused
   with a 400 however large the count: the largest integers answered a 500.
+- Lists refresh for the changes of every entity manager: a worker read the
+  associations of the first one to flush, and missed the others' lists.
 
 ## [0.7.4] - 2026-12-22
 

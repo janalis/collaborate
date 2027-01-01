@@ -254,6 +254,25 @@ final class ChangeCollectorMetadataTest extends TestCase
         return $collection;
     }
 
+    public function testEveryManagerAnswersForItsOwnMapping(): void
+    {
+        $configuration = ORMSetup::createAttributeMetadataConfig([\dirname(__DIR__, 2) . '/Fixtures/Doctrine'], true);
+        $configuration->enableNativeLazyObjects(true);
+        $other = new EntityManager(DriverManager::getConnection([
+            'driver' => 'pdo_sqlite',
+            'memory' => true,
+        ]), $configuration);
+        $other->getUnitOfWork()->scheduleForInsert(new Folder());
+        [$collector, $request] = $this->collector(['enabled' => true, 'association_depth' => 1]);
+
+        // A worker's first flush is the other manager's, which does not map the articles' join entity.
+        $collector->onFlush(new OnFlushEventArgs($other));
+        self::assertNotContains(Tagging::class, self::data($request));
+        $collector->onFlush($this->event(updates: [new Tag()]));
+
+        self::assertContains(Tagging::class, self::data($request));
+    }
+
     public function testATagChangeReachesTheArticlesListingItButNotUnrelatedLists(): void
     {
         $affected = $this->affected([new Tag()]);

@@ -164,17 +164,30 @@ final class EntityForms
         $form['#after_build'][] = [self::class, 'onAfterBuild'];
         // First of the validators: a draft that changed meanwhile sends the editor back before the others run.
         array_unshift($form['#validate'], [self::class, 'onValidate']);
-        foreach (['submit', 'publish', 'unpublish'] as $action) {
-            if (!isset($form['actions'][$action]['#submit'])) {
-                continue;
-            }
-
-            $form['actions'][$action]['#submit'][] = [self::class, 'onSubmit'];
+        if (\is_array($form['actions'] ?? null)) {
+            $form['actions'] = self::completing($form['actions']);
         }
         // The bar's Save stands for the form's own, not for the first button of the form (an image's Upload).
         if (isset($form['actions']['submit'])) {
             $form['actions']['submit']['#attributes']['data-collaborate-submitter'] = '';
         }
+    }
+
+    /**
+     * The form's actions, every one that saves completing the draft: a term's "Save and go to list" and a block's
+     * "Save and configure" too.
+     */
+    private static function completing(array $actions): array
+    {
+        foreach (self::elements($actions) as $name => $action) {
+            $submit = \is_array($action['#submit'] ?? null) ? $action['#submit'] : [];
+            $known = [] !== $submit && \in_array($name, ['submit', 'publish', 'unpublish'], true);
+            if ($known || \in_array('::save', $submit, true)) {
+                $actions[$name] = ['#submit' => [...$submit, [self::class, 'onSubmit']]] + $action;
+            }
+        }
+
+        return $actions;
     }
 
     /**

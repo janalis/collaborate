@@ -59,6 +59,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   compared with one.
 - Drupal: a menu link is added to the menu its form was opened for. Its save
   compared the draft with a bare new link, of the Tools menu, and was refused.
+- Drupal: "Save and go to list" (terms) and "Save and configure" (blocks)
+  complete the draft as Save does, instead of leaving its changes unsaved.
 
 ### Removed
 

@@ -118,6 +118,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   that comes before it in the page.
 - A pointer on a radio button, or on any control whose siblings share its `name`, no
   longer shows on the first of them.
+- A name or a topic label holding `$&` or `$$` is written as it is in the sentences of
+  the presence and of the notification topics.
 
 ### Removed
 

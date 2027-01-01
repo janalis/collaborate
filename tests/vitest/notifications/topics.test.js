@@ -95,6 +95,16 @@ test('lets the latest change of a switch tell, and says nothing without sentence
   expect(status().textContent).toBe('');
 });
 
+test('says the label of a topic as it is written', async () => {
+  const root = render({ status: SENTENCES });
+  root.querySelector('.collaborate-notification-topic__label').textContent = 'Cash $& $$';
+  initTopics(root, { fetcher: vi.fn(async () => Response.json({})) });
+  const input = root.querySelector('input[role="switch"]');
+  input.checked = !input.checked;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.waitFor(() => expect(status().textContent).toContain('Cash $& $$'));
+});
+
 test('works without a status nor a token', async () => {
   const root = render();
   status().remove();

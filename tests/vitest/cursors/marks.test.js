@@ -51,6 +51,11 @@ afterEach(() => {
 test('a sentence has its placeholders filled', () => {
   expect(format('%name% is %place%', { name: 'Ana', place: 'here' })).toBe('Ana is here');
   expect(format(undefined, { name: 'Ana' })).toBe('');
+  expect(format('%name% has %what%', { name: 'Ana' })).toBe('Ana has %what%');
+  // A name is written as it is, whatever a replacement would read in it.
+  expect(format('%name% is %place%, 100%', { name: "A$$AP $& %place% $'", place: 'here' })).toBe(
+    "A$$AP $& %place% $' is here, 100%"
+  );
 });
 
 test('the records peers are on are marked with their initials, in their colours, a row at the end of its cell', () => {

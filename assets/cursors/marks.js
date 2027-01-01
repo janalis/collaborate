@@ -12,13 +12,13 @@ import { initialOf } from './presence.js';
 export const MARKED = 3;
 
 /**
- * Fills the placeholders of a sentence: `%name%` and the like.
+ * Fills the placeholders of a sentence, `%name%` and the like, each value written as it is.
  *
  * @param {string | undefined} message
  * @param {Record<string, string>} parameters
  */
 export function format(message, parameters) {
-  return Object.entries(parameters).reduce((text, [name, value]) => text.replaceAll(`%${name}%`, value), message ?? '');
+  return (message ?? '').replace(/%(\w+)%/g, (placeholder, name) => parameters[name] ?? placeholder);
 }
 
 /**

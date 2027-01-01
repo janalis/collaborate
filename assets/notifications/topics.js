@@ -30,7 +30,7 @@ export function initTopics(root, { fetcher = backgroundFetch } = {}) {
     if (!status) return;
     const sentence = status.dataset[key];
     const label = input.closest('label')?.querySelector('.collaborate-notification-topic__label')?.textContent.trim();
-    status.textContent = sentence ? sentence.replace('%topic%', label ?? input.name) : '';
+    status.textContent = sentence ? sentence.replace('%topic%', () => label ?? input.name) : '';
   }
 
   /** @param {HTMLInputElement} input */

@@ -13,6 +13,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\DispatchAfterCurrentBusStamp;
+use Symfony\Component\Messenger\Stamp\HandlerArgumentsStamp;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -64,7 +65,12 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
             \assert(null !== $subscription->id);
             // From a handler, once it is done: in the transaction of a bus that opens one (`doctrine_transaction`),
             // another worker would take the message before the notification is there to push.
-            $this->bus->dispatch(new SendWebPush($subscription->id, $id), [new DispatchAfterCurrentBusStamp()]);
+            // Handled right here unless it is routed: a transport carries no handler argument, so only a push Messenger
+            // can retry fails its message.
+            $this->bus->dispatch(new SendWebPush($subscription->id, $id), [
+                new DispatchAfterCurrentBusStamp(),
+                new HandlerArgumentsStamp([true]),
+            ]);
         }
     }
 

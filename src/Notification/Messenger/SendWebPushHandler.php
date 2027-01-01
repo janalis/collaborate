@@ -10,7 +10,8 @@ use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 
 /**
  * Sends the push a {@see SendWebPush} asks for, unless the browser or the notification is gone. One the push service
- * could not take fails the message, which Messenger retries; one it refuses fails it for good.
+ * could not take fails the message, which Messenger retries; one it refuses fails it for good. Handled where it was
+ * dispatched, it fails nothing: the error would reach who notifies, and no transport would retry it.
  */
 final readonly class SendWebPushHandler
 {
@@ -18,9 +19,14 @@ final readonly class SendWebPushHandler
         private PushDispatcher $pushes,
     ) {}
 
-    public function __invoke(SendWebPush $message): void
+    /** @param bool $inline whether the message is handled where it was dispatched, no transport in between */
+    public function __invoke(SendWebPush $message, bool $inline = false): void
     {
-        match ($this->pushes->sendById($message->subscription, $message->notification)) {
+        $result = $this->pushes->sendById($message->subscription, $message->notification);
+        if ($inline) {
+            return;
+        }
+        match ($result) {
             PushResult::Failed => throw new \RuntimeException('The push service did not take the push.'),
             PushResult::Refused => throw new UnrecoverableMessageHandlingException(
                 'The push service refuses the push.',

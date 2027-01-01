@@ -11,7 +11,7 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ServicesConfigurat
 
 /**
  * The library whose notifications go through Messenger: notify() dispatches, a worker writes, and each push is
- * a message of its own, on an in-memory transport the tests consume.
+ * a message of its own, on an in-memory transport the tests consume, which encodes its messages as a real one does.
  */
 final class HostBusKernel extends HostKernel
 {
@@ -31,7 +31,7 @@ final class HostBusKernel extends HostKernel
             'messenger' => [
                 // A handler's writes are committed once it returns, as Symfony's Doctrine bridge suggests.
                 'buses' => ['messenger.bus.default' => ['middleware' => ['doctrine_transaction']]],
-                'transports' => [self::TRANSPORT => 'in-memory://'],
+                'transports' => [self::TRANSPORT => 'in-memory://?serialize=true'],
                 'routing' => [SendNotification::class => self::TRANSPORT, SendWebPush::class => self::TRANSPORT],
             ],
         ]);

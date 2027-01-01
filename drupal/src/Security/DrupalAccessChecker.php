@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\collaborate\Security;
 
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\TypedData\TranslatableInterface;
 use Janalis\Collaborate\Access\RecordDraftAccessCheckerInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
@@ -13,7 +14,8 @@ use Symfony\Component\Security\Core\User\UserInterface;
  * record the entity's create access to its bundle. An edit form is rendered only to an account its entity's update
  * access admits; every draft request checks that update access again on the record its grant signs, so a headless
  * session ({@see \Janalis\Collaborate\Draft\HeadlessDraft}) may share one too. The draft's class is
- * `<entity type>:<bundle>` ({@see \Drupal\collaborate\Bridge\EntityForms}).
+ * `<entity type>:<bundle>`, or `<entity type>:<bundle>:<langcode>` for a translation
+ * ({@see \Drupal\collaborate\Bridge\EntityForms::draftClass()}).
  */
 final readonly class DrupalAccessChecker implements RecordDraftAccessCheckerInterface
 {
@@ -28,7 +30,7 @@ final readonly class DrupalAccessChecker implements RecordDraftAccessCheckerInte
         if (!$user instanceof DrupalUser || !$user->account->hasPermission($this->role)) {
             return false;
         }
-        [$type, $bundle] = explode(':', $entityClass, 2) + [1 => null];
+        [$type, $bundle] = explode(':', $entityClass, 3) + [1 => null];
         if (!$this->entities->hasDefinition($type)) {
             return false;
         }
@@ -50,14 +52,22 @@ final readonly class DrupalAccessChecker implements RecordDraftAccessCheckerInte
         if (null === $identity || !$user instanceof DrupalUser) {
             return false;
         }
-        $parts = explode(':', $entityClass, 2);
+        $parts = explode(':', $entityClass, 3);
         $type = $parts[0];
         $bundle = $parts[1] ?? null;
+        $langcode = $parts[2] ?? null;
         if (!$this->entities->hasDefinition($type)) {
             return false;
         }
         $entity = $this->entities->getStorage($type)->load($identity);
+        if (null === $entity || $entity->bundle() !== $bundle) {
+            return false;
+        }
+        // A translation being added is not stored yet: the entity's own access stands for it.
+        if (null !== $langcode && $entity instanceof TranslatableInterface && $entity->hasTranslation($langcode)) {
+            $entity = $entity->getTranslation($langcode);
+        }
 
-        return null !== $entity && $entity->bundle() === $bundle && $entity->access('update', $user->account);
+        return $entity->access('update', $user->account);
     }
 }

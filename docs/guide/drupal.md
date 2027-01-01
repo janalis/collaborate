@@ -196,6 +196,14 @@ are, under the paragraph's key.
 entities' forms: they are shared the same way, and the entities a page adds
 inline are created once, by the save.
 
+## Translations
+
+Each translation of an entity has a draft of its own, from the moment its
+form is opened to add it: those who edit the French form share the French
+text, and those on the original another. A save of one tells the others'
+editors, whose fields may be shared between languages (Content
+Translation's settings).
+
 ## Limits
 
 - Inline Entity Form's **complex** widget is not shared: the forms it opens

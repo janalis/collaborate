@@ -49,6 +49,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   before takes the stored ones when it is opened. A time stays out of the draft
   for an editor whose time zone is not the site's, and so does a date that
   starts at the present second ("Authored on") on a new entity's form.
+- Drupal: each translation of an entity has a draft of its own. They shared the
+  original's, so opening one showed the other's text, and saving stored it in
+  the wrong language. The original keeps the draft it had.
 
 ### Removed
 

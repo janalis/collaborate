@@ -18,6 +18,7 @@ use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\Element;
+use Drupal\Core\TypedData\TranslatableInterface;
 use Drupal\Core\Url;
 use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
 use Janalis\Collaborate\CollaborateBundle;
@@ -39,7 +40,7 @@ use Symfony\Component\Security\Core\User\UserInterface;
  * signed submission begins when it validates and completes once the entity is saved, and the configuration a
  * page's refresh asks for.
  *
- * A draft's class is `<entity type>:<bundle>`; a record's id its entity's. A multi-value field's items are a
+ * A draft's class is {@see draftClass()}'s; a record's id its entity's. A multi-value field's items are a
  * collection's entries, keyed by {@see ItemKeys}.
  *
  * @phpstan-import-type Scope from DraftAccess
@@ -124,6 +125,19 @@ final class EntityForms
             '',
             $name,
         )), $options['sensitive_fields'] ?? CollaborateBundle::SENSITIVE_FIELDS);
+    }
+
+    /**
+     * The class of an entity's draft: `<entity type>:<bundle>`, and `:<langcode>` for a translation, whose form holds
+     * values of its own. The original's names no language: its draft is the one it had before it was translated.
+     */
+    public static function draftClass(EntityInterface $entity): string
+    {
+        $class = $entity->getEntityTypeId() . ':' . $entity->bundle();
+
+        return $entity->isNew() || !$entity instanceof TranslatableInterface || $entity->isDefaultTranslation()
+            ? $class
+            : $class . ':' . $entity->language()->getId();
     }
 
     /** Hooks a content entity's add or edit form: its handlers, and the description once Form API built it. */
@@ -247,7 +261,7 @@ final class EntityForms
         // The form as submitted: what its controls hold, its items under their keys.
         $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
         // The save compares the record with what the draft last saw of it: the form the record builds now.
-        $record = $this->record($object);
+        $record = $this->record($object, $state) ?? $this->signed($sharing);
         $this->drafts->begin(
             $sharing['request'],
             $sharing['user'],
@@ -267,13 +281,17 @@ final class EntityForms
 
     /**
      * The fields of the record as stored, as a page opening it now would describe them: the submitted form's own
-     * defaults are what its last rebuild ("Add another item") was submitted with.
+     * defaults are what its last rebuild ("Add another item") was submitted with. Null for a translation being
+     * added, which is not stored yet.
      *
-     * @return array<string, SchemaField>
+     * @return array<string, SchemaField>|null
      */
-    private function record(ContentEntityFormInterface $object): array
+    private function record(ContentEntityFormInterface $object, FormStateInterface $submitted): ?array
     {
         $entity = $object->getEntity();
+        if (!$entity instanceof ContentEntityInterface) {
+            return [];
+        }
         $storage = $this->entities->getStorage($entity->getEntityTypeId());
         $bundle = $entity->getEntityType()->getKey('bundle');
         // The entities it holds as revisions (paragraphs) as stored: the submission changed those it loaded.
@@ -289,9 +307,19 @@ final class EntityForms
         if (!$fresh instanceof ContentEntityInterface) {
             return [];
         }
+        $langcode = $entity->language()->getId();
+        if (!$entity->isNew() && !$entity->isDefaultTranslation()) {
+            if (!$fresh->hasTranslation($langcode)) {
+                return null;
+            }
+            $fresh = $fresh->getTranslation($langcode);
+        }
         $form = $this->entities->getFormObject($entity->getEntityTypeId(), $object->getOperation());
         $form->setEntity($fresh);
         $state = new FormState()->setFormObject($form)->set(self::RECORD, true);
+        // The translation the page edits, and what Content Translation knows of it, which its elements' access reads.
+        $state->set('langcode', $fresh->language()->getId());
+        $state->set('content_translation', $submitted->get('content_translation'));
         // Its base form's alterations too (`hook_form_node_form_alter`).
         $id = $this->builder->getFormId($form, $state);
         $built = $this->builder->retrieveForm($id, $state);
@@ -299,6 +327,25 @@ final class EntityForms
         $built = $this->builder->doBuildForm($id, $built, $state);
 
         return $this->fields($built);
+    }
+
+    /**
+     * The fields of the form as the page that saves opened it, which its grant signs: a record that is not stored
+     * yet has no other.
+     *
+     * @param Sharing $sharing
+     *
+     * @return array<string, SchemaField>
+     */
+    private function signed(array $sharing): array
+    {
+        $grant = $sharing['request']->request->get('_collaborate_grant');
+
+        return $this->access->verify(
+            \is_string($grant) ? $grant : '',
+            $sharing['user'],
+            \Drupal::time()->getCurrentTime(),
+        )['fields'];
     }
 
     /**
@@ -387,8 +434,11 @@ final class EntityForms
             return null;
         }
         $entity = $object->getEntity();
+        if (!$entity instanceof ContentEntityInterface) {
+            return null;
+        }
         $new = $entity->isNew();
-        $class = $entity->getEntityTypeId() . ':' . $entity->bundle();
+        $class = self::draftClass($entity);
         $permission = $new ? DraftAccessCheckerInterface::CREATE : DraftAccessCheckerInterface::UPDATE;
         if (!$this->checker->canEdit($user, $permission, $class)) {
             return null;
@@ -863,7 +913,11 @@ final class EntityForms
         if (!$entity->getEntityType()->hasLinkTemplate('edit-form')) {
             return '';
         }
-        $url = Url::fromRoute('entity.' . $type . '.edit_form', [$type => self::PLACEHOLDER])->toString();
+        $url = Url::fromRoute(
+            'entity.' . $type . '.edit_form',
+            [$type => self::PLACEHOLDER],
+            $entity->isNew() || $entity->isDefaultTranslation() ? [] : ['language' => $entity->language()],
+        )->toString();
 
         return str_replace((string) self::PLACEHOLDER, '__record__', \is_string($url) ? $url : $url->getGeneratedUrl());
     }

@@ -89,6 +89,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   a client's message now costs that client its connection, logged, not the hub.
 - A message sent to the WebSocket hub in endless empty fragments no longer fills
   its memory: each fragment held counts for 256 bytes of `max_message_size`.
+- Cursors over the WebSocket hub work with a `cursors.throttle` above 2000 ms: the
+  hub dropped every event.
 
 ### Removed
 

@@ -243,6 +243,25 @@ final class CursorsTest extends ServerTestCase
         self::assertSame(20.0, new Cursors(new CursorEvents(), 4096, 100)->rate());
     }
 
+    public function testAPageMaySendOneEventAtATimeHoweverSlowTheThrottle(): void
+    {
+        // A throttle of 4 s: an event every 2 seconds, half of one each second.
+        $this->startRelaying(new Cursors(new CursorEvents(), 4096, 4000));
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->cursorClient(self::ROOM, 2);
+        $this->sendCursor($sender, self::EVENT);
+        $this->sendCursor($sender, ['sequence' => 2] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer, 1);
+
+        $this->clock->sleep(1);
+        $this->sendCursor($sender, ['sequence' => 3] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer);
+
+        $this->clock->sleep(1);
+        $this->sendCursor($sender, ['sequence' => 4] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer, 1);
+    }
+
     public function testEventsOverTheRateAreDropped(): void
     {
         // A throttle of 100 ms: 20 events a second, in bursts of 20.

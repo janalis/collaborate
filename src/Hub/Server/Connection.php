@@ -139,12 +139,13 @@ final class Connection
         return ++$this->subscribes <= $max;
     }
 
-    /** Whether one more cursor event is within `$rate` per second, in bursts of as many. */
+    /** Whether one more cursor event is within `$rate` per second, in bursts of as many, and of one at least. */
     public function allowCursor(float $now, float $rate): bool
     {
+        $burst = max(1.0, $rate);
         $tokens = null === $this->cursorTokens
-            ? $rate
-            : min($rate, $this->cursorTokens + (($now - $this->cursorAt) * $rate));
+            ? $burst
+            : min($burst, $this->cursorTokens + (($now - $this->cursorAt) * $rate));
         $this->cursorAt = $now;
         $this->cursorTokens = $tokens >= 1 ? $tokens - 1 : $tokens;
 

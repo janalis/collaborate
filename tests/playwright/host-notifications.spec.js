@@ -69,6 +69,39 @@ test.describe('notifications', () => {
     }
   });
 
+  test('the page of them all keeps the older ones up to date, and the place of its reader', async ({
+    browser,
+    baseURL,
+    request,
+  }) => {
+    const marker = `Shelf ${Date.now()}`;
+    // More than a page of them (30), the first ones the oldest.
+    for (let index = 0; index < 45; index += 1) await notify(request, READER, `${marker} no. ${index}.`);
+    const here = await signedIn(browser, baseURL, 'reader', '/admin/notifications/all');
+    const there = await signedIn(browser, baseURL, 'reader', '/admin/notifications/all');
+    const row = (page, index) =>
+      page.locator('.collaborate-notification-row').filter({ hasText: `${marker} no. ${index}.` });
+    try {
+      for (const { page } of [here, there]) {
+        await streaming(page);
+        await page.locator('.collaborate-notification-more').scrollIntoViewIfNeeded();
+        await expect(row(page, 0)).toBeVisible();
+      }
+      // Far enough from the end of the page, which moves up as it gets shorter.
+      await row(here.page, 9).evaluate((element) => element.scrollIntoView({ block: 'center' }));
+      const place = (await row(here.page, 9).boundingBox()).y;
+      await row(there.page, 1).locator('[data-action="read"]').click();
+      await expect(row(here.page, 1)).toHaveAttribute('data-unread', 'false');
+      await row(there.page, 0).locator('[data-action="clear"]').click();
+      await expect(row(here.page, 0)).toHaveCount(0);
+      await expect(row(here.page, 9)).toHaveAttribute('data-unread', 'true');
+      expect(Math.abs((await row(here.page, 9).boundingBox()).y - place)).toBeLessThan(3);
+    } finally {
+      await here.context.close();
+      await there.context.close();
+    }
+  });
+
   test('a reader who leaves a topic is told nothing of it, and a mandatory one still reaches them', async ({
     browser,
     baseURL,

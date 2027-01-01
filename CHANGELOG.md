@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   Symfony's default) keeps the record's own Doctrine collection: a save replaced
   it, and under `orphanRemoval` an unchanged save deleted every row of it, or
   failed without a setter.
+- A save no longer answers a 500 after it stored the record when the draft cannot
+  read the record back; the failure is logged. On a New page, saving again
+  created the record twice.
 - A Gedmo translatable property declared private in a parent class has its own
   draft per locale: its locales shared one, so a French page showed the English
   draft's text, and a false conflict.

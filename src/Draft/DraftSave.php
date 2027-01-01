@@ -116,16 +116,25 @@ class DraftSave implements EventSubscriberInterface
         /** @var SaveState|null $state */
         $state = $request->attributes->get('_collaborate_save');
         \assert(null !== $state);
-        /** @var (callable(): array<string, mixed>)|null $snapshot */
-        $snapshot = $request->attributes->get('_collaborate_snapshot');
-        if (null !== $snapshot) {
-            $request->attributes->set('_collaborate_values', $snapshot());
-        }
         if ($state['scope']['new']) {
             $id = RecordId::string($this->identifier->value($entity));
             // An edit page addresses single-column ids only: a composite key has no edit page to open.
             if (null !== $id) {
                 $this->journal->created($state['scope']['id'], $id);
+            }
+        }
+        /** @var (callable(): array<string, mixed>)|null $snapshot */
+        $snapshot = $request->attributes->get('_collaborate_snapshot');
+        if (null !== $snapshot) {
+            try {
+                $request->attributes->set('_collaborate_values', $snapshot());
+            } catch (\Throwable $error) {
+                // The record is saved: an accessor that fails may not turn that into an error page, from which the
+                // editor would save it again. The draft stays unsaved, and asks about the values it finds stored.
+                $this->logger->error('The saved record could not be read back for its shared draft.', [
+                    'draft' => $state['scope']['id'],
+                    'exception' => $error,
+                ]);
             }
         }
         $state['completed'] = true;

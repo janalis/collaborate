@@ -186,6 +186,41 @@ final class CursorsTest extends ServerTestCase
         ]));
     }
 
+    public function testAnEventHoldingANumberJsonCannotCarryIsDroppedAndCounted(): void
+    {
+        $this->start(
+            $this->config(timings: self::timings(statsInterval: 60.0)),
+            new Cursors(new CursorEvents(), 4096, 100),
+        );
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->cursorClient(self::ROOM, 2);
+        // json_decode() reads it as INF, which json_encode() refuses.
+        $sender->socket->send('{"hub":"cursor","event":{"x":1e999}}');
+
+        $this->sentinel($sender, self::ROOM, $peer);
+        self::assertFalse($sender->closed);
+        self::assertSame([], $this->logged('error'));
+        $this->clock->sleep(60);
+        $this->until(fn(): bool => 2 === \count($this->logs));
+        self::assertSame(1, $this->logs[1][2]['invalid_cursors']);
+    }
+
+    public function testAConnectionWhoseMessageFailsIsDroppedAndLeavesTheOthers(): void
+    {
+        // No configuration allows a throttle of 0: its rate fails, as any bug on a message's path would.
+        $this->startRelaying(new Cursors(new CursorEvents(), 4096, 0));
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->subscriber([self::ROOM], 2);
+        $this->sendCursor($sender, self::EVENT);
+        $this->until(static fn(): bool => $sender->closed);
+
+        self::assertSame(['The hub dropped a connection whose message it failed to handle.'], $this->logged('error'));
+        self::assertInstanceOf(\DivisionByZeroError::class, $this->logs[1][2]['exception']);
+        self::assertSame(204, $this->publish([self::notice([self::ROOM], self::SENTINEL)]));
+        $this->until(static fn(): bool => [self::SENTINEL] === $peer->messages);
+        self::assertFalse($peer->closed);
+    }
+
     public function testOversizedEventsAreDropped(): void
     {
         $fits = self::EVENT + ['field' => str_repeat('f', 100)];

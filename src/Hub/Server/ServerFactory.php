@@ -45,6 +45,7 @@ final class ServerFactory
                 $clock,
                 self::perIp($config, $logger),
                 self::browserSockets($loop, $limits, $logger),
+                $logger,
                 $cursors,
             ),
             $browserSockets,

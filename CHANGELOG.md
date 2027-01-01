@@ -84,6 +84,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   "modified by another user"; it still does when anything else changed. A term,
   a block or a media item is refused then too: its form, which posts no date,
   saved over a colleague's change out of the draft.
+- A cursor event holding a number JSON cannot carry (`1e999`) no longer stops
+  the WebSocket hub: it is dropped and counted as invalid. Any other failure on
+  a client's message now costs that client its connection, logged, not the hub.
 
 ### Removed
 

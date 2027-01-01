@@ -10,6 +10,7 @@ use Janalis\Collaborate\Hub\Transport\WebSocket\SubscriberToken;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use Ratchet\RFC6455\Handshake\RequestVerifier;
 use Ratchet\RFC6455\Handshake\ServerNegotiator;
 use Ratchet\RFC6455\Messaging\Frame;
@@ -69,6 +70,7 @@ final class BrowserEndpoint
         private readonly bool $perIp,
         /** Sockets this side holds at most, connections and sockets still sending their request. */
         private readonly int $maxSockets,
+        private readonly LoggerInterface $logger,
         /** Cursor events over sockets; null when off. */
         private readonly ?Cursors $cursors = null,
     ) {
@@ -138,7 +140,7 @@ final class BrowserEndpoint
             $this->ips->add($ip);
         }
         $in->on('data', function (string $data) use ($connection): void {
-            $connection->receive($data, $this->now());
+            $this->receive($connection, $data);
         });
         $out->on('drain', $connection->drained(...));
         $socket->on('close', function () use ($connection): void {
@@ -149,6 +151,19 @@ final class BrowserEndpoint
         $headers = $negotiated->withoutHeader('X-Powered-By')->getHeaders();
 
         return new Response(101, $headers, new CompositeStream($out, $in));
+    }
+
+    /** Reads what a client sent. What fails on the way costs that client its connection, never the hub its loop. */
+    private function receive(Connection $connection, string $data): void
+    {
+        try {
+            $connection->receive($data, $this->now());
+        } catch (\Throwable $error) {
+            $this->logger->error('The hub dropped a connection whose message it failed to handle.', [
+                'exception' => $error,
+            ]);
+            $connection->drop();
+        }
     }
 
     /** The shared timer: deadlines, expired tokens, congestion, silence, pings. */
@@ -246,13 +261,16 @@ final class BrowserEndpoint
             || null === $claims?->cursor
             || $connection->exp <= $now
             || !$connection->allowCursor($now, $cursors->rate())
-            || \strlen(json_encode($event, \JSON_THROW_ON_ERROR)) > $cursors->maxEventBytes
         ) {
             return;
         }
         try {
+            // A number past a float's range (1e999) was read as INF, which JSON does not carry.
+            if (\strlen(json_encode($event, \JSON_THROW_ON_ERROR)) > $cursors->maxEventBytes) {
+                return;
+            }
             $notice = $cursors->events->notice($event, $claims->cursor, (int) ($now * 1000));
-        } catch (BadRequestHttpException) {
+        } catch (BadRequestHttpException|\JsonException) {
             ++$this->invalidCursors;
 
             return;

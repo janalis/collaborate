@@ -1438,7 +1438,8 @@ export class DraftSession {
     this.state.savedRevision = state.savedRevision;
     this.state.savedBy = state.savedBy;
     if (Object.keys(state.fields).length) this.scanCollections?.();
-    if (this.stopped) throw new Error('Collaborate entry cannot be shown.');
+    // An entry the page cannot show stopped the draft.
+    if (this.stopped) throw new Error('Collaborate session stopped.');
     if (state.recordId && this.configuration.isNew && !this.submitting) {
       this.recordCreated(state.recordId);
       throw new Error('Collaborate record created.');

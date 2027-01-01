@@ -2843,7 +2843,7 @@ test.each([
   await session.ready;
   state.fields['Record[items][@n1]'] = { ...PEER_ENTRY, value: { alive: true, order: 1, recordId: null }, version: 1 };
   state.revision = 1;
-  await expect(session.pull()).rejects.toThrow('entry');
+  await expect(session.pull()).rejects.toThrow('stopped');
   expect(form.dataset.collaborateState).toBe('incompatible');
   expect(session.stopped).toBe(true);
   session.scanCollections();

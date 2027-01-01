@@ -81,18 +81,22 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         }
     }
 
-    /** What a {@see SendWebPush} asks for: nothing when the browser or the notification is gone. */
-    public function sendById(int $subscription, int $notification): void
+    /**
+     * What a {@see SendWebPush} asks for, and what came of it: null when there was nothing to push, the browser or
+     * the notification gone, or its reader online.
+     */
+    public function sendById(int $subscription, int $notification): ?PushResult
     {
         $browser = $this->subscriptions->find($subscription);
         $row = $this->notifications->find($notification);
         if (null === $browser || null === $row || $browser->recipient !== $row->recipient) {
-            return;
+            return null;
         }
         if ($this->online->isOnline($row->recipient)) {
-            return;
+            return null;
         }
-        $this->send($browser, $this->payload->of($row));
+
+        return $this->send($browser, $this->payload->of($row));
     }
 
     public function reset(): void
@@ -100,18 +104,21 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         $this->pending = [];
     }
 
-    private function send(PushSubscription $subscription, ?string $payload): void
+    private function send(PushSubscription $subscription, ?string $payload): PushResult
     {
         // A subscription saved before its host was refused, or since the allowed hosts changed: never requested.
         if (!$this->endpoints->allows($subscription->endpoint)) {
             $this->subscriptions->expire($subscription);
 
-            return;
+            return PushResult::Expired;
         }
-        match ($this->sender->send($subscription, $payload)) {
+        $result = $this->sender->send($subscription, $payload);
+        match ($result) {
             PushResult::Sent => $this->subscriptions->used($subscription),
             PushResult::Expired => $this->subscriptions->expire($subscription),
-            PushResult::Failed => null,
+            PushResult::Failed, PushResult::Refused => null,
         };
+
+        return $result;
     }
 }

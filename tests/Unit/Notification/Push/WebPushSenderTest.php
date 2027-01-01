@@ -9,6 +9,7 @@ use Janalis\Collaborate\Notification\Push\PushResult;
 use Janalis\Collaborate\Notification\Push\Vapid;
 use Janalis\Collaborate\Notification\Push\WebPushSender;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -78,6 +79,36 @@ final class WebPushSenderTest extends TestCase
         self::assertSame(PushResult::Failed, $sender->send(self::subscription(), null));
     }
 
+    /** @return iterable<string, array{int, PushResult}> */
+    public static function refusals(): iterable
+    {
+        foreach ([408, 425, 429, 500, 503] as $status) {
+            yield $status . ' may pass later' => [$status, PushResult::Failed];
+        }
+        foreach ([400, 401, 403, 413] as $status) {
+            yield $status . ' is final' => [$status, PushResult::Refused];
+        }
+    }
+
+    #[DataProvider('refusals')]
+    public function testTellsARefusalThatMayPassLaterFromAFinalOne(int $status, PushResult $result): void
+    {
+        self::assertSame($result, $this->sender([$status])->send(self::subscription(), null));
+    }
+
+    public function testAPushServiceThatDoesNotAnswerMayLater(): void
+    {
+        $keys = Vapid::generate();
+        $sender = new WebPushSender(
+            $keys['publicKey'],
+            $keys['privateKey'],
+            'mailto:ops@example.org',
+            $this->createStub(LoggerInterface::class),
+            http: new MockHttpClient(new MockResponse('', ['error' => 'Connection refused'])),
+        );
+        self::assertSame(PushResult::Failed, $sender->send(self::subscription(), null));
+    }
+
     public function testAKeyTheLibraryCannotUseFailsThePushAlone(): void
     {
         $logger = $this->createMock(LoggerInterface::class);
@@ -91,7 +122,7 @@ final class WebPushSenderTest extends TestCase
                 ),
             );
         $sender = new WebPushSender('nope', 'nope', 'mailto:a@b.c', $logger);
-        self::assertSame(PushResult::Failed, $sender->send(self::subscription(), null));
+        self::assertSame(PushResult::Refused, $sender->send(self::subscription(), null));
     }
 
     public function testItsClientIsMadeAgainAfterAReset(): void

@@ -97,6 +97,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `collaborate.hub.websocket.max_message_size` is 8448 bytes at least, instead of
   1024: a page whose subscriber token did not fit reconnected forever. A lower
   value is refused: raise it, or leave the default of 16384.
+- A push the push service could not take (a timeout, a 429 or a 5xx) fails its
+  `SendWebPush` message, which Messenger retries as the guide says: it was lost.
+  One refused for good (`PushResult::Refused`, new: a 400, 403 or 413, unusable
+  keys) is not retried. A `PushSenderInterface` of your own that answers `Failed`
+  for such a refusal is retried too: answer `Refused`.
 
 ### Removed
 

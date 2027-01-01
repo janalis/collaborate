@@ -88,6 +88,9 @@ export function initPage(
   let posts = 0;
   // The listing asked for last: an older one answered after it is dropped.
   let turn = 0;
+  // What the bell heard while the page waited for the server: the listing is asked for once it answered.
+  /** @type {{ unread?: number } | null} */
+  let owed = null;
 
   /** Whether the listing holds the unread notifications only: one that is read leaves it. */
   const isUnreadOnly = () =>
@@ -130,6 +133,7 @@ export function initPage(
       return parseRows(await fetchFragment(url, fetcher));
     } finally {
       loads -= 1;
+      settled();
     }
   }
 
@@ -143,7 +147,18 @@ export function initPage(
       return await postChange(url, id, fetcher, url === hrefs.clear ? settings.clearToken : null);
     } finally {
       posts -= 1;
+      settled();
     }
+  }
+
+  // Once what asked went on: marking them all asks for the listing itself.
+  function settled() {
+    if (owed) setTimeout(catchUp);
+  }
+
+  /** Asks for the listing again for what the bell heard, unless the page still waits for the server. */
+  function catchUp() {
+    if (owed && !stopped && loads + posts === 0) reload(owed);
   }
 
   /**
@@ -192,14 +207,43 @@ export function initPage(
     if (sentinel) observer?.observe(sentinel);
   }
 
-  /** Asks for the first notifications of the listing again, and shows them in place of the list. */
-  async function reload() {
+  /**
+   * The rows older than the ones the server just listed first, which the reader had loaded: they stay as they are,
+   * with the row naming the next ones. None when the first rows are all there is, or when others may lie between.
+   *
+   * @param {Element[]} rows
+   * @returns {HTMLElement[]}
+   */
+  function olderThan(rows) {
+    const [oldest, more] = rows.slice(-2);
+    if (!more?.matches(MORE)) return [];
+    /** @param {Element} row */
+    const idOf = (row) => Number(/** @type {HTMLElement} */ (row).dataset.id);
+    const current = /** @type {HTMLElement[]} */ ([...list.children]);
+    const last = idOf(oldest);
+    const from = current.findIndex((row) => idOf(row) < last);
+    // The newest row shown is older than the last one listed: what came between was never shown.
+    return from > 0 ? current.slice(from) : [];
+  }
+
+  /**
+   * Asks for the first notifications of the listing again, and shows them in place of the list; for what the bell
+   * heard, in place of the ones they replace, the older ones the reader scrolled to staying under them.
+   *
+   * @param {{ unread?: number } | null} [told]
+   */
+  async function reload(told = null) {
+    owed = null;
     turn += 1;
     const mine = turn;
     const rows = await fetchRows(/** @type {string} */ (list.dataset.src));
     if (!rows || stopped || mine !== turn) return;
     const restore = keepFocus();
-    list.replaceChildren(...rows);
+    const older = told ? olderThan(rows) : [];
+    // Left in place rather than written again: the scroll and the focus stay where they are.
+    for (const row of [...list.children]) if (!older.includes(/** @type {HTMLElement} */ (row))) row.remove();
+    list.prepend(...(older.length > 0 ? rows.slice(0, -1) : rows));
+    if (told?.unread === 0) for (const row of older) if (row.matches(ROW)) show(row, false);
     formatDates(list);
     restore();
     showEmpty();
@@ -207,16 +251,17 @@ export function initPage(
   }
 
   /**
+   * Shows a row read or unread, and answers the button it then offers.
+   *
    * @param {HTMLElement} row
    * @param {boolean} unread
    */
-  function mark(row, unread) {
-    const shown = /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'read' : 'unread'])));
+  function show(row, unread) {
+    const offered = /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'read' : 'unread'])));
     row.dataset.unread = String(unread);
     /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'unread' : 'read']))).hidden = true;
-    shown.hidden = false;
-    // The button that was pressed is gone.
-    shown.focus();
+    offered.hidden = false;
+    return offered;
   }
 
   /** @param {HTMLElement} row */
@@ -243,7 +288,8 @@ export function initPage(
     const answer = await post(hrefs[action], row.dataset.id);
     if (!answer || stopped) return;
     if (action === 'clear' || (action === 'read' && isUnreadOnly())) drop(row);
-    else mark(row, action === 'unread');
+    // The button that was pressed is gone.
+    else show(row, action === 'unread').focus();
     tell(answer);
   }
 
@@ -330,12 +376,10 @@ export function initPage(
   // The bell was told by the hub: the reader did something on another page, or was told something.
   /** @param {Event} event */
   function heard(event) {
-    if (
-      /** @type {CustomEvent} */ (event).detail?.origin === 'bell' &&
-      /** @type {CustomEvent} */ (event).detail.heard &&
-      loads + posts === 0
-    )
-      reload();
+    const { detail } = /** @type {CustomEvent} */ (event);
+    if (detail?.origin !== 'bell' || !detail.heard) return;
+    owed = detail;
+    catchUp();
   }
 
   function stop() {
@@ -351,7 +395,7 @@ export function initPage(
   showEmpty();
   watch();
 
-  return { stop, reload, loadMore };
+  return { stop, reload: () => reload(), loadMore };
 }
 
 const started = new WeakSet();

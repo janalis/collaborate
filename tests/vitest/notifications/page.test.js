@@ -389,11 +389,83 @@ describe('the confirmation', () => {
 });
 
 describe('what the bell heard', () => {
+  const tell = (detail) => document.dispatchEvent(new CustomEvent('collaborate:notifications-changed', { detail }));
+  const shown = () => [...list().children].map((item) => item.dataset.id ?? `more:${item.dataset.next}`);
+
+  test('keeps the older rows the reader loaded, and the focus and the place they have', async () => {
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 7 }, { id: 5, unread: false }, { id: 4 }], '/n/all?before=4')),
+    });
+    start(render([{ id: 6 }, { id: 5 }, { id: 4 }, { id: 3 }, { id: 2 }], { next: '/n/all?before=2' }), { fetcher });
+    const [older, first] = [rowOf(3), rowOf(5)];
+    button(3, 'clear').focus();
+    tell({ origin: 'bell', heard: true, unread: 4 });
+    await vi.waitFor(() => expect(rowOf(7)).not.toBeNull());
+    // What the first page shows is the server's, cleared row 6 included; what follows is as it was.
+    expect(shown()).toEqual(['7', '5', '4', '3', '2', 'more:/n/all?before=2']);
+    expect(rowOf(5)).not.toBe(first);
+    expect(rowOf(5).dataset.unread).toBe('false');
+    expect(rowOf(3)).toBe(older);
+    expect(rowOf(3).dataset.unread).toBe('true');
+    expect(document.activeElement).toBe(button(3, 'clear'));
+    expect(Observer.last.observed).toEqual([list().lastElementChild]);
+  });
+
+  test('shows the older rows read once the server counts none unread', async () => {
+    const fetcher = server({ 'GET /n/all': () => html(rows([{ id: 3, unread: false }], '/n/all?before=3')) });
+    start(render([{ id: 3 }, { id: 2 }], { next: '/n/all?before=2' }), { fetcher });
+    tell({ origin: 'bell', heard: true, unread: 0 });
+    await vi.waitFor(() => expect(rowOf(2).dataset.unread).toBe('false'));
+    expect(button(2, 'read').hidden).toBe(true);
+    expect(button(2, 'unread').hidden).toBe(false);
+    expect(shown()).toEqual(['3', '2', 'more:/n/all?before=2']);
+  });
+
+  test('starts again from the first page when nothing tells what is between it and the rows shown', async () => {
+    let answer = rows([{ id: 9 }, { id: 8 }], '/n/all?before=8');
+    const fetcher = server({ 'GET /n/all': () => html(answer) });
+    start(render([{ id: 3 }, { id: 2 }]), { fetcher });
+    tell({ origin: 'bell', heard: true, unread: 9 });
+    await vi.waitFor(() => expect(shown()).toEqual(['9', '8', 'more:/n/all?before=8']));
+    // The first page is all there is: the others were cleared.
+    answer = rows([{ id: 9 }]);
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    await vi.waitFor(() => expect(shown()).toEqual(['9']));
+  });
+
+  test('asks once the server answered what the page was waiting for, and once for all it heard meanwhile', async () => {
+    const pending = later();
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 2 }, { id: 1, unread: false }])),
+      'POST /n/read': pending.route,
+    });
+    const { page } = start(render([{ id: 1 }]), { fetcher });
+    button(1, 'read').click();
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    pending.resolve(counts(1));
+    await vi.waitFor(() => expect(rowOf(2)).not.toBeNull());
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // A page that stopped meanwhile asks nothing.
+    const other = later();
+    fetcher.mockImplementation(other.route);
+    button(2, 'read').click();
+    tell({ origin: 'bell', heard: true, unread: 0 });
+    page.stop();
+    other.resolve(counts(0));
+    await settle();
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   test('asks for the listing again, unless the page is waiting for the server', async () => {
     const pending = later();
-    const fetcher = server({ 'GET /n/all': html(rows([{ id: 2 }, { id: 1 }])), 'POST /n/read': pending.route });
+    const fetcher = server({
+      'GET /n/all': html(rows([{ id: 2 }, { id: 1, unread: false }])),
+      'POST /n/read': pending.route,
+    });
     start(render([{ id: 1 }]), { fetcher });
-    const tell = (detail) => document.dispatchEvent(new CustomEvent('collaborate:notifications-changed', { detail }));
     tell({ origin: 'page', heard: true });
     tell({ origin: 'bell', heard: false });
     tell(null);

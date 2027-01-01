@@ -128,6 +128,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`collaborate:enter`) brings a new grant, after its old one was refused.
 - A web push is no longer lost when the page that has the focus renders no bell: the
   system shows it.
+- The page of all notifications keeps the older ones its reader scrolled to when a
+  notice comes, and no longer misses a notice that comes while it waits for the
+  server.
 
 ### Removed
 

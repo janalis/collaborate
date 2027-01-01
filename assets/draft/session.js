@@ -1190,7 +1190,7 @@ export class DraftSession {
         }
         // A save holds the draft: the server answers at once, and the edits wait here a moment.
         const busy = [429, 503].includes(error?.status);
-        if (!busy) this.setStatus('offline');
+        if (!busy) this.setStatus(error?.status === 409 ? 'changed' : 'offline');
         this.schedule(busy ? 1000 : 150);
       });
     }, delay);
@@ -1488,14 +1488,19 @@ export class DraftSession {
           continue;
         }
         this.setStatus('pending');
+        let conflict = null;
         try {
           await this.request('append', outgoing);
         } catch (error) {
           // A refusal names its field to the report it may end in.
           if (error instanceof HttpError) error.field = outgoing.field;
           if (statusOf(error) !== 409) throw error;
+          conflict = error;
         }
         await this.pull();
+        // Refused on what this page has read, with nothing newer to rebase it on: sent again at once, it would be
+        // refused again, without end.
+        if (conflict && !this.composing && this.revision === outgoing.seen) throw conflict;
       }
     })();
     try {

@@ -161,6 +161,25 @@ test("waits for the row the host adds for a peer's entry, keeping the entry aliv
   stop();
 });
 
+test('detaches the fields of an entry removed while the host rendered its whole widget again', () => {
+  const { session, form, stop } = fixture([row('p0', 'First'), row('p1', 'Second')], {
+    p0: { alive: true, order: 1 },
+    p1: { alive: true, order: 2 },
+  });
+  const field = { next: () => ({ id: 'typed' }), destroy: vi.fn() };
+  session.adapters.set('notes[p1][title]', field);
+  // The host's answer to "Remove": the widget without the row.
+  form.innerHTML = widget([row('p0', 'First')]);
+  session.scanCollections();
+  const member = session.adapters.get('notes[@p1]');
+  const sent = member.next();
+  expect(sent).toMatchObject({ value: { alive: false } });
+  member.receive({ ...sent, revision: 1 });
+  expect(session.adapters.has('notes[p1][title]')).toBe(false);
+  expect(field.destroy).toHaveBeenCalledOnce();
+  stop();
+});
+
 test.each([
   ['gives no row', () => null],
   ['adds no row', () => Promise.resolve(null)],

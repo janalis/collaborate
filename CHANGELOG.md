@@ -156,6 +156,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A form control a host renders again (Drupal's "Add another item") keeps what
   was typed or picked in it and not sent yet. It was replaced with the draft's
   value, and every later Save waited 10 seconds for the control gone.
+- A batch the server refuses again on the draft the page has already read waits
+  before it is sent again, and the fields of a removed collection entry are
+  forgotten even when the host rendered the collection without it. An edit
+  pending in such an entry was sent without pause.
 
 ### Removed
 

@@ -141,14 +141,23 @@ export function initializeCollections(session) {
     }
 
     /**
+     * The fields of removed entries, and the editors still starting: nothing sends or waits for them.
+     *
+     * @param {string[]} keys
+     */
+    function forget(keys) {
+      const prefixes = keys.map((key) => `${path}[${key}]`);
+      for (const name of new Set([...session.adapters.keys(), ...session.editorWaiters.keys()])) {
+        const field = session.formName(name);
+        if (prefixes.some((prefix) => field.startsWith(prefix))) session.detachField(name);
+      }
+    }
+
+    /**
      * @param {string} key
      * @param {HTMLElement} node
      */
     function detach(key, node) {
-      // Its editors, and those still starting: nothing waits for them.
-      for (const name of new Set([...session.adapters.keys(), ...session.editorWaiters.keys()])) {
-        if (session.formName(name).startsWith(`${path}[${key}]`)) session.detachField(name);
-      }
       for (const root of node.querySelectorAll('.ck-editor__editable')) root.ckeditorInstance?.destroy();
       const { remove } = bridge().collections;
       if (remove) {
@@ -218,6 +227,9 @@ export function initializeCollections(session) {
       const ordered = Array.from(members.entries())
         .filter(([, value]) => value.value.alive)
         .sort(([a, x], [b, y]) => x.value.order - y.value.order || a.localeCompare(b));
+      // A row a host left out of its own rendering is in no node, and its fields are forgotten too.
+      const gone = [...new Set([...members.keys(), ...nodes.keys()])].filter((key) => !members.get(key)?.value.alive);
+      if (gone.length) forget(gone);
       for (const [key, node] of nodes) {
         if (!members.get(key)?.value.alive) detach(key, node);
       }

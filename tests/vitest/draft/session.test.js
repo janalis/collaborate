@@ -2794,6 +2794,29 @@ test('a choice a host renders again keeps the value picked and not sent, its lab
   expect(session.sent()).toBe(true);
 });
 
+test('a batch refused again with nothing new to read waits before it is sent again', async () => {
+  const { session, form, fetcher } = fixture();
+  await session.ready;
+  const answer = fetcher.getMockImplementation();
+  let refusing = true;
+  let appends = 0;
+  fetcher.mockImplementation(async (url, options) => {
+    if (url !== '/append') return answer(url, options);
+    // Enough refusals to tell a loop from a retry, without one that never ends.
+    if (++appends > 20) throw new Error('looping');
+    return refusing ? new Response('{}', { status: 409 }) : answer(url, options);
+  });
+  const control = form.querySelector('input');
+  control.value = 'typed';
+  control.dispatchEvent(new Event('input'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 409 });
+  expect(appends).toBe(1);
+  await vi.waitFor(() => expect(form.dataset.collaborateState).toBe('changed'));
+  refusing = false;
+  await vi.waitFor(() => expect(session.sent()).toBe(true), 3000);
+  expect(form.dataset.collaborateState).toBe('draft');
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();
@@ -3727,12 +3750,13 @@ test('keeps the changed status when the replay a refusal asks for fails', async 
 test('sends a peer-refused edit again on the revision the replay brings', async () => {
   const { session, form, state, fetcher } = fixture();
   await session.ready;
-  // A peer's edit of the field lands first: the server refuses this page's batch for its stale version.
+  // A peer's edit lands first: the server refuses this page's batch, and the replay brings that edit.
   const transport = fetcher.getMockImplementation();
   let refused = false;
   fetcher.mockImplementation(async (url, options) => {
     if (url === '/append' && !refused) {
       refused = true;
+      state.events.push({ field: 'Record[other]', kind: 'value', value: 'x', version: 0, revision: ++state.revision });
       return new Response('{}', { status: 409 });
     }
     return transport(url, options);
@@ -3742,7 +3766,7 @@ test('sends a peer-refused edit again on the revision the replay brings', async 
   control.dispatchEvent(new Event('input'));
   await session.flush();
   expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toHaveLength(2);
-  expect(state.events).toHaveLength(1);
+  expect(state.events).toHaveLength(2);
   expect(form.dataset.collaborateState).toBe('draft');
 });
 

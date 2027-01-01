@@ -46,8 +46,8 @@ final class FormattedTextTest extends BrowserTestBase
 
     public function testAFormatEditedWithCkeditor5IsSharedAsRichTextAndAPlainOneAsText(): void
     {
-        self::assertSame('rich', $this->fields($this->article('full'))['body[0][value]']['type'] ?? null);
-        self::assertSame('text', $this->fields($this->article('plain'))['body[0][value]']['type'] ?? null);
+        self::assertSame('rich', $this->fields($this->article('full'))['full:body[0][value]']['type'] ?? null);
+        self::assertSame('text', $this->fields($this->article('plain'))['plain:body[0][value]']['type'] ?? null);
     }
 
     public function testAMultiValueFieldsTextsAreSharedAsTheirFormatsEditorHasThem(): void
@@ -71,11 +71,11 @@ final class FormattedTextTest extends BrowserTestBase
         ]);
 
         $fields = $this->fields($node);
-        self::assertSame('rich', $fields['field_texts[p0][value]']['type'] ?? null);
-        self::assertSame('<p>Rich</p>', $fields['field_texts[p0][value]']['initial'] ?? null);
-        self::assertSame('text', $fields['field_texts[p1][value]']['type'] ?? null);
+        self::assertSame('rich', $fields['full:field_texts[p0][value]']['type'] ?? null);
+        self::assertSame('<p>Rich</p>', $fields['full:field_texts[p0][value]']['initial'] ?? null);
+        self::assertSame('text', $fields['plain:field_texts[p1][value]']['type'] ?? null);
         // One a peer adds starts in the default format.
-        self::assertSame('rich', $fields['field_texts[__name__][value]']['type'] ?? null);
+        self::assertSame('rich', $fields['full:field_texts[__name__][value]']['type'] ?? null);
 
         $this->config('collaborate.settings')->set('drafts.rich_text', false)->save();
         $this->resetAll();
@@ -96,10 +96,10 @@ final class FormattedTextTest extends BrowserTestBase
 
         // Its textarea is hidden behind an editor the draft does not follow, and its format goes with it.
         $fields = $this->fields($this->article('full'));
-        self::assertArrayNotHasKey('body[0][value]', $fields);
+        self::assertArrayNotHasKey('full:body[0][value]', $fields);
         self::assertArrayNotHasKey('body[0][format]', $fields);
         self::assertArrayHasKey('title[0][value]', $fields);
-        self::assertSame('text', $this->fields($this->article('plain'))['body[0][value]']['type'] ?? null);
+        self::assertSame('text', $this->fields($this->article('plain'))['plain:body[0][value]']['type'] ?? null);
     }
 
     public function testARebuiltFormSharesItsValueAsTheFormatItShows(): void
@@ -107,7 +107,7 @@ final class FormattedTextTest extends BrowserTestBase
         // A format chosen anew, the form rebuilt by a validation error: shared as that format's.
         $this->drupalGet($this->article('plain')->toUrl('edit-form'));
         $this->submitForm(['title[0][value]' => '', 'body[0][format]' => 'full'], 'Save');
-        self::assertSame('rich', $this->shown()['body[0][value]']['type'] ?? null);
+        self::assertSame('rich', $this->shown()['full:body[0][value]']['type'] ?? null);
     }
 
     private function article(string $format): NodeInterface

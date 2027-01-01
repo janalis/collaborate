@@ -19,6 +19,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   access to paragraphs, their types or their fields. The other editors now edit
   the field on their own page only. To share a list of texts with them, limit the
   formats its field takes ("Allowed text formats") to ones they may use.
+- Drupal: a formatted text is shared only between pages that show it in the same
+  format, and its format is no longer shared. An editor could change the format
+  on a colleague's page through the draft, and content that Drupal filters when a
+  format is switched came back unfiltered from the draft: markup written in a
+  filtered format, a script included, could be run on the page of an editor with
+  a less filtered one, and be saved in it. Affected: sites whose editors do not
+  all have the same text formats. The page that switches a text's format now keeps
+  that text to itself until it is opened again, and its save stops the draft of
+  the pages that still show the former one. Save or discard the open drafts before
+  updating: the formatted texts they hold unsaved are not taken over.
 
 ### Fixed
 

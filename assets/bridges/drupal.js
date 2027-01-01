@@ -153,6 +153,28 @@ function addButton(container, type) {
 const emptyRow = (container) =>
   rowsOf(container).find((row) => 'collaboratePending' in row.dataset && !row.contains(document.activeElement));
 
+/**
+ * Whether a formatted text, or its summary, is in another format than the draft's field: the module names the field
+ * after its format (`basic_html:body[0][value]`), as content goes from one format to another through Drupal's own
+ * filter alone. The format Drupal's editor is attached for tells: the select may show one not confirmed yet.
+ *
+ * @param {Element} control
+ * @param {string} key
+ * @param {string} name
+ */
+function otherFormat(control, key, name) {
+  const format = key.slice(0, key.length - name.length).replace(/:$/, '');
+  const elements = /** @type {HTMLInputElement} */ (control).form?.elements;
+  if (!format || !elements) return false;
+  const text = name.slice(0, name.lastIndexOf('['));
+  const value = elements.namedItem(`${text}[value]`);
+  const select = elements.namedItem(`${text}[format]`);
+  const shown =
+    (value instanceof Element ? value.getAttribute('data-editor-active-text-format') : null) ??
+    (select instanceof HTMLSelectElement ? select.value : null);
+  return Boolean(shown) && shown !== format;
+}
+
 export const DRUPAL = registerBridge({
   name: 'drupal',
   regions: {
@@ -166,6 +188,7 @@ export const DRUPAL = registerBridge({
   entries: ['tr.draggable'],
   selection: 'input[type="checkbox"][name$="_bulk_form[]"], .views-field-bulk-form input[type="checkbox"]',
   overlays: '.ui-dialog, .dropbutton-wrapper.open, [aria-expanded="true"].dropbutton__toggle',
+  kept: otherFormat,
   collections: {
     containers: ['tbody'],
     added: null,

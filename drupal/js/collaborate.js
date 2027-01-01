@@ -287,6 +287,9 @@ const watchCkeditor5 = () => {
     if (!handle || ended.given) return;
     ended.given = true;
     setTimeout(() => {
+      // One switched to another format leaves the draft, which goes on without it.
+      handle.getSession().reconsider();
+      if (!handle.current()) return;
       // The field as the form has it now: this one, or its rebuild.
       const field = element.isConnected ? element : handle.getSession().form?.elements.namedItem(element.name);
       const formats = page.drupalSettings?.editor?.formats;
@@ -584,6 +587,14 @@ const touch = (event) => {
 };
 // Listened to once the drafts are loaded (once) for a shared form, on the page at first or come later (a dialog's).
 const listen = () => {
+  // A text whose format changed follows the draft no more. Drupal asks before some changes, and tells its editors of
+  // each: those are seen as they detach, the others once Drupal heard the change.
+  document.addEventListener('change', (event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || !select.name.endsWith('[format]')) return;
+    const form = select.form;
+    if (form?.dataset.collaborate) setTimeout(() => sessions?.sessionFor({ form })?.reconsider());
+  });
   document.addEventListener('input', touch, true);
   document.addEventListener('change', touch, true);
 };

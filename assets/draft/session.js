@@ -159,6 +159,26 @@ const matcher = (schema) => {
   return matchers.get(schema);
 };
 
+/**
+ * The field of a schema a control follows: its own name, or the key of the definition whose form name matches it.
+ *
+ * @param {Record<string, any>} schema
+ * @param {string} name
+ * @returns {string}
+ */
+const keyIn = (schema, name) => {
+  if (schema[name]) return name;
+  const { keys, fieldKeys } = matcher(schema);
+  if (!fieldKeys.has(name)) {
+    const match = keys.find(
+      /** @param {[string, string, RegExp]} key the logical key, its form name, and the pattern of that name */
+      ([, , expression]) => expression.test(name)
+    );
+    fieldKeys.set(name, match ? match[0].slice(0, match[0].length - match[1].length) + name : name);
+  }
+  return fieldKeys.get(name);
+};
+
 /** A form owns one ordered network queue; individual fields own their model versions. */
 export class DraftSession {
   /**
@@ -241,6 +261,9 @@ export class DraftSession {
     this.pulled = 0;
     /** @type {Map<string, EditorWaiter>} */
     this.editorWaiters = new Map();
+    // The fields this page keeps to itself (the bridge's `kept`), each with the record's value as it left the draft.
+    /** @type {Map<string, string>} */
+    this.left = new Map();
     this.schema = grantScope(configuration.grant).fields;
     // Lock existing content, not the live status/recovery controls added below.
     // Inert leaves Symfony/widget disabled and readonly settings untouched.
@@ -348,7 +371,9 @@ export class DraftSession {
 
   /** Saved or unsaved, naming the other editor whose Save the draft holds. */
   settled() {
-    if (this.revision === this.state.savedRevision) this.setStatus('saved', this.peerName(this.state.savedBy));
+    // What a field kept to this page holds is unsaved, whatever the draft says of it.
+    if (this.revision === this.state.savedRevision && !this.left.size)
+      this.setStatus('saved', this.peerName(this.state.savedBy));
     else this.setStatus('draft');
   }
 
@@ -419,7 +444,8 @@ export class DraftSession {
       this.stamp = this.state.stamp;
       for (const event of this.state.events) this.remember(event);
       for (const [name, field] of Object.entries(this.state.fields)) {
-        if (field.type === 'rich' && this.form.elements.namedItem(this.formName(name))) this.editorWaiter(name);
+        if (field.type === 'rich' && this.form.elements.namedItem(this.formName(name)) && this.follow(name))
+          this.editorWaiter(name);
       }
       this.removers.push(initializeCollections(this));
       this.initializeControls();
@@ -591,7 +617,8 @@ export class DraftSession {
     const name = this.fieldKey(field.name);
     if (this.stopped) return {};
     const state = this.ensureField(name);
-    if (!state) return {};
+    // One in another format follows nothing: its editor starts from the textarea, as its host left it.
+    if (!state || !this.follow(name) || this.stopped) return {};
     // A field the draft follows as text gets an editor it cannot follow (a Drupal format switched to CKEditor 5):
     // what is typed there would not be shared, and a peer's edits would be lost, so the draft stops.
     if (state.type !== 'rich') {
@@ -623,7 +650,46 @@ export class DraftSession {
     }
     const name = this.fieldKey(field.name);
     // A field the draft follows from its definition on (a row typed in, a row added since) counts too.
-    return Boolean(this.state?.fields[name] ?? this.definition(name));
+    return Boolean(this.state?.fields[name] ?? this.definition(name)) && this.follow(name);
+  }
+
+  /**
+   * The control of a name, or the first of its group.
+   *
+   * @param {string} name
+   */
+  control(name) {
+    const found = this.form.elements.namedItem(name);
+    return /** @type {Element | null} */ (found instanceof RadioNodeList ? found[0] : found);
+  }
+
+  /**
+   * Whether the page's control of a field holds the field's content. One of another field's (two name the same
+   * control) does not; nor does one the bridge says the page keeps to itself, which leaves the draft until the page
+   * is opened again: back to what the field holds, it has content of its own the draft's would replace, so the draft
+   * stops instead, and the form saves the ordinary way.
+   *
+   * @param {string} name
+   */
+  follow(name) {
+    const form = this.formName(name);
+    if (this.fieldKey(form) !== name) return false;
+    const control = this.control(form);
+    const kept = Boolean(control && bridge().kept(control, name, form));
+    if (kept && !this.left.has(name)) {
+      this.left.set(name, JSON.stringify(this.definition(name)?.initial));
+      this.detachField(name);
+      if (this.initialized && !this.stopped) this.settled();
+    }
+    if (!this.left.has(name)) return true;
+    if (!kept && control) this.editorFailed();
+    return false;
+  }
+
+  /** The host changed what some controls hold (Drupal: a text's format): those the page now keeps leave the draft. */
+  reconsider() {
+    if (!this.initialized || this.stopped) return;
+    for (const name of Object.keys(this.state.fields)) this.follow(name);
   }
 
   /**
@@ -668,7 +734,7 @@ export class DraftSession {
       // An editor gone: nothing waits for a field gone from the form; one still there awaits its next editor
       // (rebuilt, or of another format), which takes this wait in time.
       release: () => {
-        if (!current() || this.stopped) return;
+        if (!current() || this.stopped || !this.follow(name)) return;
         if (this.fieldGone(name)) this.letGo(name);
         else this.awaitEditor(name, waiter);
       },
@@ -1115,6 +1181,7 @@ export class DraftSession {
       const element = control instanceof RadioNodeList ? control[0] : control;
       if (!element || !['text', 'value'].includes(state.type) || this.followsControl(element) || outside(element))
         continue;
+      if (!this.follow(name)) continue;
       // The first of two a host shows at once, as it puts one in the place of the other.
       if (state.type === 'text') {
         initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element), name, state);
@@ -1190,6 +1257,21 @@ export class DraftSession {
         this.report('schema', name, `${state.schema} → ${definition.schema}`);
         return;
       }
+      // The record now holds this field as another one, which the control's content is not (Drupal: a text saved in
+      // another format), or a new value of one this page kept to itself: saving the page would put its own back.
+      const form = this.formName(name);
+      const control = this.control(form);
+      const key = keyIn(after.fields, form);
+      const left = this.left.get(name);
+      if (
+        control &&
+        ((key !== name && this.fieldKey(form) === name && bridge().kept(control, key, form)) ||
+          (left !== undefined && left !== JSON.stringify(definition?.initial)))
+      ) {
+        this.halt('incompatible');
+        this.report('schema', name, `${name} → ${key}`);
+        return;
+      }
     }
     this.configuration = configuration;
     this.schema = after.fields;
@@ -1223,16 +1305,7 @@ export class DraftSession {
    * @returns {string}
    */
   fieldKey(name) {
-    if (this.schema[name]) return name;
-    const { keys, fieldKeys } = matcher(this.schema);
-    if (!fieldKeys.has(name)) {
-      const match = keys.find(
-        /** @param {[string, string, RegExp]} key the logical key, its form name, and the pattern of that name */
-        ([, , expression]) => expression.test(name)
-      );
-      fieldKeys.set(name, match ? match[0].slice(0, match[0].length - match[1].length) + name : name);
-    }
-    return fieldKeys.get(name);
+    return keyIn(this.schema, name);
   }
 
   schedule(delay = 150) {
@@ -1299,9 +1372,10 @@ export class DraftSession {
     );
   }
 
-  /** Every edit made on this page reached the journal. */
+  /** Every edit made on this page reached the journal: none of a field it keeps to itself does. */
   sent() {
     return (
+      !this.left.size &&
       !this.retiring.length &&
       !this.owing() &&
       Array.from(this.adapters.values()).every((adapter) =>

@@ -7,6 +7,8 @@ namespace Drupal\Tests\collaborate\Functional;
 use Behat\Mink\Driver\BrowserKitDriver;
 use Drupal\Component\Uuid\Php;
 use Drupal\Core\Entity\EntityDisplayRepositoryInterface;
+use Drupal\Core\Extension\ModuleExtensionList;
+use Drupal\Core\Extension\ModuleInstallerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\editor\Entity\Editor;
 use Drupal\field\Entity\FieldConfig;
@@ -114,7 +116,7 @@ final class TextFormatAccessTest extends SharedFormTestBase
         $this->assertSession()->elementNotExists('css', '[data-collaborate-collection]');
         $joined = $this->joined();
         self::assertStringNotContainsString('Withheld', json_encode($joined, \JSON_THROW_ON_ERROR));
-        self::assertSame(400, $this->append($joined, 'field_texts[p0][value]', 'operations'));
+        self::assertSame(400, $this->append($joined, 'basic:field_texts[p0][value]', 'operations'));
 
         $this->open($node);
         $this->saveShared(['title[0][value]' => 'Renamed']);
@@ -399,6 +401,176 @@ final class TextFormatAccessTest extends SharedFormTestBase
         return [] !== $this->named('field_parts', $this->grantScope()['fields']);
     }
 
+    /** A text goes from one format to another through Drupal's filter, on the page of who switches it, or not at all. */
+    public function testATextIsSharedInItsOwnFormatAloneAndItsFormatIsNot(): void
+    {
+        // Its own module's, since Drupal 11.5.
+        $modules = \Drupal::service('extension.list.module');
+        $installer = \Drupal::service('module_installer');
+        self::assertInstanceOf(ModuleExtensionList::class, $modules);
+        self::assertInstanceOf(ModuleInstallerInterface::class, $installer);
+        if ($modules->exists('text_with_summary')) {
+            $installer->install(['text_with_summary']);
+            $this->rebuildAll();
+        }
+        $this->articleField('field_story', 'text_with_summary', 'text_textarea_with_summary');
+        $this->config('field.field.node.article.field_story')->set('settings.display_summary', true)->save();
+        $this->rebuildAll();
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_story' => [
+                'value' => '<p>Body</p>',
+                'summary' => 'Summary',
+                'format' => 'limited',
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        $fields = $this->named('field_story', $this->grantScope()['fields']);
+        self::assertSame(['limited:field_story[0][summary]', 'limited:field_story[0][value]'], self::sorted($fields));
+        $joined = $this->joined();
+        self::assertSame(400, $this->append($joined, 'field_story[0][format]', 'value', 'full'));
+        self::assertSame(400, $this->append($joined, 'full:field_story[0][value]', 'operations'));
+        self::assertSame(200, $this->append($joined, 'limited:field_story[0][value]', 'operations'));
+    }
+
+    /** What a draft kept of a text before its format was the field's: written in which, nothing tells. */
+    public function testADraftsTextsAndFormatsOfBeforeAreNotReplayed(): void
+    {
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'body' => [
+                'value' => '<p>Body</p>',
+                'format' => 'basic',
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        $id = $this->grantScope()['id'];
+        $before = [
+            'body[0][value]' => ['type' => 'text', 'initial' => '<p>Body</p>', 'formName' => 'body[0][value]'],
+            'body[0][format]' => ['type' => 'value', 'initial' => 'basic', 'formName' => 'body[0][format]'],
+        ];
+        $draft = $this->journal()->join($id, $before);
+        $this->journal()->append(
+            $id,
+            $before,
+            [
+                'id' => bin2hex(random_bytes(16)),
+                'field' => 'body[0][format]',
+                'kind' => 'value',
+                'value' => 'full',
+                'generation' => $draft['generation'],
+                'seen' => $draft['revision'],
+                'version' => 0,
+            ],
+            1,
+            'Before',
+        );
+
+        $joined = $this->joined();
+        self::assertSame(
+            ['basic:body[0][value]', 'basic:body[0][value][__mode__]'],
+            self::sorted($this->named('body', $joined['fields'])),
+        );
+        self::assertSame([], $joined['events']);
+        $this->open($node);
+        $this->saveShared(['title[0][value]' => 'Renamed']);
+        self::assertSame('Renamed', $this->stored($node)->label());
+        self::assertSame([['value' => '<p>Body</p>', 'format' => 'basic']], $this->texts($this->stored($node), 'body'));
+    }
+
+    /** Each editor's new text starts in a format of theirs. */
+    public function testANewEntitysTextIsSharedByThoseWritingInItsFormat(): void
+    {
+        $this->drupalLogin($this->drupalCreateUser(self::EDITOR));
+        $this->drupalGet('node/add/article');
+        $draft = (string) $this->grantScope()['draft'];
+        self::assertArrayHasKey('full:body[0][value]', $this->joinDraft()['fields']);
+
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $this->drupalGet('node/add/article', ['query' => ['draft' => $draft]]);
+        $joined = $this->joinDraft();
+        self::assertSame(
+            ['basic:body[0][value]', 'basic:body[0][value][__mode__]'],
+            self::sorted($this->named('body', $joined['fields'])),
+        );
+        self::assertSame([], $joined['conflicts']);
+    }
+
+    /** One whose editor adds it in a format a colleague may not use: nothing stored tells of it yet. */
+    public function testAnUnsavedItemInAFormatTheEditorMayNotUseIsWithheldFromThem(): void
+    {
+        $this->articleField('field_texts', 'text_long', 'text_textarea', ['cardinality' => -1]);
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_texts' => [
+                ['value' => '<p>Open</p>', 'format' => 'basic'],
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        $joined = $this->joined();
+        $member = ['alive' => true, 'order' => 2, 'recordId' => null];
+        self::assertSame(200, $this->append($joined, 'field_texts[@nadded]', 'value', $member));
+        self::assertSame(200, $this->append($joined, 'full:field_texts[nadded][value]', 'operations'));
+
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        $joined = $this->joined();
+        self::assertSame([], $this->named('field_texts', $joined['fields']));
+        self::assertSame([], $joined['events']);
+        foreach (['full:field_texts[nadded][value]', 'basic:field_texts[nadded][value]'] as $field) {
+            self::assertSame(400, $this->append($joined, $field, 'operations'));
+        }
+    }
+
+    /** A page that saved its text in another format leaves what colleagues wrote in the former unsaved. */
+    public function testASaveInAnotherFormatSettlesNothingOfTheFormer(): void
+    {
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'body' => [
+                'value' => '<p>Body</p>',
+                'format' => 'basic',
+            ],
+        ]);
+        $editor = $this->drupalCreateUser(self::EDITOR);
+        $this->open($node, $editor);
+        self::assertSame(200, $this->append($this->joined(), 'basic:body[0][value]', 'operations'));
+        $this->open($node);
+        $this->saveShared(['body[0][value]' => '<p>Switched</p>', 'body[0][format]' => 'full']);
+        $saved = [['value' => '<p>Switched</p>', 'format' => 'full']];
+        self::assertSame($saved, $this->texts($this->stored($node), 'body'));
+
+        $this->open($node);
+        $joined = $this->joinDraft();
+        self::assertSame('<p>Switched</p>', $joined['fields']['full:body[0][value]']['value']);
+        self::assertSame([], $joined['conflicts']);
+        $former = $this->journal()->replay(
+            $this->grantScope()['id'],
+            [
+                'basic:body[0][value]' => ['type' => 'rich', 'initial' => '<p>Body</p>'],
+            ],
+            0,
+        );
+        self::assertCount(1, $former['events']);
+        self::assertSame(-1, $former['savedRevision']);
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     *
+     * @return list<string>
+     */
+    private static function sorted(array $fields): array
+    {
+        $names = array_keys($fields);
+        sort($names);
+
+        return $names;
+    }
+
     /** The first of a node's paragraphs, or its last, is withheld from a writer: their draft shares none. */
     private function assertWithheld(NodeInterface $node): void
     {
@@ -410,7 +582,7 @@ final class TextFormatAccessTest extends SharedFormTestBase
         $joined = $this->joined();
         self::assertSame([], $this->named('field_parts', $joined['fields']));
         foreach (range(0, \count($node->get('field_parts')) - 1) as $delta) {
-            $name = "field_parts[p{$delta}][subform][field_rich][0][value]";
+            $name = "basic:field_parts[p{$delta}][subform][field_rich][0][value]";
             self::assertSame(400, $this->append($joined, $name, 'operations'));
         }
     }

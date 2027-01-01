@@ -15,6 +15,7 @@ function fakeSession(overrides = {}) {
       session.stopped = true;
     }),
     initializeControls: vi.fn(),
+    reconsider: vi.fn(),
     scanCollections: vi.fn(),
     ...overrides,
   };
@@ -1574,4 +1575,38 @@ test('a page without a shared form or without Drupal loads no draft', async () =
   await load({ drupal: false });
   expect(globalThis.Drupal).toBeUndefined();
   expect(session.initializeControls).not.toHaveBeenCalled();
+});
+
+test('a field switched to another format leaves the draft, which goes on', async () => {
+  build();
+  globalThis.drupalSettings = { editor: { formats: { full: { editor: 'ckeditor5' } } } };
+  const session = await load({ session: followed() });
+  const ckeditor5 = globalThis.Drupal.editors.ckeditor5;
+  ckeditor5.attach(body(), format);
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledOnce());
+  // As the session does: the field left has no editor awaited.
+  session.reconsider = vi.fn(() => session.handles[0].current.mockReturnValue(false));
+  ckeditor5.detach(body(), format, 'unload');
+  body().setAttribute('data-editor-active-text-format', 'plain_text');
+  await vi.waitFor(() => expect(session.reconsider).toHaveBeenCalledOnce());
+  expect(session.handles[0].failed).not.toHaveBeenCalled();
+  expect(session.handles[0].release).not.toHaveBeenCalled();
+});
+
+test("a format chosen in a select is looked at once Drupal heard it, on a shared form's alone", async () => {
+  const session = await load({ session: fakeSession({ reconsider: vi.fn() }) });
+  const form = document.querySelector('form');
+  const change = (html, parent = form) => {
+    parent.insertAdjacentHTML('beforeend', html);
+    parent.lastElementChild.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  change('<select name="body[0][format]"></select>');
+  expect(session.reconsider).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(session.reconsider).toHaveBeenCalledOnce());
+  change('<select name="other"></select>');
+  change('<input name="body[0][format]">');
+  change('<select name="alone[format]"></select>', document.body);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.reconsider).toHaveBeenCalledOnce();
 });

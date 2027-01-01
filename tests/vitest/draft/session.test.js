@@ -1,5 +1,4 @@
 // EasyAdmin's markup: its bridge's profile.
-import '../../../assets/bridges/easyadmin.js';
 vi.mock('@microsoft/fetch-event-source', () => ({ fetchEventSource: vi.fn(() => Promise.resolve()) }));
 
 vi.mock('../../../assets/draft/bar.js', async (original) => ({
@@ -8,6 +7,8 @@ vi.mock('../../../assets/draft/bar.js', async (original) => ({
 }));
 
 import { Model } from 'ckeditor5';
+import { registerBridge, resetBridges } from '../../../assets/bridge.js';
+import { EASYADMIN } from '../../../assets/bridges/easyadmin.js';
 import { OperationBuffer } from '../../../assets/ckeditor5/operation-buffer.js';
 import { confirmAction } from '../../../assets/draft/bar.js';
 import { DraftSession, sessionFor } from '../../../assets/draft/session.js';
@@ -4336,4 +4337,125 @@ test("the bar's Save asks for a plain submission when the form has no submit but
   const requested = vi.spyOn(form, 'requestSubmit').mockImplementation(() => {});
   session.saveFromBar();
   expect(requested).toHaveBeenCalledWith();
+});
+
+describe('a control holding what its field does not', () => {
+  // A host's: what a `data-other` element holds is its page's.
+  const host = { name: 'host', kept: (control) => control.hasAttribute('data-other') };
+  const fields = {
+    'a:Record[body]': { type: 'rich', initial: 'Body', formName: 'Record[body]' },
+    'a:Record[note]': { type: 'text', initial: 'Note', formName: 'Record[note]' },
+    'Record[name]': { type: 'text', initial: '' },
+  };
+  const html =
+    '<textarea name="Record[body]">Body</textarea><textarea name="Record[note]">Note</textarea><input name="Record[name]">';
+  const controls = (form) => ['body', 'note', 'name'].map((name) => form.elements.namedItem(`Record[${name}]`));
+  const grant = (after) => `${btoa(JSON.stringify({ fields: after }))}.signature`;
+
+  beforeEach(() => registerBridge(host));
+  afterEach(() => {
+    resetBridges();
+    registerBridge(EASYADMIN);
+  });
+
+  test('leaves the draft, whose other fields the page goes on sharing', async () => {
+    const { session, form, state, fetcher } = fixture(html, fields);
+    await session.ready;
+    const [body, note, name] = controls(form);
+    const { collaborate } = await session.editorConfiguration(body);
+    collaborate.ready();
+    await vi.waitFor(() => expect(form.dataset.collaborateState).toBe('saved'));
+
+    body.setAttribute('data-other', '');
+    note.setAttribute('data-other', '');
+    session.reconsider();
+    // Unsaved, as no one else has it.
+    expect(form.dataset.collaborateState).toBe('draft');
+    expect(session.clean()).toBe(false);
+    expect(await session.editorConfiguration(body)).toEqual({});
+    expect(await session.follows(body)).toBe(false);
+    // Its editor going awaits no other.
+    collaborate.release();
+    expect(session.editorWaiters.size).toBe(0);
+    // Neither what is typed there nor what a peer sends crosses.
+    note.value = 'Own';
+    note.dispatchEvent(new Event('input'));
+    name.value = 'Shared';
+    name.dispatchEvent(new Event('input'));
+    state.events.push({
+      id: 'peer',
+      field: 'a:Record[note]',
+      kind: 'operations',
+      revision: ++state.revision,
+      version: 2,
+      operations: [],
+    });
+    await session.flush();
+    expect(note.value).toBe('Own');
+    const sent = fetcher.mock.calls.filter(([url]) => url === '/append').map(([, { body: sent }]) => JSON.parse(sent));
+    expect(sent.map(({ field }) => field)).toEqual(['Record[name]']);
+    expect(session.stopped).toBeFalsy();
+  });
+
+  test('back to what the field holds, has content the draft would replace: the draft stops', async () => {
+    const { session, form } = fixture(html, fields);
+    await session.ready;
+    const [body, note] = controls(form);
+    (await session.editorConfiguration(body)).collaborate.ready();
+    note.setAttribute('data-other', '');
+    session.reconsider();
+    note.removeAttribute('data-other');
+    note.value = 'Own';
+    session.reconsider();
+    expect(form.dataset.collaborateState).toBe('unavailable');
+    expect(note.value).toBe('Own');
+    session.reconsider();
+  });
+
+  test('follows no draft from the start, its editor awaited by none', async () => {
+    const { session, form } = fixture(html.replaceAll('<textarea', '<textarea data-other'), fields);
+    // Nothing to look at before the draft is joined.
+    session.reconsider();
+    await session.ready;
+    expect(session.editorWaiters.size).toBe(0);
+    expect(controls(form)[2].hasAttribute('inert')).toBe(false);
+    expect(controls(form)[1].value).toBe('Note');
+    expect(form.dataset.collaborateState).toBe('draft');
+  });
+
+  test.each([
+    ['saved anew by a peer', { ...fields, 'a:Record[note]': { ...fields['a:Record[note]'], initial: 'New' } }, true],
+    ['unchanged', fields, false],
+  ])('and its record %s', async (_, after, stops) => {
+    const { session, form, configuration } = fixture(html, fields);
+    await session.ready;
+    controls(form)[1].setAttribute('data-other', '');
+    session.reconsider();
+    (await session.editorConfiguration(controls(form)[0])).collaborate.ready();
+    await session.refreshConfiguration({ ...configuration, grant: grant(after) });
+    expect(form.dataset.collaborateState).toBe(stops ? 'incompatible' : 'draft');
+  });
+
+  test('stops once its record holds the field as another', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    registerBridge({ ...host, kept: (_control, key) => key.startsWith('b:') });
+    const { session, form, configuration } = fixture(html, fields);
+    await session.ready;
+    const { 'a:Record[note]': note, ...others } = fields;
+    await session.refreshConfiguration({ ...configuration, grant: grant({ ...others, 'b:Record[note]': note }) });
+    expect(form.dataset.collaborateState).toBe('incompatible');
+  });
+
+  test('a field naming the control of another binds nothing', async () => {
+    const { session, form } = fixture(html, fields);
+    await session.ready;
+    session.state.fields = {
+      'c:Record[note]': { type: 'text', initial: 'Other', formName: 'Record[note]' },
+      ...session.state.fields,
+    };
+    session.bound = new WeakMap();
+    session.initializeControls();
+    expect(session.adapters.has('c:Record[note]')).toBe(false);
+    expect(controls(form)[1].value).toBe('Note');
+  });
 });

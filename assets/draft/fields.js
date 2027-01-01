@@ -91,7 +91,8 @@ export function initializeText(session, control, name, state) {
   session.register(name, buffer);
   control.value = value();
   const input = () => {
-    if (session.applying) return;
+    // A field that left the draft is the page's alone.
+    if (session.applying || session.left.has(name)) return;
     const before = value();
     const after = control.value;
     if (before === after) return;

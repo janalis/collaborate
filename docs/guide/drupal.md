@@ -237,6 +237,20 @@ stands, and the colleague's change is kept. So it is for a term, a block or a
 media item, whose form Drupal would save over the change. Reload the page: its
 draft still has the unsaved changes.
 
+## Text formats
+
+A formatted text is shared by the pages that show it in the same format: what is
+written in one never enters another but through the filter Drupal applies as a
+format is switched.
+
+- Switching a text's format takes it out of the page's draft until the form is
+  opened again; its other fields stay shared. The format itself is never
+  shared.
+- Once a text is saved in another format, the pages that still show the former
+  one stop their draft, and ask for a reload.
+- On a new entity, editors whose default formats differ each write a text of
+  their own: the first save keeps its author's.
+
 ## Limits
 
 - A field whose name is in

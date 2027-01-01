@@ -459,8 +459,16 @@ final class EntityForms
     private function savedValues(array $fields, array $submitted, ContentEntityInterface $entity): array
     {
         $values = [];
+        $stored = self::byControl($fields);
+        $shown = self::byControl($submitted);
         foreach ($fields + $submitted as $key => $field) {
             if (FieldDefinitions::prototype($key)) {
+                continue;
+            }
+            // A text saved in another format than the record's: what the draft holds of the former stays unsaved, and
+            // it followed nothing of the other, which the pages opened next start from the record.
+            $control = $field['formName'] ?? $key;
+            if (($stored[$control] ?? $key) !== $key || ($shown[$control] ?? $key) !== $key) {
                 continue;
             }
             $values[$key] = FieldNames::isMode($key)
@@ -502,6 +510,21 @@ final class EntityForms
         }
 
         return $values;
+    }
+
+    /**
+     * @param array<string, SchemaField> $fields
+     *
+     * @return array<string, string> the field of each control, by the control's name
+     */
+    private static function byControl(array $fields): array
+    {
+        $keys = [];
+        foreach ($fields as $key => $field) {
+            $keys[$field['formName'] ?? $key] = $key;
+        }
+
+        return $keys;
     }
 
     /** A submitted value, typed as the record's: a checkbox's `1` is true, a select's `''` among none is null. */
@@ -669,11 +692,10 @@ final class EntityForms
      *
      * @param bool $rich   whether a formatted text's value is its CKEditor 5's, shared as rich text
      * @param bool $fresh  whether a field's `initial` is what the form was submitted with, not what it showed
-     * @param bool $hidden whether a formatted text's value is hidden behind an editor the draft does not follow
      *
      * @return array<string, SchemaField>
      */
-    private function fields(array $element, bool $rich = false, bool $fresh = false, bool $hidden = false): array
+    private function fields(array $element, bool $rich = false, bool $fresh = false): array
     {
         $fields = [];
         $options = 'checkboxes' === ($element['#type'] ?? null);
@@ -695,20 +717,30 @@ final class EntityForms
             $type = \is_string($child['#type'] ?? null) ? $child['#type'] : null;
             $name = \is_string($child['#name'] ?? null) ? $child['#name'] : null;
             if ('text_format' === $type) {
-                $editor = self::editor($child);
+                $format = self::format($child);
+                // Without a format there is nothing to tell a peer's content by.
+                if (null === $format) {
+                    continue;
+                }
+                $editor = self::editor($format);
                 $shared = 'ckeditor5' === $editor && \in_array('text_format', $this->rich, true);
                 // A format edited in an editor the draft does not follow (another than CKEditor 5, or CKEditor 5 with
                 // rich text not shared) hides the value's textarea: what is typed there would not be shared, and a
-                // peer's edits would be lost, so the value and its format stay out of the draft. Its summary does not.
-                $fields += $this->fields($child, $shared, $fresh, null !== $editor && !$shared);
+                // peer's edits would be lost, so the value stays out of the draft. Its summary does not.
+                if (null !== $editor && !$shared) {
+                    unset($child['value']);
+                }
+                // The format is each page's own, and names the fields of its content: pages in other formats share
+                // none of it, so a text goes from one format to another through Drupal's filter alone. An item's
+                // weight, which Drupal puts beside them, is its member's order.
+                unset($child['format'], $child['_weight']);
+                foreach ($this->fields($child, $shared, $fresh) as $field => $definition) {
+                    $fields[$format . ':' . $field] = $definition + ['formName' => $field];
+                }
                 continue;
             }
             if (\in_array($type, self::DATES, true)) {
                 $fields += $this->date($child, $type, $fresh);
-                continue;
-            }
-            // The value and its format go together: a peer's format switch would put this page's own value under it.
-            if ($hidden && ('value' === $key || 'format' === $key)) {
                 continue;
             }
             if (null !== $name && null !== $type && !$this->excluded($name)) {
@@ -857,9 +889,12 @@ final class EntityForms
         $prefix = $path . '[' . $from . ']';
         $prototype = [];
         foreach (self::unweighted($this->fields([$widget[$source]]), $path, (string) $from) as $name => $field) {
-            if (!str_starts_with($name, $prefix)) {
+            // A formatted text's field is its format's, then the control's name.
+            $control = $field['formName'] ?? $name;
+            if (!str_starts_with($control, $prefix)) {
                 continue;
             }
+            $lead = substr($name, 0, \strlen($name) - \strlen($control));
             if (null === $empty) {
                 $field['initial'] = match (true) {
                     FieldNames::isMode($name) => $field['initial'],
@@ -872,7 +907,7 @@ final class EntityForms
             if (isset($field['formName'])) {
                 $field['formName'] = FieldNames::entryPrototype($path) . substr($field['formName'], \strlen($prefix));
             }
-            $prototype[FieldNames::entryPrototype($path) . substr($name, \strlen($prefix))] = $field;
+            $prototype[$lead . FieldNames::entryPrototype($path) . substr($control, \strlen($prefix))] = $field;
         }
 
         return [] === $prototype ? $this->unshared($path) : $fields + $prototype;
@@ -1086,21 +1121,26 @@ final class EntityForms
         return \in_array(strtolower(str_replace(['_', '-'], '', $name)), $this->sensitive, true);
     }
 
-    /** The editor a formatted text's format is edited with (`ckeditor5`), or null for a plain textarea. */
-    private static function editor(array $element): ?string
+    /**
+     * The format a formatted text shows (chosen anew in a rebuilt form) when it is one the field offers, else its own.
+     */
+    private static function format(array $element): ?string
     {
         // @mago-expect analysis:mixed-assignment a render array's element, checked right below
         $select = $element['format']['format'] ?? [];
-        // The format the form shows (chosen anew in a rebuilt form), when it is one the field offers; else its own.
         // @mago-expect analysis:mixed-assignment a submitted value, checked right below
         $shown = \is_array($select) ? $select['#value'] ?? null : null;
         // @mago-expect analysis:mixed-assignment a render array's value, checked right below
         $format = \is_string($shown) && \is_array($select['#options'] ?? null) && isset($select['#options'][$shown])
             ? $shown
             : $element['format']['format']['#default_value'] ?? $element['#format'] ?? null;
-        if (!\is_string($format)) {
-            return null;
-        }
+
+        return \is_string($format) && '' !== $format ? $format : null;
+    }
+
+    /** The editor a format is edited with (`ckeditor5`), or null for a plain textarea. */
+    private static function editor(string $format): ?string
+    {
         $entities = \Drupal::entityTypeManager();
         // A site without the Editor module edits every format in a plain textarea.
         if (!$entities->hasDefinition('editor')) {

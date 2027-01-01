@@ -3,7 +3,7 @@
 /**
  * @file
  * The test site's content and editors, run by `drush php:script` once the module is installed: editors alice, bob
- * and carol (password: their name) with the content editor role, one article with two notes, paragraphs of three types
+ * and carol (password: their name) with the content editor role, dora who may also use the Full HTML format, one article with two notes, paragraphs of three types
  * (text, quote, and account, with a list whose name is sensitive), pages a dossier holds inline, events with a date, and notifications with one topic and one type, as the Playwright scenarios expect them. The article type and the role are core's recipes.
  */
 
@@ -33,6 +33,19 @@ foreach (['alice', 'bob', 'carol'] as $name) {
   $account = user_load_by_name($name) ?: User::create(['name' => $name, 'mail' => "$name@example.com", 'status' => 1]);
   $account->setPassword($name);
   $account->addRole('content_editor');
+  $account->save();
+}
+
+// Carol has a second format to choose, and dora, who edits as they do, the one that filters nothing.
+foreach (['carol' => 'restricted_html', 'dora' => 'full_html'] as $name => $format) {
+  if (NULL === Role::load($format . '_editor')) {
+    Role::create(['id' => $format . '_editor', 'label' => $format . ' editor'])->save();
+  }
+  Role::load($format . '_editor')->grantPermission('use text format ' . $format)->save();
+  $account = user_load_by_name($name) ?: User::create(['name' => $name, 'mail' => "$name@example.com", 'status' => 1]);
+  $account->setPassword($name);
+  $account->addRole('content_editor');
+  $account->addRole($format . '_editor');
   $account->save();
 }
 

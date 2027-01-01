@@ -22,6 +22,7 @@ function setup(html, initial, text = false) {
       }
     },
     schedule: vi.fn(),
+    left: new Map(),
     register: vi.fn(),
   };
   sessions.push(session);

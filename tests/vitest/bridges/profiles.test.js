@@ -68,3 +68,46 @@ describe('Drupal', () => {
     expect(DRUPAL.collections.changed).toEqual(['collaborate:rows-changed']);
   });
 });
+
+describe("Drupal's formatted texts", () => {
+  const kept = (html, key = 'basic:body[0][value]', name = 'body[0][value]') => {
+    document.body.innerHTML = `<form>${html}</form>`;
+    return DRUPAL.kept(document.querySelector(`[name="${name}"]`), key, name);
+  };
+  const select = (format) =>
+    `<select name="body[0][format]"><option value="basic"></option><option value="full"${format === 'full' ? ' selected' : ''}></option></select>`;
+
+  test.each([
+    ['in the field’s format', `<textarea name="body[0][value]"></textarea>${select('basic')}`, false],
+    ['in another', `<textarea name="body[0][value]"></textarea>${select('full')}`, true],
+    [
+      'whose editor is the field’s still, Drupal asking before it changes',
+      `<textarea name="body[0][value]" data-editor-active-text-format="basic"></textarea>${select('full')}`,
+      false,
+    ],
+    [
+      'whose editor is another’s',
+      `<textarea name="body[0][value]" data-editor-active-text-format="full"></textarea>${select('full')}`,
+      true,
+    ],
+    ['of the one format there is', '<textarea name="body[0][value]"></textarea>', false],
+  ])('one %s', (_, html, expected) => {
+    expect(kept(html)).toBe(expected);
+  });
+
+  test('a summary is in its text’s format', () => {
+    const html = `<textarea name="body[0][summary]"></textarea><textarea name="body[0][value]"></textarea>${select('full')}`;
+    expect(kept(html, 'basic:body[0][summary]', 'body[0][summary]')).toBe(true);
+    expect(kept(html, 'full:body[0][summary]', 'body[0][summary]')).toBe(false);
+  });
+
+  test('a summary whose text is not in the form is in the format chosen', () => {
+    const html = `<textarea name="body[0][summary]"></textarea>${select('full')}`;
+    expect(kept(html, 'basic:body[0][summary]', 'body[0][summary]')).toBe(true);
+  });
+
+  test('any other field is the draft’s', () => {
+    expect(kept('<input name="title[0][value]">', 'title[0][value]', 'title[0][value]')).toBe(false);
+    expect(DRUPAL.kept(document.createElement('div'), 'basic:body[0][value]', 'body[0][value]')).toBe(false);
+  });
+});

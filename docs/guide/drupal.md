@@ -10,8 +10,8 @@ the bundle to Drupal's administration, on Claro or Gin:
 
 - **Shared drafts of content entity forms.** Editors of the same node (or
   term, media, block content, user…) share one draft: text fields, CKEditor
-  5 fields as rich text, selects, checkboxes, radios and autocompletes, the
-  items of multi-value fields, added, removed and reordered, paragraphs and
+  5 fields as rich text, selects, checkboxes, radios, dates and
+  autocompletes, the items of multi-value fields, added, removed and reordered, paragraphs and
   the entities Inline Entity Form's simple widget edits. Save goes
   through the entity form's own validation and submission; a new entity's
   form is drafted together through its invitation link and created once.
@@ -203,3 +203,10 @@ inline are created once, by the save.
   sent.
 - A field's `#states` that names another field's item by its position no
   longer finds it: the item's controls are named by their key.
+- A date with a time is not shared with an editor whose time zone is not the
+  site's: Drupal shows it in each editor's own, and the same text would be
+  another moment. Their page saves the time it shows, not one changed in the
+  draft.
+- On a new entity's form, a date that starts at the present second ("Authored
+  on") is each page's own: the entity is created with the one on the page that
+  saves it.

@@ -44,6 +44,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On PostgreSQL, a page that joins or polls a draft while a peer writes reads it
   at one moment: the reply could hold edits newer than the revision it named, and
   the page applied them twice.
+- Drupal: opening a shared form no longer blanks its dates, which the next Save
+  stored. Each date and time starts from the stored one; a draft kept from
+  before takes the stored ones when it is opened. A time stays out of the draft
+  for an editor whose time zone is not the site's, and so does a date that
+  starts at the present second ("Authored on") on a new entity's form.
 
 ### Removed
 

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Drupal\collaborate\Bridge;
 
 use Drupal\Core\Access\CsrfTokenGenerator;
+use Drupal\Core\Datetime\DrupalDateTime;
+use Drupal\Core\Datetime\Element\Datelist;
+use Drupal\Core\Datetime\Element\Datetime;
 use Drupal\Core\Entity\ContentEntityFormInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Element\EntityAutocomplete;
@@ -71,6 +74,15 @@ final class EntityForms
         'language_select',
         'weight',
     ];
+
+    /** Form API's dates, whose controls name no default of their own. */
+    private const array DATES = ['datetime', 'datelist'];
+
+    /** A date's controls: a draft kept from before they had a value of their own takes the record's. */
+    private const string DATE_SCHEMA = 'drupal-date:1';
+
+    /** The form state value naming the controls that started at the present second, which a rebuild submits. */
+    private const string PRESENT = 'collaborate_present';
 
     /** Form API's own values, never a field of the entity. */
     private const array INTERNAL = ['form_build_id', 'form_token', 'form_id', 'op', 'changed'];
@@ -186,7 +198,10 @@ final class EntityForms
         $object = $state->getFormObject();
         $this->form = $object instanceof ContentEntityFormInterface ? $object : null;
         ItemKeys::rename($form);
-        $scope = $this->scope($form, $sharing);
+        if ($sharing['record']['new'] && !$state->has(self::PRESENT)) {
+            $state->set(self::PRESENT, self::present($form));
+        }
+        $scope = $this->scope($form, $sharing, self::names($state));
         $state->set('collaborate_scope', $scope);
         $configuration = $this->drafts->configuration(
             $scope,
@@ -230,7 +245,7 @@ final class EntityForms
         \assert($object instanceof ContentEntityFormInterface);
         $this->form = $object;
         // The form as submitted: what its controls hold, its items under their keys.
-        $submitted = $this->fields($form, fresh: true);
+        $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
         // The save compares the record with what the draft last saw of it: the form the record builds now.
         $record = $this->record($object);
         $this->drafts->begin(
@@ -396,19 +411,71 @@ final class EntityForms
     }
 
     /**
-     * @param Sharing $sharing
+     * @param Sharing             $sharing
+     * @param array<string, true> $except  the controls each page keeps to itself
      *
      * @return Scope
      */
-    private function scope(array $form, array $sharing): array
+    private function scope(array $form, array $sharing, array $except): array
     {
         /** @var Scope */
         return $this->drafts->scope(
             $sharing['record'],
             $sharing['permission'],
             $sharing['request'],
-            $this->fields($form),
+            array_diff_key($this->fields($form), $except),
         );
+    }
+
+    /** @return array<string, true> the controls a new entity's form started at the present second */
+    private static function names(FormStateInterface $state): array
+    {
+        /** @var array<string, true> */
+        return $state->get(self::PRESENT) ?? [];
+    }
+
+    /**
+     * The controls of the dates that start at the present second ("Authored on"): every page of a new entity opens
+     * with its own, which the others' would contradict.
+     *
+     * @return array<string, true>
+     */
+    private static function present(array $element): array
+    {
+        $names = [];
+        foreach (self::elements($element) as $child) {
+            foreach (self::startsNow($child) ? self::elements($child) : [] as $part) {
+                $names[\is_string($part['#name'] ?? null) ? $part['#name'] : ''] = true;
+            }
+            $names += self::present($child);
+        }
+
+        return $names;
+    }
+
+    /** @return array<array-key, array<array-key, mixed>> */
+    private static function elements(array $element): array
+    {
+        /** @var array<array-key, array<array-key, mixed>> */
+        return array_filter(
+            $element,
+            static fn(mixed $child, string|int $key): bool => \is_array($child) && Element::child((string) $key),
+            \ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    private static function startsNow(array $element): bool
+    {
+        if (!\in_array($element['#type'] ?? null, self::DATES, true)) {
+            return false;
+        }
+        $date = ($element['#default_value'] ?? null) instanceof DrupalDateTime ? $element['#default_value'] : null;
+        if (null === $date || $date->hasErrors()) {
+            return false;
+        }
+        $clock = \Drupal::time();
+
+        return $date->getTimestamp() >= $clock->getRequestTime() && $date->getTimestamp() <= $clock->getCurrentTime();
     }
 
     /**
@@ -451,6 +518,10 @@ final class EntityForms
                 $fields += $this->fields($child, $shared, $fresh, null !== $editor && !$shared);
                 continue;
             }
+            if (\in_array($type, self::DATES, true)) {
+                $fields += $this->date($child, $type, $fresh);
+                continue;
+            }
             // The value and its format go together: a peer's format switch would put this page's own value under it.
             if ($hidden && ('value' === $key || 'format' === $key)) {
                 continue;
@@ -469,6 +540,72 @@ final class EntityForms
         }
 
         return $fields;
+    }
+
+    /**
+     * A date's controls by value, each starting from what it shows of the stored date: they name no default of
+     * their own, and a form shown again holds what was submitted. A time shown in the time zone of an editor who
+     * chose another than the site's is theirs alone: its text is another moment for the others.
+     *
+     * @return array<string, SchemaField>
+     */
+    private function date(array $element, string $type, bool $fresh): array
+    {
+        $parts = self::elements($element);
+        // The "datetime-local" control holds both.
+        $timed =
+            isset($parts['time'])
+            || isset($parts['hour'])
+            || 'datetime-local' === ($element['#date_date_element'] ?? null);
+        if ($timed && !self::siteZone($element['#date_timezone'] ?? null)) {
+            return [];
+        }
+        $shown = $fresh ? $element : self::shown($element, $type);
+        $fields = $this->fields($element, fresh: true);
+        foreach ($parts as $part => $control) {
+            $name = \is_string($control['#name'] ?? null) ? $control['#name'] : '';
+            if (!isset($fields[$name])) {
+                continue;
+            }
+            $fields[$name]['initial'] = \is_scalar($shown[$part]['#value'] ?? null)
+                ? (string) $shown[$part]['#value']
+                : '';
+            $fields[$name]['schema'] ??= self::DATE_SCHEMA;
+        }
+
+        return $fields;
+    }
+
+    /**
+     * A date's element as Form API builds it from its default.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function shown(array $element, string $type): array
+    {
+        $state = new FormState();
+        // Form API moves the date to the element's time zone, and rounds it: on a copy.
+        $element['#default_value'] = ($element['#default_value'] ?? null) instanceof DrupalDateTime
+            ? clone $element['#default_value']
+            : null;
+        $complete = [];
+        if ('datelist' === $type) {
+            $element['#value'] = Datelist::valueCallback($element, false, $state);
+
+            return Datelist::processDatelist($element, $state, $complete);
+        }
+        $element['#value'] = Datetime::valueCallback($element, false, $state);
+
+        return Datetime::processDatetime($element, $state, $complete);
+    }
+
+    /** Whether a date's time zone is every editor's: the site's, or one the element sets. */
+    private static function siteZone(mixed $zone): bool
+    {
+        // @mago-expect analysis:mixed-assignment a configuration's value, checked right below
+        $site = \Drupal::config('system.date')->get('timezone.default');
+
+        return !\is_string($site) || '' === $site || $zone === $site || date_default_timezone_get() !== $zone;
     }
 
     /**

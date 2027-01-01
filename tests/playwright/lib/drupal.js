@@ -20,6 +20,19 @@ export function article(title, body = '<p>Hello world</p>', notes = []) {
   );
 }
 
+/** A new event of its own for a scenario, with the moment it starts (`2027-05-14T12:30:00`, UTC): its id. */
+export function event(title, starts) {
+  return Number(
+    drush(`$n = \\Drupal\\node\\Entity\\Node::create(['type' => 'event', 'title' => ${JSON.stringify(title)},
+      'field_starts' => ${JSON.stringify(starts)}]); $n->save(); echo $n->id();`)
+  );
+}
+
+/** The moment an event starts, as saved. */
+export function savedStart(id) {
+  return drush(`echo \\Drupal\\node\\Entity\\Node::load(${id})->get('field_starts')->value;`);
+}
+
 /** A new article of its own for a scenario, with its parts (`[type, text]` paragraphs): its id. */
 export function articleWithParts(title, parts) {
   return Number(

@@ -17,7 +17,7 @@ field, and one Save records the work of both.
 - **Shared drafts of content entity forms**: nodes, terms, media, block
   content, users… Text fields, CKEditor 5 fields as rich text (concurrent
   edits merged, not overwritten), selects, checkboxes, radios,
-  autocompletes, the items of multi-value fields (added, removed,
+  dates, autocompletes, the items of multi-value fields (added, removed,
   reordered), [Paragraphs](https://www.drupal.org/project/paragraphs) and
   the entities [Inline Entity Form](https://www.drupal.org/project/inline_entity_form)'s
   simple widget edits. The draft survives a reload or a closed tab. Save
@@ -82,6 +82,8 @@ what is missing.
   are each editor's own.
 - A field's `#states` that names another field's item by its position no
   longer finds it: the items' controls are named by their key.
+- A date with a time is not shared with an editor whose time zone is not the
+  site's, nor is "Authored on" on a new node's form.
 - The administration only: front-end forms are not shared.
 
 ## Similar modules

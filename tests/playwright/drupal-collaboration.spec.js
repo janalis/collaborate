@@ -1,4 +1,4 @@
-import { article, drush, expect, test } from './lib/drupal.js';
+import { article, drush, event, expect, savedStart, test } from './lib/drupal.js';
 
 // The Drupal module on Claro: entity forms shared as drafts, the others in Navigation's top bar, listings
 // refreshed by a save elsewhere, and the bell.
@@ -62,6 +62,33 @@ test.describe('an article edited by two editors', () => {
       .poll(() => carol.page.evaluate(() => window.beforeTheSave ?? null).catch(() => 'reloading'))
       .toBeNull();
     await expect(carol.page.locator('body')).toContainText(after);
+  });
+});
+
+test.describe('an event edited by two editors', () => {
+  test('keeps its stored date and time, and shares a change of its date', async ({ editor }) => {
+    const id = event('Launch', '2027-05-14T12:30:00');
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    const [date, time] = ['date', 'time'].map((part) => `input[name="field_starts[0][value][${part}]"]`);
+    for (const person of [alice, bob]) {
+      await person.edit(id);
+      // The draft is joined, and has written its values into the page.
+      await expect(person.page.locator(date)).toHaveValue('2027-05-14');
+      await expect(person.page.locator(time)).toHaveValue(/^\d\d:30:00$|^\d\d:30$/);
+    }
+    await alice.title.fill('Launch party');
+    await expect(bob.title).toHaveValue('Launch party');
+    await bob.save(id);
+    expect(savedStart(id)).toBe('2027-05-14T12:30:00');
+
+    await alice.edit(id);
+    await bob.edit(id);
+    await expect(bob.page.locator(date)).toHaveValue('2027-05-14');
+    await bob.page.locator(date).fill('2027-06-01');
+    await expect(alice.page.locator(date)).toHaveValue('2027-06-01');
+    await alice.save(id);
+    expect(savedStart(id)).toBe('2027-06-01T12:30:00');
   });
 });
 

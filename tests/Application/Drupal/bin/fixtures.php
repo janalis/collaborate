@@ -4,7 +4,7 @@
  * @file
  * The test site's content and editors, run by `drush php:script` once the module is installed: editors alice, bob
  * and carol (password: their name) with the content editor role, one article with two notes, paragraphs of two types
- * (text, quote), pages a dossier holds inline, and notifications with one topic and one type, as the Playwright scenarios expect them. The article type and the role are core's recipes.
+ * (text, quote), pages a dossier holds inline, events with a date, and notifications with one topic and one type, as the Playwright scenarios expect them. The article type and the role are core's recipes.
  */
 
 declare(strict_types=1);
@@ -115,6 +115,24 @@ if (NULL === FieldStorageConfig::loadByName('node', 'field_related')) {
     ->save();
 }
 
+// Events, each with the date and time it starts.
+\Drupal::service('module_installer')->install(['datetime']);
+if (NULL === NodeType::load('event')) {
+  NodeType::create(['type' => 'event', 'name' => 'Event'])->save();
+}
+if (NULL === FieldStorageConfig::loadByName('node', 'field_starts')) {
+  FieldStorageConfig::create([
+    'field_name' => 'field_starts',
+    'entity_type' => 'node',
+    'type' => 'datetime',
+    'settings' => ['datetime_type' => 'datetime'],
+  ])->save();
+  FieldConfig::create(['field_name' => 'field_starts', 'entity_type' => 'node', 'bundle' => 'event', 'label' => 'Starts'])->save();
+  \Drupal::service('entity_display.repository')->getFormDisplay('node', 'event')
+    ->setComponent('field_starts', ['type' => 'datetime_default', 'weight' => 5])
+    ->save();
+}
+
 if ([] === \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('title', 'Shared article')->execute()) {
   Node::create([
     'type' => 'article',
@@ -128,6 +146,7 @@ if ([] === \Drupal::entityQuery('node')->accessCheck(FALSE)->condition('title', 
 Role::load('content_editor')
   ->grantPermission('create page content')
   ->grantPermission('edit any page content')
+  ->grantPermission('edit any event content')
   ->grantPermission('edit any dossier content')
   ->save();
 

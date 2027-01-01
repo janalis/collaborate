@@ -48,13 +48,13 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     /** The bar's, dialogs' and notices' strings, by the key the client reads them under (domain `collaborate`). */
     public const array MESSAGES = FormDraft::MESSAGES;
 
-    /** @var \WeakMap<FormInterface, string> Collections rekeyed by stable keys the record does not store, with their paths. */
+    /** @var \WeakMap<FormInterface, true> Collections whose data is a plain list, which stores no key. */
     private \WeakMap $lists;
 
     /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, array-key>}> The record's own collections a form edits by reference, with the key each stable key stands for. */
     private \WeakMap $collections;
 
-    /** Describes the fields of the root form, reading the collections it rekeyed from {@see $lists}. */
+    /** Describes the fields of the root form. */
     private readonly FormSchemaDescriber $schema;
 
     /** The default `collaborate.drafts.position_field`: the child that marks an ordered collection entry. */
@@ -81,7 +81,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     ) {
         $this->lists = new \WeakMap();
         $this->collections = new \WeakMap();
-        $this->schema = new FormSchemaDescriber($this->lists, $identifier, $keys, $importMap, $options);
+        $this->schema = new FormSchemaDescriber($identifier, $keys, $importMap, $options);
     }
 
     public static function getExtendedTypes(): iterable
@@ -132,10 +132,9 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                     $names[$stable] = $key;
                 }
                 if (\is_array($data) && array_is_list($data)) {
-                    $this->lists[$form] = $path;
+                    $this->lists[$form] = true;
                 }
                 if ($data instanceof Collection && $form->getConfig()->getByReference()) {
-                    $this->lists[$form] = $path;
                     $this->collections[$form] = [$data, $names];
                 }
                 $event->setData($data instanceof Collection ? new ArrayCollection($keyed) : $keyed);

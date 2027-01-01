@@ -17,7 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A draft reads the saved record as the form does: through a field's `getter` or a
   custom data mapper, which failed the save, and with any scalar as the string its
   control shows. A number or boolean in a custom field type was a conflict after
-  every save.
+  every save, and so was each entry of a Doctrine collection with a transformer.
 - A Gedmo translatable property declared private in a parent class has its own
   draft per locale: its locales shared one, so a French page showed the English
   draft's text, and a false conflict.

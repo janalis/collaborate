@@ -52,12 +52,9 @@ final class FormSchemaDescriber
     private array $sensitive;
 
     /**
-     * @param \WeakMap<FormInterface, string> $lists the collections the extension rekeyed by stable keys the record
-     *   does not store, shared with it: their entries are read from their children
      * @param Options $options the `collaborate.drafts` configuration
      */
     public function __construct(
-        private readonly \WeakMap $lists,
         private readonly RecordIdentifierInterface $identifier = new RecordIdentifier(),
         private readonly FieldKeyResolverInterface $keys = new FieldKeyResolver(),
         private readonly ?ImportMapConfigReader $importMap = null,
@@ -216,20 +213,20 @@ final class FormSchemaDescriber
      */
     private function freshValues(FormInterface $form): array
     {
-        // SUBMIT stored a collection's entries under the record's own keys; the stable keys name the children only,
-        // which hold the entries it was built from.
-        /** @var array<array-key, mixed>|object|null $owner */
-        $owner = isset($this->lists[$form])
-            ? array_map(static fn(FormInterface $entry): mixed => $entry->getData(), $form->all())
-            : $form->getData();
         $source = self::mapping($form);
         $config = $source->getConfig();
-        /** @var array<array-key, mixed>|object|null $shown Compound children address the parent's transformed view data. */
-        $shown = array_reduce(
-            [...$config->getModelTransformers(), ...$config->getViewTransformers()],
-            static fn(mixed $value, DataTransformerInterface $transformer): mixed => $transformer->transform($value),
-            $owner,
-        );
+        // Compound children address the parent's transformed view data. A collection's is read from its entries: they
+        // are named by stable keys its data does not store, and hold what its transformers already gave.
+        /** @var array<array-key, mixed>|object|null $shown */
+        $shown = \in_array('collection', $this->types($form), true)
+            ? array_map(static fn(FormInterface $entry): mixed => $entry->getData(), $form->all())
+            : array_reduce(
+                [...$config->getModelTransformers(), ...$config->getViewTransformers()],
+                static fn(mixed $value, DataTransformerInterface $transformer): mixed => $transformer->transform(
+                    $value,
+                ),
+                $form->getData(),
+            );
         // A mapper may read any field of its form, those of its groups included.
         $mapped = new \RecursiveIteratorIterator(new InheritDataAwareIterator(new \ArrayIterator($source->all())));
         $own = array_filter(

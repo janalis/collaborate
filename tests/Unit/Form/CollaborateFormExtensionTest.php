@@ -1479,6 +1479,67 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame(['one', 'two'], $record->tracks->toArray());
     }
 
+    /** @return iterable<string, array{object, bool}> */
+    public static function transformedCollections(): iterable
+    {
+        yield 'a plain list' => [
+            new class {
+                /** @var list<string> */
+                public array $tags = ['one'];
+            },
+            true,
+        ];
+        foreach ([
+            'a collection edited by reference' => true,
+            'a collection edited by value' => false,
+        ] as $case => $byReference) {
+            yield $case => [
+                new class {
+                    /** @param Collection<array-key, string> $tags */
+                    public function __construct(
+                        public Collection $tags = new ArrayCollection(['one']),
+                    ) {}
+                },
+                $byReference,
+            ];
+        }
+    }
+
+    #[DataProvider('transformedCollections')]
+    public function testASavedSnapshotReadsACollectionAsItsTransformersShowIt(object $record, bool $byReference): void
+    {
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'tags',
+            CollectionType::class,
+            ['entry_type' => TextType::class, 'allow_add' => true, 'by_reference' => $byReference],
+        );
+        // The record stores the tags bare; the page shows them marked.
+        $mark = static fn(string $tag): string => '#' . $tag;
+        $strip = static fn(string $tag): string => substr($tag, 1);
+        $builder->get('tags')->addModelTransformer(
+            \is_array($record->tags)
+                ? new CallbackTransformer(
+                    static fn(?array $tags): array => array_map($mark, $tags ?? []),
+                    static fn(array $tags): array => array_map($strip, $tags),
+                )
+                : new CallbackTransformer(
+                    static fn(?Collection $tags): array => array_map($mark, $tags?->toArray() ?? []),
+                    static fn(array $tags): Collection => new ArrayCollection(array_map($strip, array_values($tags))),
+                ),
+        );
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['tags' => ['p0' => '#one', 'n1' => '#two']]);
+        });
+
+        self::assertSame(['one', 'two'], \is_array($record->tags) ? $record->tags : $record->tags->toArray());
+        self::assertSame('#one', $values['Record[tags][p0]']);
+        self::assertSame('#two', $values['Record[tags][n1]']);
+    }
+
     public function testDoctrineKeepsTheRowsOfACollectionEditedByReference(): void
     {
         $configuration = ORMSetup::createAttributeMetadataConfig([\dirname(__DIR__, 2) . '/Fixtures/Form'], true);

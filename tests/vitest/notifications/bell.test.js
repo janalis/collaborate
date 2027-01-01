@@ -13,6 +13,7 @@ import {
   sameKey,
   settingsOf,
 } from '../../../assets/notifications/bell.js';
+import { isWebUrl } from '../../../assets/notifications/shared.js';
 
 const SETTINGS = {
   src: '/notifications',
@@ -181,6 +182,13 @@ describe('helpers', () => {
     const nodes = parseFragment('<p>a</p><script>window.ran = true</script>');
     expect(nodes.map((node) => node.nodeName)).toEqual(['P', 'SCRIPT']);
     expect(window.ran).toBeUndefined();
+  });
+
+  test('tells a page of the web from any other link', () => {
+    for (const url of ['/files/7', '?a=b:c', 'https://example.com/', 'HTTP://example.com/'])
+      expect(isWebUrl(url)).toBe(true);
+    for (const url of ['javascript:alert(1)', ' java\nscript:alert(1)', 'data:text/html,x', 'http://['])
+      expect(isWebUrl(url)).toBe(false);
   });
 
   test('fetches a fragment, and nothing of an error, a redirection or a network failure', async () => {
@@ -582,6 +590,33 @@ describe('reading', () => {
     menuOf(root).querySelector('[data-id="1"]').dispatchEvent(click);
     expect(prevented).toBe(false);
     await vi.waitFor(() => expect(badgeOf(root).hidden).toBe(true));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  test('never follows nor hands over a link that is no page of the web', async () => {
+    vi.useFakeTimers();
+    const root = render([
+      { id: 2, url: 'javascript:alert(1)' },
+      { id: 1, url: 'javascript:alert(1)', unread: false },
+    ]);
+    const fetcher = server({
+      'POST /notifications/read': () => counts(0, 2),
+      'GET /notifications': () => html(list([{ id: 3, url: 'javascript:alert(1)' }])),
+    });
+    const told = record('collaborate:notification');
+    const { bell, navigate } = start(root, { fetcher });
+    const press = (id) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      menuOf(root).querySelector(`[data-id="${id}"]`).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press(1)).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(press(2)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badgeOf(root).hidden).toBe(true);
+    await bell.refresh();
+    expect(told).toEqual([{ id: '3', text: 'Notification 3', url: null }]);
     expect(navigate).not.toHaveBeenCalled();
   });
 

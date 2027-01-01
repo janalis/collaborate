@@ -20,6 +20,7 @@ use Janalis\Collaborate\Notification\NotificationRepository;
 use Janalis\Collaborate\Notification\Notifier;
 use Janalis\Collaborate\Notification\Preferences;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -131,6 +132,66 @@ final class NotifierTest extends TestCase
         $bus->expects($this->never())->method('dispatch');
         $this->expectException(\InvalidArgumentException::class);
         $this->notifier($this->createStub(EntityManagerInterface::class), $bus)->notify(3, 'unknown');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function urlsNoPageOpens(): iterable
+    {
+        yield 'a script' => ['javascript:alert(1)'];
+        yield 'a script in capitals' => ['JavaScript:alert(1)'];
+        yield 'a script behind what browsers skip' => [" \x01\tjavascript:alert(1)"];
+        yield 'a script with a line break browsers remove' => ["java\r\nscript:alert(1)"];
+        yield 'data' => ['data:text/html,x'];
+        yield 'a scheme starting as http' => ['httpx://example.com'];
+        yield 'a scheme with every character of one' => ['web+a.b-1:x'];
+    }
+
+    #[DataProvider('urlsNoPageOpens')]
+    public function testAUrlThatIsNotOfThePageOrTheWebIsRefusedBeforeItReachesTheBus(string $url): void
+    {
+        $bus = $this->createMock(MessageBusInterface::class);
+        $bus->expects($this->never())->method('dispatch');
+        $notifier = $this->notifier($this->createStub(EntityManagerInterface::class), $bus);
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('http or https');
+        $notifier->notify(3, 'shared', [], $url);
+    }
+
+    public function testSuchAUrlIsRefusedForSeveralUsersAndByTheHandlerOfAMessage(): void
+    {
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->expects($this->never())->method('persist');
+        $notifier = $this->notifier($em);
+        $refused = 0;
+        foreach ([
+            static fn() => $notifier->notifyAll([3], 'shared', [], 'javascript:alert(1)'),
+            static fn() => $notifier->write(3, 'shared', [], 'javascript:alert(1)', new \DateTimeImmutable()),
+        ] as $tell) {
+            try {
+                $tell();
+            } catch (\InvalidArgumentException) {
+                ++$refused;
+            }
+        }
+        self::assertSame(2, $refused);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function urlsOfAPage(): iterable
+    {
+        yield 'a path' => ['/records/a:b'];
+        yield 'a query' => ['?record=a:b'];
+        yield 'a fragment' => ['#a:b'];
+        yield 'another site' => ['https://example.com/x'];
+        yield 'another site in capitals' => ['HTTP://example.com/x'];
+    }
+
+    #[DataProvider('urlsOfAPage')]
+    public function testAUrlOfThePageOrTheWebIsWrittenAsItIs(string $url): void
+    {
+        $em = $this->createStub(EntityManagerInterface::class);
+        $notification = $this->notifier($em)->write(3, 'shared', [], $url, new \DateTimeImmutable());
+        self::assertSame($url, $notification?->url);
     }
 
     public function testTheKeyOfAMessageIsARandomVersion4Uuid(): void

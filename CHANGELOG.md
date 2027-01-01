@@ -131,6 +131,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The page of all notifications keeps the older ones its reader scrolled to when a
   notice comes, and no longer misses a notice that comes while it waits for the
   server.
+- A notification leads only to a relative URL or an `http(s)` one: the `Notifier`
+  refuses any other scheme with an `\InvalidArgumentException`, and the bell, the
+  page and the service worker follow no such link of an older row (`javascript:`
+  ran in the page of its reader).
 
 ### Removed
 

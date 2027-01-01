@@ -14,7 +14,7 @@
 import { backgroundFetch, isAccepted, postJson } from '../http.js';
 import { hubFor } from '../hub.js';
 import { popoverMenu } from '../popover-menu.js';
-import { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf } from './shared.js';
+import { fetchFragment, formatDates, isWebUrl, leaves, parseFragment, postChange, settingsOf } from './shared.js';
 
 // The page and the topics list read these from shared.js: importing bell.js starts the bells.
 export { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf };
@@ -226,7 +226,9 @@ export function initBell(
     if (announced.has(id)) return;
     announced.add(id);
     if (silent()) return;
-    document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url } }));
+    // A host follows the url: it is given none that is no page.
+    const target = url !== null && isWebUrl(url) ? url : null;
+    document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url: target } }));
   }
 
   /**
@@ -313,9 +315,12 @@ export function initBell(
       switchPush();
       return;
     }
+    const link = /** @type {Element} */ (event.target).closest(`${ITEM}[href]`);
+    const followed = link !== null && isWebUrl(/** @type {string} */ (link.getAttribute('href')));
+    if (link && !followed) event.preventDefault();
     const item = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest(UNREAD));
     if (!item || !menu.contains(item)) return;
-    if (item.matches('a[href]') && leaves(event)) {
+    if (followed && leaves(event)) {
       // Followed once the server knows it read: the page it leads to then counts it read, which a beacon
       // racing that page's own request could not promise. Followed all the same when the server was not told.
       event.preventDefault();

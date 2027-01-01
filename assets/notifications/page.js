@@ -8,7 +8,7 @@
 // (`collaborate:notifications-changed`, `origin: 'page'`), which tells it in return when the hub said the
 // list changed elsewhere (`origin: 'bell'`, `heard`).
 import { backgroundFetch } from '../http.js';
-import { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf } from './shared.js';
+import { fetchFragment, formatDates, isWebUrl, leaves, parseFragment, postChange, settingsOf } from './shared.js';
 
 const ROW = '.collaborate-notification-row';
 const MORE = '.collaborate-notification-more';
@@ -366,10 +366,13 @@ export function initPage(
       loadMore();
       return;
     }
-    const link = /** @type {Element} */ (event.target).closest(`${ROW}[data-unread="true"] a[href]`);
-    if (link && leaves(event)) {
+    const link = /** @type {Element} */ (event.target).closest(`${ROW} a[href]`);
+    if (!link) return;
+    const row = /** @type {HTMLElement} */ (link.closest(ROW));
+    if (!isWebUrl(/** @type {string} */ (link.getAttribute('href')))) event.preventDefault();
+    else if (row.dataset.unread === 'true' && leaves(event)) {
       event.preventDefault();
-      follow(link, /** @type {HTMLElement} */ (link.closest(ROW)));
+      follow(link, row);
     }
   }
 

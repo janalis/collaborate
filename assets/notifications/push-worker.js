@@ -110,6 +110,22 @@ async function received(event) {
 }
 
 /**
+ * The page a notification leads to, the home page for one that leads to none (or to what is no page: a script).
+ *
+ * @param {string | null | undefined} url
+ */
+function targetOf(url) {
+  const { origin } = worker.location;
+  try {
+    const target = new URL(url || '/', origin);
+    if (['http:', 'https:'].includes(target.protocol)) return target.href;
+  } catch {
+    // No URL at all.
+  }
+  return new URL('/', origin).href;
+}
+
+/**
  * Reads the notification clicked, then shows what it is about: in a page already there, else in a new one.
  *
  * @param {PushPayload} data
@@ -127,7 +143,7 @@ async function clicked(data) {
       // Unread still: the page shows it so.
     }
   }
-  const target = new URL(data.url || '/', worker.location.origin).href;
+  const target = targetOf(data.url);
   const open = await windows();
   // The pages left open count it read at once, whatever the hub told them.
   for (const client of open) client.postMessage({ type: 'collaborate:notifications-changed' });

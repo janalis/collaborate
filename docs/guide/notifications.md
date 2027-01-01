@@ -78,7 +78,8 @@ $this->notifier->notifyAll($administrators, 'record_shared', $parameters);
 
 `notify()` takes a user or their id, the name of a configured type (any
 other throws), the values of the placeholders of its sentence and where a
-click leads. It saves the row (flushing the entity manager, so do it once
+click leads: a relative URL or an `http(s)` one, any other scheme
+(`javascript:`, `mailto:`) throwing. It saves the row (flushing the entity manager, so do it once
 what it tells is saved), then tells the pages of its reader through the hub
 that their list changed. The hub carries no content: the pages ask for
 their list again. A user who left the topic of the type is told nothing,
@@ -102,7 +103,8 @@ The scripts dispatch two events on `document` for the host:
 
 - `collaborate:notification` (`{id, text, url}`), once per new notification,
   whether a page heard of it through the hub or from the service worker: a
-  host shows a toast or announces it.
+  host shows a toast or announces it. Its `url` is null for a notification
+  that leads to no page.
 - `collaborate:notifications-changed` (`{unread, total, origin, heard}`),
   after any change.
 

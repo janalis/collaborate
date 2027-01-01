@@ -284,6 +284,26 @@ describe('one row', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  test('never follows a link that is no page of the web, read or not', async () => {
+    const fetcher = server({ 'POST /n/read': () => counts(0) });
+    const url = 'javascript:alert(1)';
+    const { navigate } = start(
+      render([
+        { id: 2, url },
+        { id: 1, url, unread: false },
+      ]),
+      { fetcher }
+    );
+    for (const id of [1, 2]) {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      rowOf(id).querySelector('a').dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    await settle();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   test('follows nothing once the page stopped, and follows with the location of the page by default', async () => {
     const answer = later();
     const { page, navigate } = start(render([{ id: 1, url: '/one' }]), {

@@ -203,6 +203,12 @@ describe('a click', () => {
     expect(self.fetch).toHaveBeenCalledOnce();
   });
 
+  test('opens the home page of a notification leading to no page of the web', async () => {
+    const self = await load(scope());
+    for (const url of ['javascript:alert(1)', 'data:text/html,x', 'http://['])
+      expect(await self.dispatch('notificationclick', click({ id: 3, url }))).toEqual({ url: 'https://app.example/' });
+  });
+
   test('opens the home page of a notification leading nowhere, read even when the server could not be told', async () => {
     const self = await load(scope());
     self.fetch.mockRejectedValue(new TypeError('offline'));

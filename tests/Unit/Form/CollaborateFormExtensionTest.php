@@ -1377,6 +1377,39 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         );
     }
 
+    public function testAnEntryACollectionHoldsTwiceIsRemovedWhole(): void
+    {
+        $twice = $this->track(1, 'Twice');
+        $other = $this->track(2, 'Other');
+        $collection = new ArrayCollection([$twice, $other, $twice]);
+        $record = (object) ['tracks' => $collection];
+        $rows = ['i1' => ['title' => 'Twice'], 'i2' => ['title' => 'Other']];
+
+        $this->tracks($record)->submit(['tracks' => $rows]);
+        self::assertSame([$twice, $other, $twice], $collection->toArray());
+
+        $this->tracks($record)->submit(['tracks' => ['i2' => $rows['i2']]]);
+        self::assertSame([1 => $other], $collection->toArray());
+
+        // Two entries of one identifier stay two: the form shows the last.
+        $first = $this->track(1, 'First');
+        $last = $this->track(1, 'Last');
+        $record->tracks = new ArrayCollection([$first, $last]);
+        $this->tracks($record)->submit(['tracks' => ['i1' => ['title' => 'Edited']]]);
+        self::assertSame([$first, $last], $record->tracks->toArray());
+        self::assertSame(['First', 'Edited'], [$first->title, $last->title]);
+
+        // An entry its form replaces is replaced wherever it is.
+        $replaced = new ArrayCollection([$last, $last]);
+        $record->tracks = $replaced;
+        $this->tracks($record, ['entry_options' => ['by_reference' => false]])->submit([
+            'tracks' => ['i1' => ['title' => 'Replaced']],
+        ]);
+        self::assertNotSame($last, $replaced->get(0));
+        self::assertSame($replaced->get(0), $replaced->get(1));
+        self::assertSame([0, 1], $replaced->getKeys());
+    }
+
     public function testACollectionEditedByReferenceNeedsNoSetter(): void
     {
         $record = new class(new ArrayCollection([$this->track(1, 'First')])) {

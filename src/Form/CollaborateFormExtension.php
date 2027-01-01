@@ -51,7 +51,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
     /** @var \WeakMap<FormInterface, true> Collections whose data is a plain list, which stores no key. */
     private \WeakMap $lists;
 
-    /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, array-key>}> The record's own collections a form edits by reference, with the key each stable key stands for. */
+    /** @var \WeakMap<FormInterface, array{Collection<array-key, mixed>, array<string, non-empty-list<array-key>>}> The record's own collections a form edits by reference, with the keys each stable key stands for. */
     private \WeakMap $collections;
 
     /** Describes the fields of the root form. */
@@ -129,7 +129,7 @@ final class CollaborateFormExtension extends AbstractTypeExtension
                         $stable = 'p' . $stable;
                     }
                     $keyed[$stable] = $data[$key];
-                    $names[$stable] = $key;
+                    $names[$stable][] = $key;
                 }
                 if (\is_array($data) && array_is_list($data)) {
                     $this->lists[$form] = true;
@@ -398,20 +398,29 @@ final class CollaborateFormExtension extends AbstractTypeExtension
      * an entry nobody changed is not touched.
      *
      * @param Collection<array-key, mixed> $collection
-     * @param array<string, array-key>     $names      the key of each entry the form was built with, by stable key
+     * @param array<string, non-empty-list<array-key>> $names the keys of each entry the form was built with, by
+     *   stable key: several for an entry the collection holds more than once, which the form shows once
      * @param Collection<array-key, mixed> $submitted  the entries, by stable key
      */
     private static function synchronize(Collection $collection, array $names, Collection $submitted): void
     {
-        foreach ($names as $stable => $key) {
-            if (!$submitted->containsKey($stable)) {
-                $collection->remove($key);
-            } elseif ($submitted->get($stable) !== $collection->get($key)) {
-                $collection->set($key, $submitted->get($stable));
+        foreach ($names as $stable => $keys) {
+            $kept = $submitted->containsKey($stable);
+            $entry = $submitted->get($stable);
+            // The form shows the last of several.
+            if ($kept && $entry === $collection->get($keys[\count($keys) - 1])) {
+                continue;
+            }
+            foreach ($keys as $key) {
+                if ($kept) {
+                    $collection->set($key, $entry);
+                } else {
+                    $collection->remove($key);
+                }
             }
         }
         // Keys that say something, a locale say, are kept; those of a list are the page's own, and say nothing.
-        $keyed = array_any($names, static fn(int|string $key): bool => \is_string($key));
+        $keyed = array_any($names, static fn(array $keys): bool => \is_string($keys[0]));
         foreach (array_diff($submitted->getKeys(), array_keys($names)) as $added) {
             if ($keyed && !$collection->containsKey($added)) {
                 $collection->set($added, $submitted->get($added));

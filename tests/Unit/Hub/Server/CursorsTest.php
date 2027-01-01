@@ -13,6 +13,7 @@ use Janalis\Collaborate\Hub\Server\ClientAddress;
 use Janalis\Collaborate\Hub\Server\Connection;
 use Janalis\Collaborate\Hub\Server\Counter;
 use Janalis\Collaborate\Hub\Server\Cursors;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use Janalis\Collaborate\Hub\Server\Limits;
 use Janalis\Collaborate\Hub\Server\PublishEndpoint;
 use Janalis\Collaborate\Hub\Server\Router;
@@ -36,6 +37,7 @@ use Ratchet\RFC6455\Messaging\Frame;
 /** Cursor events a page sends over its socket, relayed to its room at once. */
 #[CoversClass(BrowserEndpoint::class)]
 #[CoversClass(Connection::class)]
+#[UsesClass(FragmentBuffer::class)]
 #[CoversClass(Cursors::class)]
 #[UsesClass(ClientAddress::class)]
 #[UsesClass(Counter::class)]

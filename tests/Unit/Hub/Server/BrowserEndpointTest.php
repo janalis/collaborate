@@ -8,6 +8,7 @@ use Janalis\Collaborate\Hub\Server\BrowserEndpoint;
 use Janalis\Collaborate\Hub\Server\ClientAddress;
 use Janalis\Collaborate\Hub\Server\Connection;
 use Janalis\Collaborate\Hub\Server\Counter;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use Janalis\Collaborate\Hub\Server\Limits;
 use Janalis\Collaborate\Hub\Server\PublishEndpoint;
 use Janalis\Collaborate\Hub\Server\Router;
@@ -30,6 +31,7 @@ use Ratchet\RFC6455\Messaging\Frame;
 
 #[CoversClass(BrowserEndpoint::class)]
 #[CoversClass(Connection::class)]
+#[UsesClass(FragmentBuffer::class)]
 #[CoversClass(Counter::class)]
 #[UsesClass(ClientAddress::class)]
 #[UsesClass(Limits::class)]
@@ -285,6 +287,11 @@ final class BrowserEndpointTest extends ServerTestCase
         yield 'oversized fragments' => [
             RawClient::masked(str_repeat('x', 600), Frame::OP_TEXT, false)
                 . RawClient::masked(str_repeat('x', 600), Frame::OP_CONTINUE),
+            Frame::CLOSE_TOO_BIG,
+        ];
+        yield 'endless empty fragments' => [
+            RawClient::masked('', Frame::OP_TEXT, false)
+                . str_repeat(RawClient::masked('', Frame::OP_CONTINUE, false), 100),
             Frame::CLOSE_TOO_BIG,
         ];
         yield 'invalid UTF-8' => [RawClient::masked("\xff\xfe"), Frame::CLOSE_BAD_PAYLOAD];

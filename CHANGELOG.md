@@ -87,6 +87,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A cursor event holding a number JSON cannot carry (`1e999`) no longer stops
   the WebSocket hub: it is dropped and counted as invalid. Any other failure on
   a client's message now costs that client its connection, logged, not the hub.
+- A message sent to the WebSocket hub in endless empty fragments no longer fills
+  its memory: each fragment held counts for 256 bytes of `max_message_size`.
 
 ### Removed
 

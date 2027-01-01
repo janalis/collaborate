@@ -169,7 +169,7 @@ the server's own messages. Close codes:
 |---|---|---|
 | 4401 | The token is invalid or expired, or no subscription came within 10 seconds of connecting. | Asks for a new session at once. |
 | 1008 | A protocol violation: a binary frame, another message, malformed JSON. | Waits the longest (30 seconds). |
-| 1009 | A message over `max_message_size`. | Reconnects with a delay. |
+| 1009 | A message over `max_message_size`, its fragments counted. | Reconnects with a delay. |
 | 1001 | The server is shutting down. | Reconnects with a random delay. |
 | 1006 | The connection dropped: the network, or the server dropping a client that stayed slow or silent (no answer to two pings). | Reconnects with a delay. |
 
@@ -308,7 +308,7 @@ socket may already be closing.
 | `max_pending` | 1000 connections that have not subscribed yet; each has 10 seconds to subscribe |
 | `max_connections_per_user` | 50 subscribed connections per user (`sub`) |
 | `max_connections_per_ip` | 0 (off) |
-| `max_message_size` | 16 KiB per message a browser sends |
+| `max_message_size` | 16 KiB per message a browser sends, each fragment of it counting for 256 bytes more |
 | `max_buffer` | 1 MiB queued for a slow client, which is then dropped |
 
 A connection may send 10 subscriptions a minute (a page renews every

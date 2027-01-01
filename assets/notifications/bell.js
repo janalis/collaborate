@@ -171,6 +171,14 @@ export function initBell(
     return Number.isInteger(value) ? value : null;
   }
 
+  /** Nothing is left to mark as read: its button goes, the focus it had moving to the next item of the menu. */
+  function dropReadAll() {
+    const button = menu.querySelector('.collaborate-notifications__read-all');
+    const focused = button !== null && button === document.activeElement;
+    button?.remove();
+    if (focused) /** @type {HTMLElement | null} */ (menu.querySelector('[role^="menuitem"]:not([hidden])'))?.focus();
+  }
+
   /** Shows what is left unread: as the server counted it when it answered, as the list tells it otherwise. */
   /** @param {{ unread: number, total?: number | null } | null} [answer] */
   function settle(answer = null) {
@@ -181,7 +189,7 @@ export function initBell(
       if (Number.isInteger(counts.total)) head.dataset.totalCount = String(counts.total);
     }
     const count = counts ? counts.unread : counted();
-    if (count === 0) menu.querySelector('.collaborate-notifications__read-all')?.remove();
+    if (count === 0) dropReadAll();
     showCount(count);
     const reported = answer?.total;
     return { unread: count, total: Number.isInteger(reported) ? reported : total() };

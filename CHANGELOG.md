@@ -122,6 +122,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the presence and of the notification topics.
 - The bell no longer goes back to an older list and count when two answers of the
   server cross.
+- "Mark all as read" in the bell leaves the keyboard focus in the menu, on its next
+  item, instead of losing it with the button.
 
 ### Removed
 

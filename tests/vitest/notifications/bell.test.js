@@ -517,6 +517,24 @@ describe('reading', () => {
     });
   });
 
+  test('keeps the focus in the menu when the button that marked all of them read goes', async () => {
+    const root = render([{ id: 2 }, { id: 1 }]);
+    const { bell } = start(root, { fetcher: server({ 'POST /notifications/read': () => counts(0, 2) }) });
+    const all = menuOf(root).querySelector('.collaborate-notifications__read-all');
+    all.focus();
+    all.click();
+    await vi.waitFor(() => expect(all.isConnected).toBe(false));
+    expect(document.activeElement).toBe(menuOf(root).querySelector('[data-id="2"]'));
+    bell.stop();
+    // The focus elsewhere stays there.
+    const other = render([{ id: 2 }]);
+    start(other, { fetcher: server({ 'POST /notifications/read': () => counts(0, 1) }) });
+    toggleOf(other).focus();
+    menuOf(other).querySelector('.collaborate-notifications__read-all').click();
+    await vi.waitFor(() => expect(badgeOf(other).hidden).toBe(true));
+    expect(document.activeElement).toBe(toggleOf(other));
+  });
+
   test('leaves them as they are when the server could not be told', async () => {
     const root = render([{ id: 1 }]);
     const fetcher = server({ 'POST /notifications/read': new Response('', { status: 500 }) });

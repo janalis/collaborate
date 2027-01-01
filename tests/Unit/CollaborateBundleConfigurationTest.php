@@ -450,7 +450,7 @@ final class CollaborateBundleConfigurationTest extends TestCase
             'hub.websocket.max_connections_per_ip' => [0, 0],
             'hub.websocket.max_connections_per_user' => [50, 1],
             'hub.websocket.max_pending' => [1000, 1],
-            'hub.websocket.max_message_size' => [16_384, 1024],
+            'hub.websocket.max_message_size' => [16_384, 8448],
             'hub.websocket.max_buffer' => [1_048_576, 65_536],
             'hub.websocket.shutdown_timeout' => [10, 0],
             'cursors.grant_ttl' => [36_000, 60],

@@ -343,6 +343,23 @@ final class BrowserEndpointTest extends ServerTestCase
         self::assertSame(new Frame('{"hub":"subscribed","id":3}')->getContents(), $client->received);
     }
 
+    public function testTheLeastMessageSizeCarriesTheLongestToken(): void
+    {
+        // Past this length, the token is refused as it is signed.
+        $topic = self::A;
+        $token = $this->token([$topic]);
+        while (\strlen($token) < (SubscriberToken::MAX_LENGTH - 4)) {
+            $topic .= 'a';
+            $token = $this->token([$topic]);
+        }
+        $this->start($this->config(self::limits(maxMessageSize: Limits::MIN_MESSAGE_SIZE)));
+        $client = $this->upgraded();
+        $client->subscribe(\PHP_INT_MAX, $token);
+        $this->until(static fn(): bool => '' !== $client->received);
+
+        self::assertSame(new Frame('{"hub":"subscribed","id":' . \PHP_INT_MAX . '}')->getContents(), $client->received);
+    }
+
     public function testPingsAreAnsweredAndCloseFramesEchoed(): void
     {
         $this->start();

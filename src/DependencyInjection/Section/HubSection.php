@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\DependencyInjection\Section;
 
+use Janalis\Collaborate\Hub\Server\Limits;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
 
 /**
@@ -181,7 +182,7 @@ final class HubSection
             ->integerNode('max_message_size')
             ->info('Largest message a browser may send, bytes.')
             ->defaultValue(16_384)
-            ->min(1024)
+            ->min(Limits::MIN_MESSAGE_SIZE)
             ->end()
             ->integerNode('max_buffer')
             ->info('Bytes queued for a slow client before it is dropped (it catches up when it reconnects).')

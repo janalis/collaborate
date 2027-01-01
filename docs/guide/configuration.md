@@ -170,7 +170,7 @@ Read with `transport: websocket` alone. The application and
 | `max_connections_per_ip` | `0` (min 0) | `0` for no limit; ignored, with a warning, when the server listens on a loopback address with no `trusted_proxies`. IPv6 clients count by their /64. |
 | `max_connections_per_user` | `50` (min 1) | Subscribed connections of one user. |
 | `max_pending` | `1000` (min 1) | Connections that have not subscribed yet. |
-| `max_message_size` | `16384` (min 1024) | Largest message a browser may send, bytes. |
+| `max_message_size` | `16384` (min 8448) | Largest message a browser may send, bytes: at least the longest subscriber token and what wraps it. |
 | `max_buffer` | `1048576` (min 65536) | Bytes queued for a slow client before it is dropped; it reconnects and catches up. |
 | `shutdown_timeout` | `10` (min 0) | Seconds the server waits for clients to close on `SIGTERM`. `--shutdown-timeout` overrides it. |
 

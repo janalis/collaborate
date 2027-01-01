@@ -94,6 +94,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The guide and nginx's example write `socket_mode` as `0o660`: YAML reads `0660`
   as a string, which the configuration refuses.
 - The Traefik example names its network `web`, as the hub's label does.
+- `collaborate.hub.websocket.max_message_size` is 8448 bytes at least, instead of
+  1024: a page whose subscriber token did not fit reconnected forever. A lower
+  value is refused: raise it, or leave the default of 16384.
 
 ### Removed
 

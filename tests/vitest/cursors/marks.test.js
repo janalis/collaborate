@@ -186,6 +186,18 @@ test('a popup without a placeholder gets a line of its own, removed as it closes
   expect(line.isConnected).toBe(false);
 });
 
+test('the line goes in the popup open here, not in a closed one of its kind before it', () => {
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<dialog id="other" open><div data-key="b" data-collaborate-popup="share"></div></dialog>'
+  );
+  see(1, { popup: { kind: 'share', key: 'b' } });
+  marks.drawPopupLine(true);
+  marks.drawPopupLine(true);
+  expect(document.querySelector('#other .collaborate-popup-presence').textContent).toBe('UShared with User 1.');
+  expect(document.querySelector('#share [data-collaborate-popup-line]')).toBeNull();
+});
+
 test('a found peer is pointed out a moment', () => {
   vi.useFakeTimers();
   const element = document.createElement('div');

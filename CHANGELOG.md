@@ -114,6 +114,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   old place when another collaborator moves.
 - A hidden tab no longer shows its reader as present when a collaborator edits the
   field it had the focus in.
+- "Also open by" goes in the dialog open here, not in a closed one of the same kind
+  that comes before it in the page.
 
 ### Removed
 

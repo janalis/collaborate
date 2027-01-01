@@ -429,13 +429,14 @@ export function samePopup(a, b) {
 }
 
 /**
- * The popup of a record the reader has open (`data-collaborate-popup="<kind>"` beside the key attribute), or
- * null: one of a record the page shows to its peers alone, since naming another would hand them its key.
+ * The popup of a record the reader has open (`data-collaborate-popup="<kind>"` beside the key attribute) and the
+ * element showing it, or null: one of a record the page shows to its peers alone, since naming another would hand
+ * them its key.
  *
  * @param {string[]} kinds
- * @returns {Popup | null}
+ * @returns {{ popup: Popup, element: HTMLElement } | null}
  */
-export function capturePopup(kinds) {
+export function openPopup(kinds) {
   const { keyAttribute } = settings;
   if (!keyAttribute || !kinds.length) return null;
   for (const element of /** @type {NodeListOf<HTMLElement>} */ (
@@ -443,10 +444,18 @@ export function capturePopup(kinds) {
   )) {
     if (element.closest('dialog:not([open])') || !visible(element)) continue;
     const popup = { kind: element.dataset.collaboratePopup, key: element.getAttribute(keyAttribute) };
-    if (isPopup(popup, kinds) && findRecord(popup.key)) return popup;
+    if (isPopup(popup, kinds) && findRecord(popup.key)) return { popup, element };
   }
   return null;
 }
+
+/**
+ * The popup of `openPopup()` alone, as peers are told of it.
+ *
+ * @param {string[]} kinds
+ * @returns {Popup | null}
+ */
+export const capturePopup = (kinds) => openPopup(kinds)?.popup ?? null;
 
 /**
  * A point on its way from one place to another, a tenth of a second long, or there at once.

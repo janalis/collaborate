@@ -209,8 +209,9 @@ describe('resolveCaret', () => {
       return own;
     };
     expect(resolveCaret(caret, layer).bar).toEqual({ x: 42, y: 25, height: 16 });
-    // One the browser has at the end of the line above, or has nowhere: the start of the next character.
-    for (own of [[box(200, 9, 0, 16)], [box(200, 41, 0, 16)], []])
+    // One the browser has at the end of the line above, or has nowhere: the start of the next character. The boxes
+    // of lines closer than their text is high overlap.
+    for (own of [[box(200, 9, 0, 16)], [box(200, 41, 0, 16)], [box(200, 12, 0, 16)], [box(200, 38, 0, 16)], []])
       expect(resolveCaret(caret, layer).bar).toEqual({ x: 30, y: 25, height: 16 });
   });
 

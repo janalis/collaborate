@@ -254,11 +254,15 @@ function controlRanges(field, layer, from, to, focus, mirrors) {
   // there in text written from right to left. The browser tells which, unless it has the caret on the line before.
   range.setStart(text, focus);
   range.setEnd(text, focus + 1);
-  /** @type {{ left: number, top: number, bottom: number, height: number }} */
+  /** @type {{ left: number, top: number, height: number }} */
   let bar = range.getBoundingClientRect();
   range.collapse(true);
-  const own = [...range.getClientRects()].find((rect) => rect.top < bar.bottom && rect.bottom > bar.top);
-  if (own) bar = { left: own.left, top: bar.top, bottom: bar.bottom, height: bar.height };
+  // Told by their middles: the boxes of two lines overlap where the lines are closer than their text is high.
+  const middle = bar.top + bar.height / 2;
+  const own = [...range.getClientRects()].find(
+    (rect) => Math.abs(rect.top + rect.height / 2 - middle) < bar.height / 2
+  );
+  if (own) bar = { left: own.left, top: bar.top, height: bar.height };
   if (!bar.height) {
     // An engine may give a lone line break no box: a zero-width marker at the caret has one. The copy's text is
     // put back whole for the other carets of the frame.

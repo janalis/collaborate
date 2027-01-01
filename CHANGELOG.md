@@ -137,6 +137,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   ran in the page of its reader).
 - A caret in right-to-left text stands where its reader has it, not one character
   further.
+- A caret at the start of a wrapped line shows there where the lines are closer than their
+  text is high. It showed at the end of the line, or not at all.
 
 ### Removed
 

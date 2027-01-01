@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A Gedmo translatable property declared private in a parent class has its own
+  draft per locale: its locales shared one, so a French page showed the English
+  draft's text, and a false conflict.
+
 ## [0.7.4] - 2026-12-22
 
 ### Changed

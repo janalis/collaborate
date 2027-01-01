@@ -33,10 +33,14 @@ final readonly class TranslatableFieldKeyResolver implements FieldKeyResolverInt
     /** @param class-string $ownerClass */
     private function translatable(string $ownerClass, string $property): bool
     {
-        return (
-            property_exists($ownerClass, $property)
-            && [] !== new \ReflectionProperty($ownerClass, $property)->getAttributes(Translatable::class)
-        );
+        // A subclass does not see the private properties of the class it extends, a mapped superclass's say.
+        for ($class = new \ReflectionClass($ownerClass); false !== $class; $class = $class->getParentClass()) {
+            if ($class->hasProperty($property)) {
+                return [] !== $class->getProperty($property)->getAttributes(Translatable::class);
+            }
+        }
+
+        return false;
     }
 
     private function locale(bool $new): string

@@ -52,6 +52,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Drupal: each translation of an entity has a draft of its own. They shared the
   original's, so opening one showed the other's text, and saving stored it in
   the wrong language. The original keeps the draft it had.
+- Drupal: the pending revision of moderated content is saved from a shared form.
+  The save compared the draft with the published revision, and was refused.
 
 ### Removed
 

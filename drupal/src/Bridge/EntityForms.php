@@ -13,11 +13,13 @@ use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Element\EntityAutocomplete;
 use Drupal\Core\Entity\Entity\EntityFormDisplay;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Render\Element;
+use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\TypedData\TranslatableInterface;
 use Drupal\Core\Url;
 use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
@@ -32,6 +34,7 @@ use Janalis\Collaborate\Security\Collaborator;
 use Janalis\Collaborate\Security\CurrentUserInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\Routing\Route;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
@@ -114,6 +117,7 @@ final class EntityForms
         private readonly RequestStack $requests,
         private readonly CsrfTokenGenerator $tokens,
         private readonly EntityTypeManagerInterface $entities,
+        private readonly EntityRepositoryInterface $repository,
         private readonly FormBuilderInterface $builder,
         array $options = [],
         private readonly string $role = 'use collaborate',
@@ -303,7 +307,7 @@ final class EntityForms
         }
         $fresh = $entity->isNew()
             ? $storage->create(\is_string($bundle) && '' !== $bundle ? [$bundle => $entity->bundle()] : [])
-            : $storage->loadUnchanged($entity->id());
+            : $this->stored($entity);
         if (!$fresh instanceof ContentEntityInterface) {
             return [];
         }
@@ -327,6 +331,23 @@ final class EntityForms
         $built = $this->builder->doBuildForm($id, $built, $state);
 
         return $this->fields($built);
+    }
+
+    /** The entity as its edit route loads it: its latest revision where the route asks for it (a moderated type's). */
+    private function stored(ContentEntityInterface $entity): ?EntityInterface
+    {
+        $type = $entity->getEntityTypeId();
+        $id = (string) $entity->id();
+        $storage = $this->entities->getStorage($type);
+        // @mago-expect analysis:mixed-assignment a request attribute, checked right below
+        $route = $this->requests->getMainRequest()?->attributes->get(RouteObjectInterface::ROUTE_OBJECT);
+        $parameter = $route instanceof Route ? $route->getOption('parameters')[$type] ?? null : null;
+        if (!\is_array($parameter) || !($parameter['load_latest_revision'] ?? false)) {
+            return $storage->loadUnchanged($id);
+        }
+        $storage->resetCache([$id]);
+
+        return $this->repository->getActive($type, $id);
     }
 
     /**

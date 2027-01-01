@@ -67,6 +67,9 @@ final class EntityForms
     /** Form API's controls a draft edits as plain text. */
     private const array TEXT = ['textfield', 'textarea', 'email', 'url', 'tel', 'search', 'machine_name'];
 
+    /** The bytes a grant holds of its controls' options, of the 2 MiB a request may have. */
+    private const int MAX_OPTIONS = 262_144;
+
     /** Form API's controls a draft edits by value. */
     private const array VALUE = [
         'number',
@@ -602,7 +605,7 @@ final class EntityForms
             $sharing['record'],
             $sharing['permission'],
             $sharing['request'],
-            array_diff_key($this->fields($form), $except),
+            self::bounded(array_diff_key($this->fields($form), $except)),
         );
 
         return $scope['new'] ? ['fields' => $this->started($scope)] + $scope : $scope;
@@ -1023,6 +1026,7 @@ final class EntityForms
                             : null,
                         'formName' => $name,
                         'schema' => self::CHOICE_SCHEMA,
+                        'options' => self::options($control),
                     ]]
                     : []
             );
@@ -1040,7 +1044,7 @@ final class EntityForms
             ]];
         }
 
-        return [$name => [
+        $field = [
             'type' => 'value',
             'initial' => match (true) {
                 'entity_autocomplete' === $type => self::autocompleteText($value),
@@ -1049,7 +1053,9 @@ final class EntityForms
                 default => self::value($value),
             },
             'formName' => $name,
-        ]];
+        ];
+
+        return [$name => 'language_select' === $type ? $field + ['options' => self::options($control)] : $field];
     }
 
     /**
@@ -1079,17 +1085,51 @@ final class EntityForms
             array_values(array_filter(\is_array($value) ? $value : [$value], \is_scalar(...))),
         );
         $multiple = true === ($control['#multiple'] ?? false);
-        $options = \is_array($control['#options'] ?? null) ? OptGroup::flattenOptions($control['#options']) : [];
+        $options = self::options($control);
         $key = $multiple ? $name . '[]' : $name;
 
         return [$key => [
             'type' => 'value',
-            'initial' => $multiple
-                ? array_values(array_diff($chosen, [self::NONE]))
-                : $chosen[0] ?? (string) array_key_first($options),
+            'initial' => $multiple ? array_values(array_diff($chosen, [self::NONE])) : $chosen[0] ?? $options[0] ?? '',
             'formName' => $key,
             'schema' => self::CHOICE_SCHEMA,
+            'options' => $options,
         ]];
+    }
+
+    /**
+     * What a control offers its user, which the draft takes nothing else for: a workflow's transitions, say, are
+     * those of who chooses.
+     *
+     * @return list<string>
+     */
+    private static function options(array $control): array
+    {
+        $options = \is_array($control['#options'] ?? null) ? $control['#options'] : [];
+
+        return array_map(strval(...), array_keys(OptGroup::flattenOptions($options)));
+    }
+
+    /**
+     * Leaves out of a draft the selects whose options its grant, which each request carries, has no room for.
+     *
+     * @param array<string, SchemaField> $fields
+     *
+     * @return array<string, SchemaField>
+     */
+    private static function bounded(array $fields): array
+    {
+        $size = 0;
+        foreach ($fields as $name => $field) {
+            $length = \strlen(json_encode($field['options'] ?? [], \JSON_THROW_ON_ERROR));
+            if (($size + $length) > self::MAX_OPTIONS) {
+                unset($fields[$name]);
+                continue;
+            }
+            $size += $length;
+        }
+
+        return $fields;
     }
 
     /** What an entity autocomplete shows: its entities as "label (id), label (id)", none as empty text. */

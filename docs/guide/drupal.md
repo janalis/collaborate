@@ -262,6 +262,12 @@ format is switched.
   was typed on, as the others' do not show it.
 - A paragraph added, removed or reordered by a colleague counts as changed out
   of the draft: the pages opened before are to be reloaded before they save.
+- A select or radios share the options each editor is offered: one that a
+  colleague chose and this editor is not offered is not shown, and their Save
+  keeps what their own form holds. One whose options a script changed in the page
+  shares those its form was built with.
+- A form whose selects hold more than 256 KiB of options keeps those past it out
+  of its draft.
 - Comment forms are not shared, nor are front-end forms.
 - Inline Entity Form's **complex** widget is not shared: the forms it opens
   over AJAX are the editor's own, and the field holds what the last save

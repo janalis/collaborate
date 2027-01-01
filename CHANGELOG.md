@@ -29,6 +29,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   that text to itself until it is opened again, and its save stops the draft of
   the pages that still show the former one. Save or discard the open drafts before
   updating: the formatted texts they hold unsaved are not taken over.
+- Drupal: a select or radios take from the draft only the options their editor is
+  offered, and a page shows no other. An editor could send a value their form does
+  not offer, such as a moderation state whose transition is not theirs: it was
+  selected on the page of a colleague who has it, whose Save then applied it.
+  Affected: sites that offer different options to different editors. A draft's
+  field may now name its `options` (`DraftJournal`), which another integration may
+  sign too; a field without them takes any value, as before.
 
 ### Fixed
 

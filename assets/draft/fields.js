@@ -228,10 +228,20 @@ export function initializeValue(session, control, name, state) {
     } else control.value = value ?? '';
     observed = JSON.stringify(read());
   };
+  /**
+   * Whether the grant lets this field hold a value: one of the options its control was built with, when it names
+   * them. Another is refused by the server, and is not this user's to choose, nor to show as theirs.
+   *
+   * @param {any} value
+   */
+  const offered = (value) => {
+    const options = session.definition(name)?.options;
+    return !options || [value ?? []].flat().every((choice) => options.includes(String(choice)));
+  };
   // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code
   // that derives one field from others listens for `collaborate:applied` instead.
   const adapter = valueAdapter(session, (event, pending) => {
-    if (pending) return;
+    if (pending || !offered(event.value)) return;
     render(event.value, event.labels);
     controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
   });
@@ -250,6 +260,7 @@ export function initializeValue(session, control, name, state) {
   }
   /** @param {unknown} value */
   adapter.adopt = (value) => {
+    if (!offered(value)) return;
     render(value);
     adapter.send(value, labels());
   };
@@ -259,7 +270,7 @@ export function initializeValue(session, control, name, state) {
     const identity = JSON.stringify(value);
     if (identity === observed) return;
     observed = identity;
-    adapter.send(value, labels());
+    if (offered(value)) adapter.send(value, labels());
   };
   for (const element of controls) {
     element.addEventListener('input', changed);

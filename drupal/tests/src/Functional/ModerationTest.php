@@ -6,6 +6,7 @@ namespace Drupal\Tests\collaborate\Functional;
 
 use Drupal\node\NodeInterface;
 use Drupal\Tests\content_moderation\Traits\ContentModerationTestTrait;
+use Janalis\Collaborate\Draft\InvalidDraftEventException;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /** A moderated node: its edit form shows its latest revision, published or not, and its save compares with that one. */
@@ -83,5 +84,43 @@ final class ModerationTest extends SharedFormTestBase
             self::assertSame('Ours, ' . $state, $latest->get('field_notes')->getString());
             self::assertSame('draft' === $state ? 'Live' : 'Theirs, published', $this->stored($node)->label());
         }
+    }
+
+    /** A transition is the user's or not: the draft carries none a control does not offer them. */
+    public function testAStateIsOfferedByTheUsersTransitionsAlone(): void
+    {
+        $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Live', 'moderation_state' => 'draft']);
+        $this->drupalGet($node->toUrl('edit-form'));
+        $field = $this->grantScope()['fields']['moderation_state[0][state]'];
+        self::assertSame(['draft', 'published'], $field['options'] ?? null);
+
+        $this->drupalLogin($this->drupalCreateUser([
+            'use collaborate',
+            'edit any article content',
+            'access content',
+            'view any unpublished content',
+            'view latest version',
+            'use editorial transition create_new_draft',
+        ]));
+        $this->drupalGet($node->toUrl('edit-form'));
+        $scope = $this->grantScope();
+        self::assertSame(['draft'], $scope['fields']['moderation_state[0][state]']['options'] ?? null);
+        $joined = $this->joinDraft();
+        $this->expectException(InvalidDraftEventException::class);
+        $this->journal()->append(
+            $scope['id'],
+            $scope['fields'],
+            [
+                'id' => bin2hex(random_bytes(16)),
+                'field' => 'moderation_state[0][state]',
+                'kind' => 'value',
+                'value' => 'published',
+                'generation' => $joined['generation'],
+                'seen' => $joined['revision'],
+                'version' => 0,
+            ],
+            1,
+            'Writer',
+        );
     }
 }

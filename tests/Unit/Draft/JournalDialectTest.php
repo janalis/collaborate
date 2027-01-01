@@ -48,6 +48,7 @@ final class JournalDialectTest extends TestCase
             $mysql->writeSourceIndex(),
         );
         self::assertNull($mysql->beginWriting());
+        self::assertNull($mysql->beginReading());
 
         $postgres = new PostgreSqlDialect();
         self::assertStringEndsWith(' ON CONFLICT (id) DO NOTHING', $postgres->createDraft());
@@ -63,6 +64,7 @@ final class JournalDialectTest extends TestCase
             $postgres->writeSourceIndex(),
         );
         self::assertNull($postgres->beginWriting());
+        self::assertSame('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', $postgres->beginReading());
 
         $sqlite = new SqliteDialect();
         self::assertStringStartsWith('INSERT OR IGNORE INTO collaborate_draft ', $sqlite->createDraft());
@@ -73,6 +75,7 @@ final class JournalDialectTest extends TestCase
             $sqlite->writeSourceIndex(),
         );
         self::assertSame('DELETE FROM collaborate_draft WHERE 0', $sqlite->beginWriting());
+        self::assertNull($sqlite->beginReading());
     }
 
     public function testMySqlTakesNamedLocks(): void

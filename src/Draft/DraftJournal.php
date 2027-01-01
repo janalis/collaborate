@@ -222,7 +222,7 @@ class DraftJournal implements ResetInterface
         // The view is read after the lock is released: decoding a long journal must not hold appends off past
         // their wait. One snapshot, as in replay(), so that no event is newer than the revision it carries.
         // @infection-ignore-all: revisions start at 1, so the events after revision 0 and after -1 are the same.
-        return $this->store->db()->transactional(fn(): array => $this->visible(
+        return $this->store->reading(fn(): array => $this->visible(
             $this->store->read($id),
             $definitions,
             0,
@@ -260,7 +260,7 @@ class DraftJournal implements ResetInterface
     ): array {
         // One transaction, one snapshot: an append committed between the two reads would
         // otherwise return events newer than the revision, and the client would replay them twice.
-        $view = $this->store->db()->transactional(fn(): array => $this->visible(
+        $view = $this->store->reading(fn(): array => $this->visible(
             $this->store->read($id),
             new FieldDefinitions($allowed),
             $since,

@@ -36,6 +36,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   MySQL.
 - On SQLite, a draft's write no longer fails with "database is locked" when the
   application writes between the journal's first read and its write: it waits.
+- On PostgreSQL, a page that joins or polls a draft while a peer writes reads it
+  at one moment: the reply could hold edits newer than the revision it named, and
+  the page applied them twice.
 
 ## [0.7.4] - 2026-12-22
 

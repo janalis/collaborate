@@ -53,6 +53,12 @@ abstract class JournalDialect
         return null;
     }
 
+    /** The statement that gives a transaction one snapshot for all its reads, where it has none by default. */
+    public function beginReading(): ?string
+    {
+        return null;
+    }
+
     /** What a read of a draft's row ends with to hold it until its transaction ends. */
     abstract public function forUpdate(): string;
 

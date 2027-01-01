@@ -68,6 +68,27 @@ final class JournalStore
         });
     }
 
+    /**
+     * Runs work that reads the draft in several statements from one snapshot. Inside a transaction of the
+     * application's, whose isolation can no longer change, it reads as that transaction does.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     *
+     * @return T
+     */
+    public function reading(\Closure $work): mixed
+    {
+        return $this->db()->transactional(function (Connection $db) use ($work): mixed {
+            $begin = $this->dialect()->beginReading();
+            if (null !== $begin && 1 === $db->getTransactionNestingLevel()) {
+                $db->executeStatement($begin);
+            }
+
+            return $work();
+        });
+    }
+
     /** A timestamp as the draft rows store it: UTC, whatever time zone the process is in (Drupal sets each user's). */
     public static function now(string $modifier = 'now'): string
     {

@@ -238,6 +238,67 @@ final class DraftJournalPlatformsTest extends TestCase
         }
     }
 
+    /** PostgreSQL reads each statement of a transaction from its own snapshot, unless the isolation level says otherwise. */
+    #[TestWith(['mysql', 'FROM collaborate_draft_event'])]
+    #[TestWith(['mysql', 'FROM collaborate_draft_field'])]
+    #[TestWith(['pgsql', 'FROM collaborate_draft_event'])]
+    #[TestWith(['pgsql', 'FROM collaborate_draft_field'])]
+    public function testAReplyHoldsNoEventNewerThanItsRevision(string $platform, string $pattern): void
+    {
+        $this->database($platform);
+        $fields = ['source' => ['type' => 'source', 'initial' => 'a']];
+        $peer = new DraftJournal($this->connect($platform), firstGeneration: 1);
+        $peer->join('record', $fields);
+        $params = $this->connect($platform)->getParams();
+        $reader = DriverManager::getConnection(['wrapperClass' => InterleavingConnection::class] + $params);
+        \assert($reader instanceof InterleavingConnection);
+        $this->connections[] = $reader;
+        $reader->pattern = $pattern;
+        $reader->before = static function () use ($peer, $fields): void {
+            $peer->append('record', $fields, self::sourceEdit(), 2, 'Bob');
+        };
+        $journal = new DraftJournal($reader, firstGeneration: 1);
+
+        $view = $journal->replay('record', $fields, 0);
+
+        self::assertNull($reader->before);
+        self::assertSame(0, $view['revision']);
+        self::assertSame([], $view['events']);
+        self::assertSame('a', $view['fields']['source']['value']);
+        self::assertSame([], $view['fields']['source']['sourceEvents'] ?? []);
+        $next = $journal->replay('record', $fields, 0);
+        self::assertSame(1, $next['revision']);
+        self::assertCount(1, $next['events']);
+        self::assertCount(1, $next['fields']['source']['sourceEvents'] ?? []);
+
+        // A page that joins reads the same way, and inside the application's own transaction too.
+        $reader->beginTransaction();
+        $reader->fetchOne('SELECT COUNT(*) FROM collaborate_draft');
+        self::assertSame(1, $journal->join('record', $fields)['revision']);
+        $reader->commit();
+    }
+
+    public function testAPageThatJoinsReadsOneSnapshotOnPostgreSql(): void
+    {
+        $this->database('pgsql');
+        $fields = ['source' => ['type' => 'source', 'initial' => 'a']];
+        $peer = new DraftJournal($this->connect('pgsql'), firstGeneration: 1);
+        $reader = DriverManager::getConnection(['wrapperClass' => InterleavingConnection::class]
+        + $this->connect('pgsql')->getParams());
+        \assert($reader instanceof InterleavingConnection);
+        $this->connections[] = $reader;
+        $reader->pattern = 'FROM collaborate_draft_event';
+        $reader->before = static function () use ($peer, $fields): void {
+            $peer->append('record', $fields, self::sourceEdit(), 2, 'Bob');
+        };
+
+        $view = new DraftJournal($reader, firstGeneration: 1)->join('record', $fields);
+
+        self::assertNull($reader->before);
+        self::assertSame(0, $view['revision']);
+        self::assertSame([], $view['events']);
+    }
+
     public function testAnSqliteWriterDoesNotLoseToAWriteAfterItsFirstRead(): void
     {
         $this->database('sqlite');

@@ -40,6 +40,12 @@ final class PostgreSqlDialect extends JournalDialect
         );
     }
 
+    public function beginReading(): string
+    {
+        // By default each statement reads what is committed when it starts.
+        return 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ';
+    }
+
     public function forUpdate(): string
     {
         return ' FOR UPDATE';

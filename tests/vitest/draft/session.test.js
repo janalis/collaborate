@@ -11,6 +11,7 @@ import { Model } from 'ckeditor5';
 import { OperationBuffer } from '../../../assets/ckeditor5/operation-buffer.js';
 import { confirmAction } from '../../../assets/draft/bar.js';
 import { DraftSession, sessionFor } from '../../../assets/draft/session.js';
+import { TextAdapter } from '../../../assets/draft/text-adapter.js';
 import { HttpError, NetworkError } from '../../../assets/http.js';
 
 const live = [];
@@ -32,6 +33,14 @@ function fakeHub() {
   return hub;
 }
 
+/** The batch of a peer who typed `text` at the start of a field holding `initial`. */
+function peerInsert(initial, text) {
+  const peer = new TextAdapter(initial, () => {});
+  peer.transact([{ start: 0, end: 0, text }]);
+  const batch = { ...peer.next(), kind: 'operations', field: 'Record[name]' };
+  peer.destroy();
+  return batch;
+}
 const message = (member, data) => member.receive({ data: JSON.stringify(data) }, data);
 
 function fixture(
@@ -2927,6 +2936,38 @@ test.each(['suspend', 'halt'])('a page left by its Save forgets how long it wait
   expect(session.postedTimer).not.toBeNull();
   session[leave]();
   expect(session.postedTimer).toBeNull();
+});
+
+test('a value a script wrote longer than the draft, its field focused, does not stop the draft', async () => {
+  const { session, form, state } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'ab' },
+  });
+  await session.ready;
+  const control = form.querySelector('input');
+  control.focus();
+  // Longer than the draft's, its caret past the draft's end.
+  control.value = 'written by a script';
+  control.setSelectionRange(12, 19);
+  state.events.push({ ...peerInsert('ab', 'P'), revision: ++state.revision });
+  await session.pull();
+  expect(form.dataset.collaborateState).toBe('draft');
+  expect(control.value).toBe('Pab');
+  expect([control.selectionStart, control.selectionEnd]).toEqual([3, 3]);
+});
+
+test('a caret a script left inside a pair of the draft is kept before it', async () => {
+  const { session, form, state } = fixture();
+  state.fields['Record[name]'].initial = 'a😀';
+  await session.ready;
+  const control = form.querySelector('input');
+  control.focus();
+  control.value = 'abcd';
+  control.setSelectionRange(2, 2);
+  state.events.push({ ...peerInsert('a😀', 'P'), revision: ++state.revision });
+  await session.pull();
+  expect(form.dataset.collaborateState).toBe('draft');
+  expect(control.value).toBe('Pa😀');
+  expect(control.selectionStart).toBe(2);
 });
 
 test('reports retryable network errors without discarding the local draft', async () => {

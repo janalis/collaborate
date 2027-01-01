@@ -2,6 +2,7 @@
 import { bridge } from '../bridge.js';
 import { textChange } from '../ckeditor5/text-change.js';
 import { TextAdapter } from './text-adapter.js';
+import { splitsPair } from './text-utils.js';
 
 // The journal's label length (`config.labelLength`), in code points: a split surrogate pair is not valid JSON for PHP.
 const LABEL_LENGTH = 255;
@@ -57,12 +58,18 @@ function escapedText(label) {
 export function initializeText(session, control, name, state) {
   const buffer = new TextAdapter(state.initial || '', () => session.schedule());
   const value = () => buffer.value;
+  // A script may have written the control without an event: its selection is of another text than the draft's.
+  /** @param {number} offset */
+  const within = (offset) => {
+    const inside = Math.min(offset, buffer.value.length);
+    return splitsPair(buffer.value, inside) ? inside - 1 : inside;
+  };
   const receive = buffer.receive.bind(buffer);
   buffer.receive = (event) => {
     const focused = document.activeElement === control;
     const start = control.selectionStart;
     const end = control.selectionEnd;
-    const range = focused && start !== null && end !== null ? buffer.track(start, end) : null;
+    const range = focused && start !== null && end !== null ? buffer.track(within(start), within(end)) : null;
     try {
       receive(event);
       // Tagify dispatches change while it reloads the value; that is not a local edit.

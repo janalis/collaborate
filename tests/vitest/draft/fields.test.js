@@ -380,3 +380,16 @@ describe('a field whose grant names the options its user is offered', () => {
     expect(setup(select('archived', 'draft'), 'archived', false, ['draft']).control.value).toBe('archived');
   });
 });
+
+test('shows no option its user is not offered, were it what the draft started with', () => {
+  const html = '<select name="field"><option value="a">A</option><option value="b">B</option></select>';
+  const { control, adapter } = setup(html, 'c', false, ['a', 'b']);
+  expect(Array.from(control.options, (option) => option.value)).toEqual(['a', 'b']);
+  expect(control.value).toBe('a');
+  // What the control shows is no edit of its user's.
+  control.dispatchEvent(new Event('change'));
+  expect(adapter.next()).toBeNull();
+  expect(adapter.adopt('c')).toBe(false);
+  expect(adapter.adopt('b')).toBe(true);
+  expect(control.value).toBe('b');
+});

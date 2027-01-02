@@ -16,7 +16,7 @@
  * @property {(event: any) => void} receive
  * @property {number} [version]
  * @property {() => boolean} [hasPending]
- * @property {(value: any) => void} [adopt]
+ * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy]
  */
 

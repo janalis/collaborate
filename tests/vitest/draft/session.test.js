@@ -4500,6 +4500,21 @@ describe('a control holding what its field does not', () => {
       expect(name.value).toBe('Typed');
     });
 
+    test('sends what was typed once the change is cancelled, and leaves the draft only for a peer’s edit', async () => {
+      const { session, form, fetcher } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      name.setAttribute('data-other', '');
+      await session.flush();
+      expect(session.left.has('a:Record[name]')).toBe(false);
+      name.removeAttribute('data-other');
+      await session.flush();
+      expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toHaveLength(1);
+      expect(form.dataset.collaborateState).not.toBe('unavailable');
+    });
+
     test('takes no saved value a conflict keeps', async () => {
       const { session, form } = fixture(input, choice);
       await session.ready;
@@ -4508,6 +4523,18 @@ describe('a control holding what its field does not', () => {
       session.conflicts = { 'a:Record[name]': 'Saved' };
       await session.reconcile(true);
       expect(name.value).toBe('Own');
+    });
+
+    test('leaves a conflict whose saved value its user is not offered', async () => {
+      const { session, form, fetcher } = fixture('<input name="Record[name]" value="Own">', {
+        'Record[name]': { type: 'value', initial: 'Own', options: ['Own'] },
+      });
+      await session.ready;
+      session.conflicts = { 'Record[name]': 'Saved' };
+      await session.reconcile(true);
+      expect(form.elements.namedItem('Record[name]').value).toBe('Own');
+      expect(fetcher.mock.calls.filter(([url]) => url === '/reconcile')).toEqual([]);
+      expect(form.dataset.collaborateState).toBe('conflict');
     });
 
     test('gives its next editor no content, nor its former one’s edits', async () => {

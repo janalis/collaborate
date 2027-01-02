@@ -675,7 +675,7 @@ export class DraftSession {
     const form = this.formName(name);
     if (this.fieldKey(form) !== name) return false;
     const control = this.control(form);
-    const kept = Boolean(control && bridge().kept(control, name, form));
+    const kept = this.keeps(name);
     if (kept && !this.left.has(name)) {
       this.left.set(name, JSON.stringify(this.definition(name)?.initial));
       this.detachField(name);
@@ -693,9 +693,18 @@ export class DraftSession {
    * @param {string} name
    */
   holds(name) {
+    return (!this.left.has(name) && !this.keeps(name)) || this.follow(name);
+  }
+
+  /**
+   * Whether the bridge says the page keeps a field's control to itself, as it is now.
+   *
+   * @param {string} name
+   */
+  keeps(name) {
     const form = this.formName(name);
     const control = this.control(form);
-    return (!this.left.has(name) && !(control && bridge().kept(control, name, form))) || this.follow(name);
+    return Boolean(control && bridge().kept(control, name, form));
   }
 
   /**
@@ -1592,12 +1601,18 @@ export class DraftSession {
       if (keep) {
         // A field without draft edits has nothing to keep: it takes the saved record value,
         // as an ordinary edit, so peers converge and Save does not revert the external change.
+        let refused = false;
         for (const [name, value] of Object.entries(/** @type {Record<string, unknown>} */ (this.conflicts))) {
           const state = this.state.fields[name];
           const adapter = this.adapters.get(name);
           const held = this.retiring.some((retired) => retired.field === name) || this.owing(name);
           if (state && state.version === (state.savedVersion ?? null) && !adapter?.next() && !held && this.holds(name))
-            adapter?.adopt?.(value);
+            refused = adapter?.adopt?.(value) === false || refused;
+        }
+        // A saved value its user is not offered: kept, the draft's would undo it. The conflict stays.
+        if (refused) {
+          this.setStatus('conflict');
+          return;
         }
       }
       if (!this.stopped) await this.flush();
@@ -1638,7 +1653,8 @@ export class DraftSession {
         }
         let outgoing;
         for (const [field, adapter] of Array.from(this.adapters)) {
-          if (!this.holds(field)) continue;
+          // Kept to the page, or about to be: a change its host still asks about may be cancelled, and sends nothing.
+          if (this.left.has(field) || this.keeps(field)) continue;
           const batch = adapter.next();
           if (batch) {
             // `seen` names the revision this edit was made on: one made before a Discard reset its field is refused.

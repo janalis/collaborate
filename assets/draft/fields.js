@@ -48,7 +48,7 @@ function escapedText(label, id) {
  * @property {() => object | null} next
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
- * @property {(value: any) => void} [adopt]
+ * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
 
@@ -245,14 +245,17 @@ export function initializeValue(session, control, name, state) {
     render(event.value, event.labels);
     controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
   });
-  render(state.initial);
+  // What a draft started with may be another's to choose: the control stays as the server built it.
+  if (offered(state.initial)) render(state.initial);
+  else observed = JSON.stringify(read());
   // A control a host rendered again: what was picked in the one before and not sent yet.
   const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
     session.adapters.get(name)?.next()
   );
   session.adapters.get(name)?.destroy?.();
   session.register(name, adapter);
-  if (unsent) {
+  // Not one its user is no longer offered, the grant renewed since: the server would refuse it.
+  if (unsent && offered(unsent.value)) {
     const { id, value, labels: names } = unsent;
     render(value, names);
     // Under its own id: the batch may be under way.
@@ -260,9 +263,10 @@ export function initializeValue(session, control, name, state) {
   }
   /** @param {unknown} value */
   adapter.adopt = (value) => {
-    if (!offered(value)) return;
+    if (!offered(value)) return false;
     render(value);
     adapter.send(value, labels());
+    return true;
   };
   const changed = () => {
     if (session.applying) return;

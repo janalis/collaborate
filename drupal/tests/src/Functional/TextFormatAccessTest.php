@@ -650,6 +650,21 @@ final class TextFormatAccessTest extends SharedFormTestBase
         }
     }
 
+    /** A form that saves and stays tells what its record holds since. */
+    public function testAGrantTellsThemNoMoreOnceItsFormSavedAnother(): void
+    {
+        $this->choices();
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Shared', 'field_choice' => 'c']);
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
+        \Drupal::state()->set('collaborate_test_access.stays', true);
+        $this->drupalGet($node->toUrl('edit-form'));
+        self::assertSame('c', $this->initial('field_choice'));
+        $this->submitForm([], 'Save');
+        self::assertSame('', $this->stored($node)->get('field_choice')->getString());
+        self::assertSame('_none', $this->initial('field_choice'));
+    }
+
     /** A colleague saved a choice this page's user is not offered: their own pick is saved over it, which they saw. */
     public function testAPickIsSavedOverAColleaguesChoiceNotOffered(): void
     {
@@ -712,11 +727,40 @@ final class TextFormatAccessTest extends SharedFormTestBase
         $changed = $this->stored($node)->getChangedTime();
         $this
             ->stored($node)
-            ->setChangedTime($changed + 10)
+            ->setChangedTime((int) $changed + 10)
             ->save();
         $this->saveOpened($ours, ['title[0][value]' => 'Ours', 'field_choices[a]' => true]);
         $this->assertSession()->pageTextNotContains('modified by another user');
         self::assertSame('Ours', $this->stored($node)->label());
+    }
+
+    /** Checkboxes whose user is offered none of them have no box at all. */
+    public function testAPageSavesOverNoColleaguesCheckboxWhenOfferedNone(): void
+    {
+        $this->choices('options_buttons');
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Before',
+            'field_choices' => ['b'],
+            'changed' => time() - 1000,
+        ]);
+        $offered = static fn(bool $is) => \Drupal::state()->set('collaborate_test_access.options', array_fill_keys(
+            ['a', 'b', 'c'],
+            $is,
+        ));
+        $offered(false);
+        $this->open($node);
+        $ours = $this->openedPage();
+        $offered(true);
+        $this->open($node);
+        $this->saveShared(['field_choices[c]' => true]);
+        self::assertSame('b, c', $this->stored($node)->get('field_choices')->getString());
+
+        $offered(false);
+        $this->saveOpened($ours, ['title[0][value]' => 'Ours']);
+        $this->assertSession()->pageTextContains('modified by another user');
+        self::assertSame('b, c', $this->stored($node)->get('field_choices')->getString());
     }
 
     /** Articles with one choice, several, and a list whose rows rebuild the form. */

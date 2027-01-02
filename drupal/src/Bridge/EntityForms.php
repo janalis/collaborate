@@ -359,6 +359,7 @@ final class EntityForms
         $object = $state->getFormObject();
         if ($object instanceof ContentEntityFormInterface) {
             $this->save->completed($object->getEntity());
+            Choices::forget($state);
         }
     }
 

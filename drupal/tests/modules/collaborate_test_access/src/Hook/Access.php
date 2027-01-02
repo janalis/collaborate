@@ -88,6 +88,28 @@ final class Access
     }
 
     /**
+     * Has an article's form stay once it saved, as the state says.
+     *
+     * @param array<array-key, mixed> $form
+     */
+    #[Hook('form_node_form_alter')]
+    public function stays(array &$form): void
+    {
+        if (true === \Drupal::state()->get('collaborate_test_access.stays')) {
+            $parents = ['actions', 'submit', '#submit'];
+            /** @var list<mixed> $submit */
+            $submit = NestedArray::getValue($form, $parents);
+            NestedArray::setValue($form, $parents, [...$submit, [self::class, 'stay']]);
+        }
+    }
+
+    /** @param array<array-key, mixed> $form */
+    public static function stay(array &$form, FormStateInterface $state): void
+    {
+        $state->setRebuild();
+    }
+
+    /**
      * Gives "field_note", or its control alone, a property, as the state says: `{on: 'widget' or 'control', property, value}`.
      *
      * @param array<array-key, mixed> $form

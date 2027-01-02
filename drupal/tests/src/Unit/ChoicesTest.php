@@ -35,4 +35,19 @@ final class ChoicesTest extends UnitTestCase
 
         self::assertSame(['small', 'large'], array_keys(Choices::bounded($fields)));
     }
+
+    /** A form may start a multiple select from '' for no choice, which the browser posts nothing for. */
+    public function testAMultipleSelectStartsFromNoneWhenItsDefaultIsNoOption(): void
+    {
+        $initial = static fn(mixed $value, array $options): mixed => Choices::select(
+            ['#options' => $options, '#multiple' => true],
+            'choices',
+            $value,
+        )['choices[]']['initial'];
+
+        self::assertSame([], $initial('', ['a' => 'A']));
+        self::assertSame([], $initial([''], ['a' => 'A']));
+        self::assertSame([''], $initial('', ['' => 'Any', 'a' => 'A']));
+        self::assertSame(['c'], $initial(['c'], ['a' => 'A']));
+    }
 }

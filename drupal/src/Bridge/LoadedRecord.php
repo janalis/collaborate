@@ -232,7 +232,8 @@ final readonly class LoadedRecord
                 continue;
             }
             $controls->add($name, 'checkbox' === ($child['#type'] ?? null));
-            if (!isset($drafted[$name]) && !isset($drafted[$name . '[]'])) {
+            // Checkboxes whose user is offered none have no box: what they hide stays told.
+            if ([] === $hidden && !isset($drafted[$name]) && !isset($drafted[$name . '[]'])) {
                 $controls->left[$name] = self::plain($child['#value'] ?? null);
             }
         }

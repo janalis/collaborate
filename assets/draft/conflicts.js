@@ -117,7 +117,11 @@ export function draftValue(session, name) {
   if (session.left?.has(name) || adapter?.skipped?.() || adapter?.withheld?.()) return session.state.fields[name].value;
   const found = control(session, name);
   if (!found) return '';
-  if (found instanceof RadioNodeList) return found.value;
+  if (found instanceof RadioNodeList) {
+    const boxes = /** @type {HTMLInputElement[]} */ (Array.from(found));
+    if (boxes.some((element) => element.type !== 'checkbox')) return found.value;
+    return boxes.filter((element) => element.checked).map((element) => element.value);
+  }
   if (type === 'rich') return editorOf(found)?.getData() ?? found.value;
   if (found instanceof HTMLSelectElement) {
     const values = Array.from(found.selectedOptions, (option) => option.value);

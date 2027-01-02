@@ -242,8 +242,11 @@ export function initializeValue(session, control, name, state) {
     } else control.value = value ?? '';
     observed = JSON.stringify(read());
   };
+  // Several choices have no order: the record's is the one they were saved in, the browser's that of its options.
+  /** @param {unknown} value */
+  const identity = (value) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
   /** @param {unknown} a @param {unknown} b */
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const same = (a, b) => identity(a) === identity(b);
   /**
    * Whether the grant lets this field hold a value: one of the options its control was built with, when it names
    * them. A field a renewed grant leaves out holds none. Another is refused by the server, and is not this user's to
@@ -273,15 +276,16 @@ export function initializeValue(session, control, name, state) {
     made = latest.value;
     if (offered(latest.value)) render(latest.value, latest.labels);
   };
+  // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code that
+  // derives one field from others listens for `collaborate:applied` instead.
+  const applied = () => controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
   const adapter = valueAdapter(
     session,
     (event, pending) => {
       latest = event;
       shown = false;
       follow();
-      // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code that
-      // derives one field from others listens for `collaborate:applied` instead.
-      if (!pending && shown) controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
+      if (!pending && shown) applied();
     },
     undefined,
     offered
@@ -308,7 +312,9 @@ export function initializeValue(session, control, name, state) {
   adapter.sync = ({ value, version }) => {
     // No event tells what was made of a field while the grant left it out. One as old as the adapter's is ignored.
     if (version) adapter.receive(/** @type {DraftEvent & { version: number }} */ ({ value, version: version - 1 }));
-    if (!shown) follow();
+    if (shown) return;
+    follow();
+    if (shown) applied();
   };
   /** @param {unknown} value */
   adapter.adopt = (value) => {
@@ -320,9 +326,9 @@ export function initializeValue(session, control, name, state) {
   const changed = () => {
     if (session.applying) return;
     const value = read();
-    const identity = JSON.stringify(value);
-    if (identity === observed) return;
-    observed = identity;
+    const current = JSON.stringify(value);
+    if (current === observed) return;
+    observed = current;
     adapter.send(value, labels());
   };
   for (const element of controls) {

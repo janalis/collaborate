@@ -102,6 +102,17 @@ test('reads a checkbox as Yes or No and a radio by its label', () => {
   expect(draftValue(current, 'Record[kind]')).toBe('a');
 });
 
+test('reads checkboxes by those checked', () => {
+  const box = (value, checked) =>
+    `<input type="checkbox" id="${value}" name="Record[tags][]" value="${value}"${checked ? ' checked' : ''}>` +
+    `<label for="${value}">Tag ${value}</label>`;
+  const current = session(box('a', true) + box('b', false) + box('c', true), {
+    'Record[tags][]': { type: 'value' },
+  });
+  expect(draftValue(current, 'Record[tags][]')).toEqual(['a', 'c']);
+  expect(describeValue(current, 'Record[tags][]', draftValue(current, 'Record[tags][]'))).toBe('Tag a, Tag c');
+});
+
 test('reads rich text without its markup, from the editor rather than its stale source', () => {
   const current = session('<textarea name="Record[body]"><p>Stale</p></textarea>', {
     'Record[body]': { type: 'rich' },

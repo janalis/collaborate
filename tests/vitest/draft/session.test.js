@@ -2945,6 +2945,36 @@ describe('a select whose grant names its options', () => {
     expect(form.querySelector('select').selectedOptions[0].textContent).toBe('Bee');
   });
 
+  test('announces that pick, and once', async () => {
+    const { session, form, offer, renewed } = await skipping();
+    const applied = vi.fn();
+    form.addEventListener('collaborate:applied', applied);
+    await session.refreshConfiguration(renewed(), false);
+    expect(applied).not.toHaveBeenCalled();
+    offer.options = ['a', 'b', 'c'];
+    await session.refreshConfiguration(renewed(), false);
+    expect(form.querySelector('select').value).toBe('b');
+    expect(applied).toHaveBeenCalledOnce();
+    expect(applied.mock.calls[0][0].target).toBe(form.querySelector('select'));
+    await session.refreshConfiguration(renewed(), false);
+    await session.pull();
+    expect(applied).toHaveBeenCalledOnce();
+  });
+
+  test('holds no Save for the same choices in another order', async () => {
+    const choices = { 'Record[type]': { type: 'value', initial: ['c', 'b', 'a'], options: ['a', 'c'] } };
+    const { session, state, form } = fixture(html('a', 'c').replace('<select', '<select multiple'), choices);
+    await session.ready;
+    const made = async (value) => {
+      state.events.push(peer(state, value));
+      await session.pull();
+      expect(form.querySelector('select').value).toBe('');
+      return session.overtaken();
+    };
+    expect(await made(['a', 'b', 'c'])).toEqual([]);
+    expect(await made(['a', 'b'])).toEqual(['Record[type]']);
+  });
+
   test('keeps its user’s unsent pick when a renewed grant offers the colleague’s', async () => {
     const { session, form, fetcher, offer, renewed } = await skipping();
     pick(form.querySelector('select'), 'c');

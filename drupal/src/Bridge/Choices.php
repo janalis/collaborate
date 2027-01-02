@@ -67,6 +67,10 @@ final class Choices
         );
         $multiple = true === ($control['#multiple'] ?? false);
         $options = self::of($control);
+        // A multiple one may start from '' for no choice, which a browser posts nothing for.
+        if ($multiple && [''] === $chosen && !\in_array('', $options, true)) {
+            $chosen = [];
+        }
 
         return self::field(
             $multiple ? $name . '[]' : $name,
@@ -108,7 +112,7 @@ final class Choices
         if (null === $items || null === $column) {
             return;
         }
-        $place = [self::HELD, (string) $items->getEntity()->uuid(), $items->getLangcode(), (string) $items->getName()];
+        $place = [self::HELD, self::owner($items, $context), $items->getLangcode(), (string) $items->getName()];
         /** @var array{default: list<string>, held: list<string>}|null $first */
         $first = $state->get($place);
         $first ??= [
@@ -119,9 +123,32 @@ final class Choices
         $form['widget'] = [self::HELD => $first] + $widget;
     }
 
+    /** Once the record is saved, a form that stays is built from what it holds since. */
+    public static function forget(FormStateInterface $state): void
+    {
+        $state->set(self::HELD, []);
+    }
+
+    /**
+     * What tells an entity from the others of a form, wherever its item is moved to; its place where it has neither a
+     * UUID, which some types have none of, nor an id yet.
+     *
+     * @param array<string, mixed> $context
+     */
+    private static function owner(FieldItemListInterface $items, array $context): string
+    {
+        $entity = $items->getEntity();
+        $form = \is_array($context['form'] ?? null) ? $context['form'] : [];
+
+        return $entity->uuid() ?? json_encode(
+            [$entity->getEntityTypeId(), $entity->id() ?? $form['#parents'] ?? []],
+            \JSON_THROW_ON_ERROR,
+        );
+    }
+
     /**
      * The choices a control's field holds that its user is not offered, which the page does not show; none once another
-     * is chosen.
+     * is chosen. Their order tells nothing: a record keeps the one they were saved in, a browser posts its options'.
      *
      * @return list<string>
      */
@@ -133,13 +160,14 @@ final class Choices
             return [];
         }
         $options = self::of($control);
-        $shown = static fn(array $choices): array => array_values(array_intersect($choices, $options));
+        $shown = static fn(array $choices): array => array_values(array_intersect($options, $choices));
+        if ($shown($first['default']) !== $shown(self::chosen($control['#default_value'] ?? null))) {
+            return [];
+        }
+        $hidden = array_values(array_diff($first['held'], $options));
+        sort($hidden);
 
-        return (
-            $shown($first['default']) === $shown(self::chosen($control['#default_value'] ?? null))
-                ? array_values(array_diff($first['held'], $options))
-                : []
-        );
+        return $hidden;
     }
 
     /** What a control starts from, and what its field holds where that hides a choice. */

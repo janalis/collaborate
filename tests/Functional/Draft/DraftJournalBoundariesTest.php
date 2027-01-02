@@ -28,6 +28,7 @@ use Janalis\Collaborate\Draft\EventValidator;
 use Janalis\Collaborate\Draft\FieldDefinitions;
 use Janalis\Collaborate\Draft\FieldEvents;
 use Janalis\Collaborate\Draft\FieldNames;
+use Janalis\Collaborate\Draft\InvalidDraftEventException;
 use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordAlreadyCreatedException;
 use Janalis\Collaborate\Draft\SourceHistory;
@@ -898,6 +899,46 @@ final class DraftJournalBoundariesTest extends TestCase
         $this->expectException(BadRequestHttpException::class);
         $this->expectExceptionMessage('Collaborate field "missing" is not in this form.');
         $this->journal->append('record', $this->fields, $this->event(['field' => 'missing']), 1, 'Alice');
+    }
+
+    /** @return iterable<string, array{mixed, bool}> */
+    public static function choices(): iterable
+    {
+        yield 'one offered' => ['draft', true];
+        yield 'a number of its text' => [2, true];
+        yield 'several offered' => [['draft', '2'], true];
+        yield 'none' => [[], true];
+        yield 'another' => ['published', false];
+        yield 'another among offered ones' => [['draft', 'published'], false];
+        yield 'a near one' => ['draft ', false];
+        yield 'a number loosely equal' => ['2.0', false];
+        yield 'no choice' => [null, true];
+        yield 'null among choices' => [['draft', null], false];
+        yield 'a nested one' => [[['draft']], false];
+    }
+
+    /** A field signed with the options its user's control offers takes those alone, and the draft keeps none of them. */
+    #[DataProvider('choices')]
+    public function testAFieldOfOptionsTakesNoOther(mixed $value, bool $taken): void
+    {
+        $fields = ['state' => ['type' => 'value', 'initial' => 'archived', 'options' => ['draft', '2']]];
+        $state = $this->journal->join('options', $fields)['fields']['state'];
+        self::assertArrayNotHasKey('options', $state);
+        $event = [
+            'id' => bin2hex(random_bytes(16)),
+            'field' => 'state',
+            'kind' => 'value',
+            'value' => $value,
+            'generation' => $this->journal->replay('options', $fields, 0)['generation'],
+            'seen' => 0,
+            'version' => 0,
+        ];
+        if (!$taken) {
+            $this->expectException(InvalidDraftEventException::class);
+            $this->expectExceptionMessage('Collaborate field "state" does not offer this value.');
+        }
+
+        self::assertSame($value, $this->journal->append('options', $fields, $event, 1, 'Alice')['value'] ?? null);
     }
 
     public function testAMembershipNeedsAFlagAndAnOrder(): void

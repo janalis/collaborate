@@ -3,8 +3,8 @@
 /**
  * @file
  * The test site's content and editors, run by `drush php:script` once the module is installed: editors alice, bob
- * and carol (password: their name) with the content editor role, one article with two notes, paragraphs of two types
- * (text, quote), pages a dossier holds inline, events with a date, and notifications with one topic and one type, as the Playwright scenarios expect them. The article type and the role are core's recipes.
+ * and carol (password: their name) with the content editor role, dora who may also use the Full HTML format, one article with two notes, paragraphs of three types
+ * (text, quote, and account, with a list whose name is sensitive), pages a dossier holds inline, events with a date, and notifications with one topic and one type, as the Playwright scenarios expect them. The article type and the role are core's recipes.
  */
 
 declare(strict_types=1);
@@ -36,6 +36,19 @@ foreach (['alice', 'bob', 'carol'] as $name) {
   $account->save();
 }
 
+// Carol has a second format to choose, and dora, who edits as they do, the one that filters nothing.
+foreach (['carol' => 'restricted_html', 'dora' => 'full_html'] as $name => $format) {
+  if (NULL === Role::load($format . '_editor')) {
+    Role::create(['id' => $format . '_editor', 'label' => $format . ' editor'])->save();
+  }
+  Role::load($format . '_editor')->grantPermission('use text format ' . $format)->save();
+  $account = user_load_by_name($name) ?: User::create(['name' => $name, 'mail' => "$name@example.com", 'status' => 1]);
+  $account->setPassword($name);
+  $account->addRole('content_editor');
+  $account->addRole($format . '_editor');
+  $account->save();
+}
+
 // A multi-value field of unlimited cardinality: its items are a shared collection.
 if (NULL === FieldStorageConfig::loadByName('node', 'field_notes')) {
   FieldStorageConfig::create([
@@ -50,9 +63,9 @@ if (NULL === FieldStorageConfig::loadByName('node', 'field_notes')) {
     ->save();
 }
 
-// Paragraphs of two types: their items are a shared collection too, each paragraph with its subform.
+// Paragraphs of three types: their items are a shared collection too, each paragraph with its subform.
 \Drupal::service('module_installer')->install(['paragraphs']);
-foreach (['text' => 'Text', 'quote' => 'Quote'] as $type => $label) {
+foreach (['text' => 'Text', 'quote' => 'Quote', 'account' => 'Account'] as $type => $label) {
   if (NULL === ParagraphsType::load($type)) {
     ParagraphsType::create(['id' => $type, 'label' => $label])->save();
   }
@@ -66,6 +79,13 @@ foreach (['text' => 'Text', 'quote' => 'Quote'] as $type => $label) {
       ->setComponent($field, ['type' => 'string_textfield'])
       ->save();
   }
+}
+if (NULL === FieldStorageConfig::loadByName('paragraph', 'backup_codes')) {
+  FieldStorageConfig::create(['field_name' => 'backup_codes', 'entity_type' => 'paragraph', 'type' => 'string', 'cardinality' => -1])->save();
+  FieldConfig::create(['field_name' => 'backup_codes', 'entity_type' => 'paragraph', 'bundle' => 'account', 'label' => 'Backup codes'])->save();
+  \Drupal::service('entity_display.repository')->getFormDisplay('paragraph', 'account')
+    ->setComponent('backup_codes', ['type' => 'string_textfield'])
+    ->save();
 }
 if (NULL === FieldStorageConfig::loadByName('node', 'field_parts')) {
   FieldStorageConfig::create([

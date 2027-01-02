@@ -1,5 +1,4 @@
 // EasyAdmin's markup: its bridge's profile.
-import '../../../assets/bridges/easyadmin.js';
 vi.mock('@microsoft/fetch-event-source', () => ({ fetchEventSource: vi.fn(() => Promise.resolve()) }));
 
 vi.mock('../../../assets/draft/bar.js', async (original) => ({
@@ -8,6 +7,8 @@ vi.mock('../../../assets/draft/bar.js', async (original) => ({
 }));
 
 import { Model } from 'ckeditor5';
+import { registerBridge, resetBridges } from '../../../assets/bridge.js';
+import { EASYADMIN } from '../../../assets/bridges/easyadmin.js';
 import { OperationBuffer } from '../../../assets/ckeditor5/operation-buffer.js';
 import { confirmAction } from '../../../assets/draft/bar.js';
 import { DraftSession, sessionFor } from '../../../assets/draft/session.js';
@@ -2804,6 +2805,357 @@ test('a choice a host renders again keeps the value picked and not sent, its lab
   expect(session.sent()).toBe(true);
 });
 
+describe('a select whose grant names its options', () => {
+  const html = (...values) =>
+    `<select name="Record[type]">${values.map((value) => `<option>${value}</option>`).join('')}</select>`;
+  const fields = (...options) => ({ 'Record[type]': { type: 'value', initial: 'a', options } });
+  const pick = (select, value) => {
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+  };
+  const appended = (fetcher) =>
+    fetcher.mock.calls.filter(([url]) => url === '/append').map(([, options]) => JSON.parse(options.body).value);
+
+  const peer = (state, value, more = {}) => ({
+    id: `peer-${state.revision + 1}`,
+    field: 'Record[type]',
+    kind: 'value',
+    version: state.events.length,
+    revision: ++state.revision,
+    value,
+    ...more,
+  });
+
+  /** A page whose pick is not sent yet when its grant is renewed without it. */
+  const renewed = async () => {
+    const page = fixture(html('a', 'b', 'c'), fields('a', 'b', 'c'));
+    const { session, form, fetcher, configuration } = page;
+    await session.ready;
+    const free = busyAppends(fetcher);
+    pick(form.querySelector('select'), 'b');
+    await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+    free();
+    fetcher.mockClear();
+    const grant = `${btoa(JSON.stringify({ fields: fields('a', 'c') }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    return page;
+  };
+
+  test('sends no pick a renewed grant offers no more', async () => {
+    const { session, form, fetcher } = await renewed();
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.sent()).toBe(false);
+    expect(session.stopped).toBeFalsy();
+    pick(form.querySelector('select'), 'c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['c']);
+  });
+
+  test('hands no such pick to the control a host renders again', async () => {
+    const { session, form, fetcher } = await renewed();
+    form.querySelector('select').outerHTML = html('a', 'c');
+    await new Promise((resolve) => setTimeout(resolve));
+    await session.flush();
+    expect(Array.from(form.querySelector('select').options, (option) => option.value)).toEqual(['a', 'c']);
+    expect(form.querySelector('select').value).toBe('a');
+    expect(appended(fetcher)).toEqual([]);
+  });
+
+  test('keeps to the page an option its script added, in place of the pick before it', async () => {
+    const { session, form, state, fetcher } = fixture(html('a', 'b', 'added'), fields('a', 'b'));
+    await session.ready;
+    const select = form.querySelector('select');
+    pick(select, 'b');
+    pick(select, 'added');
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(select.value).toBe('added');
+    expect(session.stopped).toBeFalsy();
+    // Neither saved nor given up: a page reloaded on its own would lose it.
+    expect(form.dataset.collaborateState).toBe('draft');
+    expect(session.clean()).toBe(false);
+    state.events.push(peer(state, 'b'));
+    await session.pull();
+    expect(select.value).toBe('added');
+    // Nor replaced by the record's as its user keeps the draft.
+    session.conflicts = { 'Record[type]': 'a' };
+    await session.reconcile(true);
+    expect(select.value).toBe('added');
+    // The record saved with it, by this page's form.
+    state.events.push(peer(state, 'added'));
+    state.savedRevision = state.revision;
+    await session.pull();
+    expect(session.clean()).toBe(true);
+    expect(form.dataset.collaborateState).toBe('saved');
+  });
+
+  test('keeps an option of the page’s own when its host renders the control again with it', async () => {
+    const { session, form, state, fetcher } = fixture(html('a', 'b', 'added'), fields('a', 'b'));
+    await session.ready;
+    state.events.push(peer(state, 'b'));
+    await session.pull();
+    pick(form.querySelector('select'), 'added');
+    form.querySelector('select').outerHTML = html('a', 'b', 'added').replace('<option>added', '<option selected>added');
+    await new Promise((resolve) => setTimeout(resolve));
+    await session.flush();
+    expect(form.querySelector('select').value).toBe('added');
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.local()).toBe(true);
+    expect(form.dataset.collaborateState).toBe('draft');
+    pick(form.querySelector('select'), 'a');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['a']);
+    expect(session.local()).toBe(false);
+  });
+
+  /** A page whose colleague picked what its user is not offered. */
+  const skipping = async () => {
+    const page = fixture(html('a', 'c'), fields('a', 'c'));
+    const { session, form, state, fetcher, configuration } = page;
+    await session.ready;
+    const transport = fetcher.getMockImplementation();
+    const offer = { options: ['a', 'c'] };
+    const renewed = () => ({
+      ...configuration,
+      grant: `${btoa(JSON.stringify({ fields: fields(...offer.options) }))}.renewed`,
+    });
+    fetcher.mockImplementation(async (url, options) =>
+      options.method ? transport(url, options) : Response.json({ configuration: renewed(), tokens: {} })
+    );
+    state.events.push(peer(state, 'b', { labels: { b: 'Bee' } }));
+    Object.assign(state.fields['Record[type]'], { value: 'b', version: 1 });
+    await session.pull();
+    expect(form.querySelector('select').value).toBe('a');
+    const posted = vi.fn((event) => event.preventDefault());
+    form.addEventListener('submit', posted);
+    const save = async () => {
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(session.saving).toBe(false));
+    };
+    return { ...page, offer, renewed, posted, save };
+  };
+
+  test('shows what a colleague picked once a renewed grant offers it, before a Save posts the form', async () => {
+    const { form, offer, posted, save } = await skipping();
+    offer.options = ['a', 'b', 'c'];
+    await save();
+    expect(posted).toHaveBeenCalledOnce();
+    expect(form.querySelector('select').value).toBe('b');
+    expect(form.querySelector('select').selectedOptions[0].textContent).toBe('Bee');
+  });
+
+  test('announces that pick, and once', async () => {
+    const { session, form, offer, renewed } = await skipping();
+    const applied = vi.fn();
+    form.addEventListener('collaborate:applied', applied);
+    await session.refreshConfiguration(renewed(), false);
+    expect(applied).not.toHaveBeenCalled();
+    offer.options = ['a', 'b', 'c'];
+    await session.refreshConfiguration(renewed(), false);
+    expect(form.querySelector('select').value).toBe('b');
+    expect(applied).toHaveBeenCalledOnce();
+    expect(applied.mock.calls[0][0].target).toBe(form.querySelector('select'));
+    await session.refreshConfiguration(renewed(), false);
+    await session.pull();
+    expect(applied).toHaveBeenCalledOnce();
+  });
+
+  test('holds no Save for the same choices in another order', async () => {
+    const choices = { 'Record[type]': { type: 'value', initial: ['c', 'b', 'a'], options: ['a', 'c'] } };
+    const { session, state, form } = fixture(html('a', 'c').replace('<select', '<select multiple'), choices);
+    await session.ready;
+    const made = async (value) => {
+      state.events.push(peer(state, value));
+      await session.pull();
+      expect(form.querySelector('select').value).toBe('');
+      return session.overtaken();
+    };
+    expect(await made(['a', 'b', 'c'])).toEqual([]);
+    expect(await made(['a', 'b'])).toEqual(['Record[type]']);
+  });
+
+  test('keeps its user’s unsent pick when a renewed grant offers the colleague’s', async () => {
+    const { session, form, fetcher, offer, renewed } = await skipping();
+    pick(form.querySelector('select'), 'c');
+    offer.options = ['a', 'b', 'c'];
+    await session.refreshConfiguration(renewed(), false);
+    expect(form.querySelector('select').value).toBe('c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['c']);
+  });
+
+  test('saves nothing over a colleague’s pick its user is not offered until they pick one', async () => {
+    const { session, form, state, fetcher, posted, save } = await skipping();
+    await save();
+    expect(posted).not.toHaveBeenCalled();
+    expect(form.dataset.collaborateState).toBe('conflict');
+    expect(session.conflictPanel.hidden).toBe(false);
+    const side = (name) => session.conflictPanel.querySelector(`[data-${name}-field]`).textContent;
+    expect([side('saved'), side('draft')]).toEqual(['a', 'Bee']);
+    // What the draft answers meanwhile names no conflict.
+    await session.pull();
+    expect(session.conflictPanel.hidden).toBe(false);
+    expect(form.dataset.collaborateState).toBe('conflict');
+    // Keeping the draft is not in this form's power: it holds another value.
+    await session.reconcile(true);
+    expect(fetcher.mock.calls.filter(([url]) => url === '/reconcile')).toEqual([]);
+    expect(form.dataset.collaborateState).toBe('conflict');
+
+    pick(form.querySelector('select'), 'c');
+    await save();
+    expect(appended(fetcher)).toEqual(['c']);
+    expect(state.events.at(-1).value).toBe('c');
+    expect(posted).toHaveBeenCalledOnce();
+    expect(session.conflictPanel.hidden).toBe(true);
+  });
+
+  // Drupal: a select holding what its user is not offered is out of their grant.
+  test('shows no pick of a colleague once a renewed grant leaves the field out', async () => {
+    const { session, form, fetcher, configuration } = await skipping();
+    const grant = `${btoa(JSON.stringify({ fields: {} }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    expect(form.querySelector('select').value).toBe('a');
+    expect(session.overtaken()).toEqual(['Record[type]']);
+    pick(form.querySelector('select'), 'c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.local()).toBe(true);
+  });
+
+  // The draft holds "b", which its user is not offered: what the page's control was made from tells whether the form
+  // would undo it.
+  describe.each([
+    ['saved', true],
+    ['not saved', false],
+  ])('a choice not offered, %s', (_, saved) => {
+    /** A page rendered when the record held `record`, which joins a draft that `events` were made in. */
+    const opened = async (record, events) => {
+      const choice = { 'Record[type]': { type: 'value', initial: record, options: ['a', 'c'] } };
+      const join = async () => {
+        await null;
+        for (const value of events) make(page, value);
+      };
+      // Its control shows none, as the server builds it without the option of its choice.
+      const page = fixture(html('', 'a', 'c'), choice, { join });
+      await page.session.ready;
+      page.posted = vi.fn((event) => event.preventDefault());
+      page.form.addEventListener('submit', page.posted);
+      return page;
+    };
+    const make = ({ state }, value) => {
+      state.events.push(peer(state, value));
+      const field = state.fields['Record[type]'];
+      Object.assign(field, { initial: 'a', value, version: state.events.length });
+      if (saved) Object.assign(field, { saved: value, savedVersion: field.version });
+      if (saved) state.savedRevision = state.revision;
+    };
+    const held = ({ session, form, posted }) => {
+      posted.mockClear();
+      session.submitting = false;
+      session.submit();
+      expect(form.dataset.collaborateState === 'conflict').toBe(posted.mock.calls.length === 0);
+      return posted.mock.calls.length === 0;
+    };
+
+    test('before the page was rendered', async () => {
+      const page = await opened(saved ? 'b' : 'a', ['c', 'b']);
+      // The draft's first is no one's any more.
+      expect(page.form.querySelector('select').value).toBe('');
+      expect(held(page)).toBe(!saved);
+    });
+
+    test('between its rendering and its joining', async () => {
+      expect(held(await opened('a', ['b']))).toBe(true);
+    });
+
+    test('since it joined, and again after another', async () => {
+      const page = await opened('a', []);
+      make(page, 'b');
+      await page.session.pull();
+      expect(held(page)).toBe(true);
+      make(page, 'c');
+      await page.session.pull();
+      expect(page.form.querySelector('select').value).toBe('c');
+      expect(held(page)).toBe(false);
+      make(page, 'b');
+      await page.session.pull();
+      expect(held(page)).toBe(true);
+    });
+
+    test('the record’s own, again after another', async () => {
+      const page = await opened('b', saved ? ['b'] : []);
+      expect(held(page)).toBe(false);
+      make(page, 'c');
+      await page.session.pull();
+      make(page, 'b');
+      await page.session.pull();
+      expect(held(page)).toBe(true);
+      pick(page.form.querySelector('select'), 'a');
+      await page.session.flush();
+      expect(appended(page.fetcher)).toEqual(['a']);
+      await page.session.pull();
+      expect(held(page)).toBe(false);
+    });
+
+    test('made while its grant left the field out', async () => {
+      const page = await opened('a', []);
+      const { session, state, form, configuration, fetcher } = page;
+      const grant = (named) => `${btoa(JSON.stringify({ fields: named }))}.renewed`;
+      await session.refreshConfiguration({ ...configuration, grant: grant({}) });
+      make(page, 'b');
+      make(page, 'c');
+      // A replay tells nothing of a field the grant does not name.
+      const [events, known] = [state.events, state.fields];
+      Object.assign(state, { events: [], fields: {} });
+      await session.pull();
+      expect(session.revision).toBe(2);
+      // Nor do the events since, once it does again.
+      state.fields = known;
+      await session.refreshConfiguration({ ...configuration, grant: grant(fields('a', 'c')) });
+      expect(form.querySelector('select').value).toBe('c');
+      state.events = events;
+      pick(form.querySelector('select'), 'a');
+      await session.flush();
+      expect(appended(fetcher)).toEqual(['a']);
+      expect(session.stopped).toBeFalsy();
+    });
+  });
+
+  test('shows the value the draft started with once a renewed grant offers it', async () => {
+    const { session, form, configuration } = fixture(html('a', 'c'), {
+      'Record[type]': { type: 'value', initial: 'b', options: ['a', 'c'] },
+    });
+    await session.ready;
+    expect(form.querySelector('select').value).toBe('a');
+    expect(session.overtaken()).toEqual([]);
+    const grant = `${btoa(JSON.stringify({ fields: fields('a', 'b', 'c') }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    expect(form.querySelector('select').value).toBe('b');
+  });
+
+  test('keeps that option when the pick before it was under way', async () => {
+    const { session, form, fetcher } = fixture(html('a', 'b', 'added', 'other'), fields('a', 'b'));
+    await session.ready;
+    const answer = fetcher.getMockImplementation();
+    const held = Promise.withResolvers();
+    fetcher.mockImplementation(async (url, options) => {
+      if (url === '/append') await held.promise;
+      return answer(url, options);
+    });
+    const select = form.querySelector('select');
+    pick(select, 'b');
+    const sending = session.flush();
+    await vi.waitFor(() => expect(appended(fetcher)).toEqual(['b']));
+    pick(select, 'added');
+    pick(select, 'other');
+    held.resolve();
+    await sending;
+    expect(select.value).toBe('other');
+    expect(appended(fetcher)).toEqual(['b']);
+  });
+});
+
 test('a control a host puts back after another took its place is followed again', async () => {
   const { session, form, state } = fixture();
   await session.ready;
@@ -4336,4 +4688,317 @@ test("the bar's Save asks for a plain submission when the form has no submit but
   const requested = vi.spyOn(form, 'requestSubmit').mockImplementation(() => {});
   session.saveFromBar();
   expect(requested).toHaveBeenCalledWith();
+});
+
+describe('a control holding what its field does not', () => {
+  // A host's: what a `data-other` element holds is its page's.
+  const host = { name: 'host', kept: (control) => control.hasAttribute('data-other') };
+  const fields = {
+    'a:Record[body]': { type: 'rich', initial: 'Body', formName: 'Record[body]' },
+    'a:Record[note]': { type: 'text', initial: 'Note', formName: 'Record[note]' },
+    'Record[name]': { type: 'text', initial: '' },
+  };
+  const html =
+    '<textarea name="Record[body]">Body</textarea><textarea name="Record[note]">Note</textarea><input name="Record[name]">';
+  const controls = (form) => ['body', 'note', 'name'].map((name) => form.elements.namedItem(`Record[${name}]`));
+  const grant = (after) => `${btoa(JSON.stringify({ fields: after }))}.signature`;
+
+  beforeEach(() => registerBridge(host));
+  afterEach(() => {
+    resetBridges();
+    registerBridge(EASYADMIN);
+  });
+
+  test('leaves the draft, whose other fields the page goes on sharing', async () => {
+    const { session, form, state, fetcher } = fixture(html, fields);
+    await session.ready;
+    const [body, note, name] = controls(form);
+    const { collaborate } = await session.editorConfiguration(body);
+    collaborate.ready();
+    await vi.waitFor(() => expect(form.dataset.collaborateState).toBe('saved'));
+
+    body.setAttribute('data-other', '');
+    note.setAttribute('data-other', '');
+    session.reconsider();
+    // Unsaved, as no one else has it.
+    expect(form.dataset.collaborateState).toBe('draft');
+    expect(session.clean()).toBe(false);
+    expect(await session.editorConfiguration(body)).toEqual({});
+    expect(await session.follows(body)).toBe(false);
+    // Its editor going awaits no other.
+    collaborate.release();
+    expect(session.editorWaiters.size).toBe(0);
+    // Neither what is typed there nor what a peer sends crosses.
+    note.value = 'Own';
+    note.dispatchEvent(new Event('input'));
+    name.value = 'Shared';
+    name.dispatchEvent(new Event('input'));
+    state.events.push({
+      id: 'peer',
+      field: 'a:Record[note]',
+      kind: 'operations',
+      revision: ++state.revision,
+      version: 2,
+      operations: [],
+    });
+    await session.flush();
+    expect(note.value).toBe('Own');
+    const sent = fetcher.mock.calls.filter(([url]) => url === '/append').map(([, { body: sent }]) => JSON.parse(sent));
+    expect(sent.map(({ field }) => field)).toEqual(['Record[name]']);
+    expect(session.stopped).toBeFalsy();
+  });
+
+  test('back to what the field holds, has content the draft would replace: the draft stops', async () => {
+    const { session, form } = fixture(html, fields);
+    await session.ready;
+    const [body, note] = controls(form);
+    (await session.editorConfiguration(body)).collaborate.ready();
+    note.setAttribute('data-other', '');
+    session.reconsider();
+    note.removeAttribute('data-other');
+    note.value = 'Own';
+    session.reconsider();
+    expect(form.dataset.collaborateState).toBe('unavailable');
+    expect(note.value).toBe('Own');
+    session.reconsider();
+  });
+
+  test('follows no draft from the start, its editor awaited by none', async () => {
+    const { session, form } = fixture(html.replaceAll('<textarea', '<textarea data-other'), fields);
+    // Nothing to look at before the draft is joined.
+    session.reconsider();
+    await session.ready;
+    expect(session.editorWaiters.size).toBe(0);
+    expect(controls(form)[2].hasAttribute('inert')).toBe(false);
+    expect(controls(form)[1].value).toBe('Note');
+    expect(form.dataset.collaborateState).toBe('draft');
+  });
+
+  test.each([
+    ['saved anew by a peer', { ...fields, 'a:Record[note]': { ...fields['a:Record[note]'], initial: 'New' } }, true],
+    ['unchanged', fields, false],
+  ])('and its record %s', async (_, after, stops) => {
+    const { session, form, configuration } = fixture(html, fields);
+    await session.ready;
+    controls(form)[1].setAttribute('data-other', '');
+    session.reconsider();
+    (await session.editorConfiguration(controls(form)[0])).collaborate.ready();
+    await session.refreshConfiguration({ ...configuration, grant: grant(after) });
+    expect(form.dataset.collaborateState).toBe(stops ? 'incompatible' : 'draft');
+  });
+
+  test('stops once its record holds the field as another', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    registerBridge({ ...host, kept: (_control, key) => key.startsWith('b:') });
+    const { session, form, configuration } = fixture(html, fields);
+    await session.ready;
+    const { 'a:Record[note]': note, ...others } = fields;
+    await session.refreshConfiguration({ ...configuration, grant: grant({ ...others, 'b:Record[note]': note }) });
+    expect(form.dataset.collaborateState).toBe('incompatible');
+  });
+
+  describe('of several its entry may have', () => {
+    const kinds = Object.fromEntries(
+      ['a', 'b'].map((kind) => [
+        `${kind}:Record[rows][__name__][note]`,
+        { type: 'text', initial: '', formName: 'Record[rows][__name__][note]' },
+      ])
+    );
+    const row = (kind) => `<input name="Record[rows][n1][note]" data-kind="${kind}">`;
+    const kept = (control, key) => !key.startsWith(`${control.dataset.kind}:`);
+
+    test('follows the one it shows, for good', async () => {
+      registerBridge({ ...host, kept });
+      const { session, form, state, configuration } = fixture(row('b'), kinds);
+      await session.ready;
+      const note = form.elements.namedItem('Record[rows][n1][note]');
+      expect(session.fieldKey(note.name)).toBe('b:Record[rows][n1][note]');
+      state.fields['b:Record[rows][n1][note]'] = { version: null };
+      note.value = 'Typed';
+      note.dispatchEvent(new Event('input'));
+      await session.flush();
+      expect(state.events).toMatchObject([{ field: 'b:Record[rows][n1][note]' }]);
+      await session.refreshConfiguration({ ...configuration, grant: grant(kinds) });
+      expect(session.stopped).toBeFalsy();
+      // Switched, it takes nothing of the other's.
+      note.dataset.kind = 'a';
+      session.reconsider();
+      session.initializeControls();
+      expect(note.value).toBe('Typed');
+      expect([...session.left.keys()]).toEqual(['b:Record[rows][n1][note]']);
+    });
+
+    // Drupal: a text whose format was chosen before its form was shown again, among the items of a list.
+    test('keeps its content when its page keeps it, as an added one starts empty', async () => {
+      registerBridge({ ...host, kept });
+      const { session, form } = fixture(row('c').replace('<input', '<input value="Chosen"'), kinds);
+      await session.ready;
+      expect(form.elements.namedItem('Record[rows][n1][note]').value).toBe('Chosen');
+      expect(session.local()).toBe(true);
+    });
+
+    test('is its page’s when it shows none of them', async () => {
+      registerBridge({ ...host, kept });
+      const { session } = fixture(row('c'), kinds);
+      await session.ready;
+      expect(session.follow(session.fieldKey('Record[rows][n1][note]'))).toBe(false);
+      expect(session.fieldKey('Record[rows][n2][note]')).toBe('a:Record[rows][n2][note]');
+    });
+  });
+
+  test('a field naming the control of another binds nothing', async () => {
+    const { session, form } = fixture(html, fields);
+    await session.ready;
+    session.state.fields = {
+      'c:Record[note]': { type: 'text', initial: 'Other', formName: 'Record[note]' },
+      ...session.state.fields,
+    };
+    session.bound = new WeakMap();
+    session.initializeControls();
+    expect(session.adapters.has('c:Record[note]')).toBe(false);
+    expect(controls(form)[1].value).toBe('Note');
+  });
+
+  // Nothing says when a host begins a change it finishes later: what counts is the control as content is used.
+  describe('that changed without a word', () => {
+    const event = (state, values) => ({
+      id: `peer-${state.revision + 1}`,
+      kind: 'value',
+      revision: ++state.revision,
+      version: 0,
+      ...values,
+    });
+    const choice = { 'a:Record[name]': { type: 'value', initial: 'Own', formName: 'Record[name]' } };
+    const input = '<input name="Record[name]" value="Own">';
+
+    test('takes nothing a peer sends', async () => {
+      const { session, form, state } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Peer' }));
+      await session.pull();
+      expect(name.value).toBe('Own');
+      expect(session.left.has('a:Record[name]')).toBe(true);
+      // Back to what the field holds, its next use stops the draft.
+      name.removeAttribute('data-other');
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Again' }));
+      await session.pull().catch(() => {});
+      expect(name.value).toBe('Own');
+      expect(form.dataset.collaborateState).toBe('unavailable');
+    });
+
+    test('shows nothing a renewed grant offers', async () => {
+      const offering = (...options) => ({ 'a:Record[name]': { ...choice['a:Record[name]'], options } });
+      const { session, form, state, configuration } = fixture(input, offering('Own'));
+      await session.ready;
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Peer' }));
+      await session.pull();
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      await session.refreshConfiguration({ ...configuration, grant: grant(offering('Own', 'Peer')) }, false);
+      expect(name.value).toBe('Own');
+    });
+
+    test('posts nothing of its own', async () => {
+      const { session, form, fetcher } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      name.setAttribute('data-other', '');
+      await session.flush();
+      expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toEqual([]);
+      expect(name.value).toBe('Typed');
+    });
+
+    test('sends what was typed once the change is cancelled, and leaves the draft only for a peer’s edit', async () => {
+      const { session, form, fetcher } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      name.setAttribute('data-other', '');
+      await session.flush();
+      expect(session.left.has('a:Record[name]')).toBe(false);
+      name.removeAttribute('data-other');
+      await session.flush();
+      expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toHaveLength(1);
+      expect(form.dataset.collaborateState).not.toBe('unavailable');
+    });
+
+    test('takes over nothing unsent when its host renders it again', async () => {
+      const { session, form, state, fetcher } = fixture(input, choice);
+      await session.ready;
+      const free = busyAppends(fetcher);
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+      free();
+      name.outerHTML = '<input name="Record[name]" value="Other" data-other>';
+      await new Promise((resolve) => setTimeout(resolve));
+      await session.flush();
+      expect(form.elements.namedItem('Record[name]').value).toBe('Other');
+      expect(state.events).toEqual([]);
+      expect(session.left.has('a:Record[name]')).toBe(true);
+    });
+
+    test('hands over no text when its host renders it again', async () => {
+      const text = { 'a:Record[name]': { type: 'text', initial: 'Own', formName: 'Record[name]' } };
+      const { session, form, state, fetcher } = fixture(input, text);
+      await session.ready;
+      const free = busyAppends(fetcher);
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Own, typed';
+      name.dispatchEvent(new Event('input'));
+      await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+      free();
+      name.outerHTML = '<input name="Record[name]" value="Other" data-other>';
+      await new Promise((resolve) => setTimeout(resolve));
+      await session.flush();
+      expect(form.elements.namedItem('Record[name]').value).toBe('Other');
+      expect(state.events).toEqual([]);
+    });
+
+    test('takes no saved value a conflict keeps', async () => {
+      const { session, form } = fixture(input, choice);
+      await session.ready;
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      session.conflicts = { 'a:Record[name]': 'Saved' };
+      await session.reconcile(true);
+      expect(name.value).toBe('Own');
+    });
+
+    test('leaves a conflict whose saved value its user is not offered', async () => {
+      const { session, form, fetcher } = fixture('<input name="Record[name]" value="Own">', {
+        'Record[name]': { type: 'value', initial: 'Own', options: ['Own'] },
+      });
+      await session.ready;
+      session.conflicts = { 'Record[name]': 'Saved' };
+      await session.reconcile(true);
+      expect(form.elements.namedItem('Record[name]').value).toBe('Own');
+      expect(fetcher.mock.calls.filter(([url]) => url === '/reconcile')).toEqual([]);
+      expect(form.dataset.collaborateState).toBe('conflict');
+    });
+
+    test('gives its next editor no content, nor its former one’s edits', async () => {
+      const { session, form } = fixture(html, fields);
+      await session.ready;
+      const [body] = controls(form);
+      const first = { version: 2, receive: vi.fn(), next: () => null, held: () => null, destroy: vi.fn() };
+      const unregister = session.register('a:Record[body]', first);
+      body.setAttribute('data-other', '');
+      const second = { version: 2, receive: vi.fn(), next: () => null, held: () => null };
+      const nothing = session.register('a:Record[body]', second);
+      expect(session.adapters.has('a:Record[body]')).toBe(false);
+      expect(second.receive).not.toHaveBeenCalled();
+      nothing();
+      unregister();
+      expect(session.retiring).toEqual([]);
+      expect(session.shares(body)).toBe(false);
+      expect(session.shares(controls(form)[2])).toBe(true);
+    });
+  });
 });

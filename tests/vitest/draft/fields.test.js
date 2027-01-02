@@ -3,7 +3,7 @@ import '../../../assets/bridges/easyadmin.js';
 import { initializeText, initializeValue } from '../../../assets/draft/fields.js';
 
 const sessions = [];
-function setup(html, initial, text = false) {
+function setup(html, initial, text = false, options = undefined) {
   document.body.innerHTML = `<form>${html}</form>`;
   const form = document.querySelector('form');
   const session = {
@@ -22,6 +22,8 @@ function setup(html, initial, text = false) {
       }
     },
     schedule: vi.fn(),
+    left: new Map(),
+    definition: () => ({ options }),
     register: vi.fn(),
   };
   sessions.push(session);
@@ -329,4 +331,62 @@ test('empties a plain control a peer cleared to no value', () => {
   expect(control.value).toBe('');
   control.dispatchEvent(new Event('change'));
   expect(adapter.next()).toBeNull();
+});
+
+describe('a field whose grant names the options its user is offered', () => {
+  const select = (...values) =>
+    `<select name="field">${values.map((value) => `<option value="${value}">${value}</option>`).join('')}</select>`;
+
+  test('shows and sends those, and no other', () => {
+    const { control, adapter } = setup(select('draft', 'review', 'added'), 'draft', false, ['draft', 'review']);
+    adapter.receive({ id: 'peer', version: 0, value: 'published', labels: { published: 'Published' } });
+    expect(control.value).toBe('draft');
+    expect(control.options).toHaveLength(3);
+    // The next value is made on the draft's.
+    control.value = 'review';
+    control.dispatchEvent(new Event('change'));
+    expect(adapter.next()).toMatchObject({ value: 'review', version: 1 });
+    // An option a script added since: the server would refuse it.
+    control.value = 'added';
+    control.dispatchEvent(new Event('change'));
+    expect(adapter.next()).toBeNull();
+    expect(adapter.withheld()).toBe(true);
+    // Nor is a conflict settled by one.
+    expect(adapter.adopt('published')).toBe(false);
+    expect(control.value).toBe('added');
+    expect(adapter.next()).toBeNull();
+  });
+
+  test('takes a list whose every item is offered', () => {
+    const html = select('1', '2', '3').replace('<select', '<select multiple');
+    const { control, adapter } = setup(html, ['1'], false, ['1', '2']);
+    const selected = () => Array.from(control.selectedOptions, (option) => option.value);
+    adapter.receive({ id: 'peer', version: 0, value: ['1', '3'] });
+    expect(selected()).toEqual(['1']);
+    adapter.receive({ id: 'peer', version: 1, value: ['1', '2'] });
+    expect(selected()).toEqual(['1', '2']);
+  });
+
+  test('takes no choice as one of them', () => {
+    const { control, adapter } = setup(select('', 'draft'), 'draft', false, ['', 'draft']);
+    adapter.receive({ id: 'peer', version: 0, value: null });
+    expect(control.value).toBe('');
+  });
+
+  test('keeps the record’s own value, which its control shows', () => {
+    expect(setup(select('archived', 'draft'), 'archived', false, ['draft']).control.value).toBe('archived');
+  });
+});
+
+test('shows no option its user is not offered, were it what the draft started with', () => {
+  const html = '<select name="field"><option value="a">A</option><option value="b">B</option></select>';
+  const { control, adapter } = setup(html, 'c', false, ['a', 'b']);
+  expect(Array.from(control.options, (option) => option.value)).toEqual(['a', 'b']);
+  expect(control.value).toBe('a');
+  // What the control shows is no edit of its user's.
+  control.dispatchEvent(new Event('change'));
+  expect(adapter.next()).toBeNull();
+  expect(adapter.adopt('c')).toBe(false);
+  expect(adapter.adopt('b')).toBe(true);
+  expect(control.value).toBe('b');
 });

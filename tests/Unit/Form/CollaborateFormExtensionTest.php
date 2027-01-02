@@ -28,6 +28,7 @@ use Janalis\Collaborate\Draft\JournalStore;
 use Janalis\Collaborate\Draft\RecordId;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormSchemaDescriber;
+use Janalis\Collaborate\Form\OfferedChoices;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Grant;
 use Janalis\Collaborate\Hub\Topics;
@@ -84,6 +85,7 @@ use Symfony\Component\Form\Test\TypeTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\OptionsResolver\Exception\InvalidOptionsException;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Security\Csrf\CsrfToken;
@@ -102,6 +104,7 @@ use Twig\RuntimeLoader\FactoryRuntimeLoader;
 #[CoversClass(CollaborateFormExtension::class)]
 #[CoversClass(FormSchemaDescriber::class)]
 #[CoversClass(FormDraft::class)]
+#[CoversClass(OfferedChoices::class)]
 #[UsesClass(RecordIdentifier::class)]
 #[UsesClass(DraftAccess::class)]
 #[UsesClass(TranslatableFieldKeyResolver::class)]
@@ -2232,6 +2235,87 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertFalse($this->sharedWithin($grant + 1000 + 1023, ['max_update_bytes' => 1000]));
     }
 
+    /** @param array<string, mixed> $options */
+    private function articleWithATitleToChoose(array $options = []): FormInterface
+    {
+        return $this->factory
+            ->createNamedBuilder('Article', FormType::class, $this->article, ['data_class' => Article::class])
+            ->add('title', ChoiceType::class, $options + ['choices' => ['Title' => 'Title', 'Other' => 'Other']])
+            ->getForm();
+    }
+
+    public function testAGrantNamesTheChoicesItsPageOffers(): void
+    {
+        $this->page->page = PageContext::EDIT;
+        $field = $this->scope($this->articleWithATitleToChoose()->createView())['fields']['en:Article[title]'];
+        self::assertSame(['', 'Title', 'Other'], $field['options'] ?? null);
+
+        $open = $this->articleWithATitleToChoose([OfferedChoices::OPEN => true]);
+        self::assertArrayNotHasKey('options', $this->scope($open->createView())['fields']['en:Article[title]']);
+    }
+
+    /** Its scope is the submission's, and its choices are still its own. */
+    public function testAPageShownAgainAfterAnErrorNamesItsChoices(): void
+    {
+        $this->page->page = PageContext::EDIT;
+        $form = $this->articleWithATitleToChoose();
+        $form->submit(['title' => 'Neither']);
+        self::assertFalse($form->isValid());
+        $field = $this->scope($form->createView())['fields']['en:Article[title]'];
+        self::assertSame(['', 'Title', 'Other'], $field['options'] ?? null);
+    }
+
+    public function testTheOptionOfOpenChoicesIsThereWithoutDrafts(): void
+    {
+        $this->extension = ($this->extensionFactory)(false);
+        $this->rebuild();
+        $form = $this->articleWithATitleToChoose([OfferedChoices::OPEN => true]);
+        self::assertTrue($form->get('title')->getConfig()->getOption(OfferedChoices::OPEN));
+        self::assertFalse($form->getConfig()->getOption(OfferedChoices::OPEN));
+        $this->expectException(InvalidOptionsException::class);
+        $this->articleWithATitleToChoose([OfferedChoices::OPEN => 'yes']);
+    }
+
+    /** A form shared without its choices stays shared: they take the room there is. */
+    public function testChoicesDoNotKeepAFormFromBeingShared(): void
+    {
+        $this->page->page = PageContext::EDIT;
+        $this->request->server->set('REQUEST_TIME_FLOAT', 1_761_900_000.5);
+        $bare = $this->articleWithATitleToChoose([OfferedChoices::OPEN => true]);
+        $grant = \strlen($this->configuration($bare->createView())['grant']);
+        $choices = ['choices' => ['Title' => 'Title', 'Long' => str_repeat('x', 1000)]];
+        foreach ([1024 => false, 20_000 => true] as $more => $named) {
+            $this->extension = ($this->extensionFactory)(
+                true,
+                null,
+                null,
+                [],
+                true,
+                new RecordIdentifier(),
+                $this->access(true, $grant + 262_144 + $more),
+            );
+            $this->rebuild();
+            $fields = $this->scope($this->articleWithATitleToChoose($choices)->createView())['fields'];
+            self::assertSame($named, isset($fields['en:Article[title]']['options']));
+        }
+    }
+
+    public function testAGrantHasRoomForSoManyChoicesAndNoMore(): void
+    {
+        /** @var mixed $drafts */
+        $drafts = new \ReflectionProperty(CollaborateFormExtension::class, 'drafts')->getValue($this->extension);
+        self::assertInstanceOf(FormDraft::class, $drafts);
+        self::assertSame(262_144, $drafts->room([]));
+        $field = ['type' => 'value', 'initial' => ''];
+        // The JSON a grant of 2 MiB less an update holds, less what it says beside its fields.
+        $limit = intdiv((2_097_152 - 262_144 - 1024) * 3, 4) - 4096;
+        $fields = static fn(int $size): array => ['f' => ['initial' => str_repeat('x', max(0, $size))] + $field];
+        $around = \strlen(json_encode($fields(0), \JSON_THROW_ON_ERROR));
+        self::assertSame(1, $drafts->room($fields($limit - $around - 1)));
+        self::assertSame(0, $drafts->room($fields($limit - $around)));
+        self::assertSame(0, $drafts->room($fields($limit)));
+    }
+
     public function testAGrantRecordsWhenItsPageWasRequested(): void
     {
         $this->request->server->set('REQUEST_TIME_FLOAT', '1761900000.5');
@@ -2516,7 +2600,12 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         $fields = $this->scope($form->createView())['fields'];
 
         self::assertSame(
-            ['type' => 'value', 'initial' => ['ROLE_USER'], 'formName' => 'Record[roles][]'],
+            [
+                'type' => 'value',
+                'initial' => ['ROLE_USER'],
+                'formName' => 'Record[roles][]',
+                'options' => ['ROLE_USER'],
+            ],
             $fields['Record[roles][]'],
         );
         self::assertSame('text', $fields['Record[flag]']['type']);

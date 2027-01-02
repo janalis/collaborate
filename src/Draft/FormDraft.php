@@ -32,6 +32,12 @@ use Symfony\Contracts\Translation\TranslatorInterface;
  */
 final readonly class FormDraft
 {
+    /** The bytes a grant may hold of its fields' options. */
+    private const int MAX_OPTIONS = 262_144;
+
+    /** What a grant says beside its fields: the record, the user, the page's channels. */
+    private const int ENVELOPE = 4096;
+
     /** The bar's, dialogs' and notices' strings, by the key the client reads them under (domain `collaborate`). */
     public const array MESSAGES = [
         'connecting' => 'Connecting to the shared draft…',
@@ -155,6 +161,26 @@ final readonly class FormDraft
     }
 
     /**
+     * The bytes a grant of these fields has left for the options they name: none that would leave out a form that
+     * is shared without them.
+     *
+     * @param array<string, SchemaField> $fields
+     */
+    public function room(array $fields): int
+    {
+        // Base64 takes four bytes for three of the JSON, which the grant's envelope is in too.
+        $limit = intdiv($this->limit() * 3, 4) - self::ENVELOPE;
+
+        return max(0, min(self::MAX_OPTIONS, $limit - \strlen(json_encode($fields, \JSON_THROW_ON_ERROR))));
+    }
+
+    /** The bytes of the largest grant a request may send with an update. */
+    private function limit(): int
+    {
+        return $this->access->maxRequestBytes - $this->maxUpdateBytes - 1024;
+    }
+
+    /**
      * What the form's `data-collaborate` attribute says, JSON-encoded: its grant, the draft actions' URL and
      * token, the strings the bar says, and a new record's invitation. Null when the grant is too large to send
      * with an update: the form is then edited without a draft.
@@ -173,7 +199,7 @@ final readonly class FormDraft
             $this->collaborators->authorization($user),
         );
         // A page sends its full grant at least once, with an update when the server has forgotten it.
-        if (\strlen($grant) > ($this->access->maxRequestBytes - $this->maxUpdateBytes - 1024)) {
+        if (\strlen($grant) > $this->limit()) {
             $this->logger->warning('The {entity} form is too large to share as a draft; it is edited without one.', [
                 'entity' => $scope['entity'],
                 'draft' => $scope['id'],

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\collaborate\Hook;
 
+use Drupal\collaborate\Bridge\Choices;
 use Drupal\collaborate\Bridge\EntityChanges;
 use Drupal\collaborate\Bridge\EntityForms;
 use Drupal\collaborate\Bridge\ItemKeys;
@@ -57,6 +58,7 @@ final readonly class CollaborateHooks
     #[Hook('field_widget_complete_form_alter')]
     public function widgetAlter(array &$form, FormStateInterface $state, array $context): void
     {
+        Choices::keep($form, $state, $context);
         $this->items->widget($form, $state, $context);
     }
 

@@ -10,6 +10,36 @@ versions follow [Semantic Versioning](https://semver.org/).
 - In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer
   picked shows as plain text: the label their browser sent was inserted as
   markup, and could run a script in the pages of the other editors.
+- Drupal: a multi-value field is shared only with editors who may use every text
+  format and create and edit every paragraph type and field its items may have,
+  and may edit every item it holds. Drupal withheld such an item from them, but
+  the draft took it for one a colleague could have added since: it gave their
+  page the item's text, and took edits of it that colleagues then saw and saved.
+  Affected: sites whose editors do not all have the same text formats, or the same
+  access to paragraphs, their types or their fields. The other editors now edit
+  the field on their own page only. To share a list of texts with them, limit the
+  formats its field takes ("Allowed text formats") to ones they may use.
+- Drupal: a formatted text is shared only between pages that show it in the same
+  format, and its format is no longer shared. An editor could change the format
+  on a colleague's page through the draft, and content that Drupal filters when a
+  format is switched came back unfiltered from the draft: markup written in a
+  filtered format, a script included, could be run on the page of an editor with
+  a less filtered one, and be saved in it. Affected: sites whose editors do not
+  all have the same text formats. The page that switches a text's format now keeps
+  that text to itself until it is opened again, and its save stops the draft of
+  the pages that still show the former one. Save or discard the open drafts before
+  updating: the formatted texts they hold unsaved are not taken over.
+- A select, radios or checkboxes take from the draft only the choices their editor
+  is offered, and a page shows no other. An editor could send a value their form
+  does not offer, such as a state whose transition is not theirs: it was selected
+  on the page of a colleague who has it, whose Save then applied it. Affected:
+  applications and sites that offer different choices to different editors. A
+  Symfony form names those its page lists, without a query of its own, and a
+  Drupal form its options; a field that lists a part of them alone (an EasyAdmin
+  autocomplete, `choice_lazy`) takes any value, as before. An option a script of
+  your page adds stays on that page until it is saved: set
+  [`collaborate_open_choices`](https://janalis.github.io/collaborate/guide/shared-drafts#choices) on its field
+  to share it. Another integration may sign a field's `options` (`DraftJournal`).
 
 ### Fixed
 
@@ -82,9 +112,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   on" of a translation being added stays out of its draft.
 - Drupal: a term's parents, the choice of any select or radios, an emptied
   number and a decimal (2.5 and 2.50) no longer differ from the saved record
-  once saved. The save
-  recorded them in another form than the next page read, which then told of a
-  conflict and refused to save until it was reviewed.
+  once saved. The save recorded them in another form than the next page read,
+  which then told of a conflict and refused to save until it was reviewed.
 - Drupal: an editor still on the page after a colleague saved can save too,
   when all the colleague changed is in the draft. Drupal refused it as
   "modified by another user"; it still does when anything else changed. A term,
@@ -190,6 +219,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On Drupal, an item or a paragraph a colleague adds while the page waits for an
   answer of Drupal's own ("Add another item" just pressed, say) is added once that
   answer is there, and so is a removal. The page stopped following the draft.
+- Drupal: a field named in `drafts.sensitive_fields` is out of the draft in a
+  paragraph or an entity edited inline too, where its value was shared. So are
+  the rows of a list of such a name.
+- Drupal: the formatted texts of a multi-value field are shared as rich text when
+  CKEditor 5 edits them, as a single one is. They were shared as plain text, and
+  the draft stopped as the page opened.
+- On Drupal, saving a page whose select, or list, has too many options for it to
+  share leaves a colleague's unsaved choice in the draft: it was replaced by what
+  the page showed.
 
 ### Removed
 

@@ -1,0 +1,7 @@
+name: 'Collaborate test: access'
+type: module
+description: 'Withholds paragraphs from editors, for the tests of their drafts.'
+package: Testing
+version: VERSION
+dependencies:
+  - paragraphs:paragraphs

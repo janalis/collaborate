@@ -61,6 +61,11 @@ abstract class CollaborationTestCase extends ApplicationTestCase
         foreach (['title', 'summary', 'status'] as $field) {
             self::assertArrayHasKey($this->formName() . '[' . $field . ']', $schema);
         }
+        // And the choices the page lists.
+        self::assertSame(
+            ['', 'draft', 'review', 'published'],
+            Arrays::field(['fields' => $schema], $this->formName() . '[status]')['options'] ?? null,
+        );
         self::assertSame('rich', Arrays::field(['fields' => $schema], $this->formName() . '[content]')['type']);
         self::assertSame(
             'collection',

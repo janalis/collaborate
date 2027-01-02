@@ -104,7 +104,8 @@ export function fieldLabel(session, name) {
 }
 
 /**
- * What the draft holds for a field now, read from its control.
+ * What the draft holds for a field now, read from its control; from the draft's own state where the page shows
+ * something else: a field it keeps to itself, a choice its user is not offered, or one of theirs the draft is not given.
  *
  * @param {DraftSession} session
  * @param {string} name
@@ -112,9 +113,15 @@ export function fieldLabel(session, name) {
 export function draftValue(session, name) {
   const type = session.state?.fields?.[name]?.type;
   if (type === 'member' || type === 'collection') return session.state.fields[name].value;
+  const adapter = session.adapters?.get(name);
+  if (session.left?.has(name) || adapter?.skipped?.() || adapter?.withheld?.()) return session.state.fields[name].value;
   const found = control(session, name);
   if (!found) return '';
-  if (found instanceof RadioNodeList) return found.value;
+  if (found instanceof RadioNodeList) {
+    const boxes = /** @type {HTMLInputElement[]} */ (Array.from(found));
+    if (boxes.some((element) => element.type !== 'checkbox')) return found.value;
+    return boxes.filter((element) => element.checked).map((element) => element.value);
+  }
   if (type === 'rich') return editorOf(found)?.getData() ?? found.value;
   if (found instanceof HTMLSelectElement) {
     const values = Array.from(found.selectedOptions, (option) => option.value);
@@ -141,22 +148,15 @@ export function describe(session, name, value) {
   if (type === 'rich') return richText(value);
   const found = control(session, name);
   const element = first(found);
-  if (found instanceof RadioNodeList)
-    return (
-      Array.from(found)
-        .find((radio) => radio.value === String(value))
-        ?.labels?.[0]?.textContent.trim() ?? ''
-    );
-  if (element instanceof HTMLSelectElement) {
+  const choices =
+    found instanceof RadioNodeList
+      ? Array.from(found, (radio) => ({ value: radio.value, text: radio.labels?.[0]?.textContent }))
+      : element instanceof HTMLSelectElement && Array.from(element.options);
+  if (choices) {
     // A peer's pick may not be among this page's options: the event that chose it carries its label.
     const labels = (session.history?.get(name) || []).at(-1)?.labels || {};
     /** @param {string | number} id */
-    const label = (id) =>
-      Array.from(element.options)
-        .find((option) => option.value === String(id))
-        ?.text.trim() ||
-      labels[id] ||
-      `#${id}`;
+    const label = (id) => choices.find((choice) => choice.value === String(id))?.text?.trim() || labels[id] || `#${id}`;
     return (Array.isArray(value) ? value : [value])
       .filter((id) => id !== '' && id !== null && id !== undefined)
       .map(label)

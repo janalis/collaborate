@@ -172,6 +172,30 @@ rides on the item through Drupal's rebuilds.
 Fields of limited cardinality show all their rows; they are shared row by
 row. File and image fields upload on their own and are not keyed.
 
+### Who shares a list
+
+A multi-value field is shared whole, or not at all: a draft cannot tell an
+item a colleague just added from one its reader may not see. It is shared with
+the editors who may use every text format, and create and edit every type of
+paragraph or inline entity, that its items may have, and who may edit each item
+it holds and each of their fields. The others edit the field on their own page,
+as without a draft.
+
+- Limit the formats a field of texts takes (its **Allowed text formats**) to
+  ones its editors may use: a field that takes them all is shared only with
+  those who may use them all.
+- A list whose form disables or hides, in some item, a control that the draft
+  would share in another is not shared either. One that the field's settings
+  hide in every item (a link's text) closes nothing.
+- A list whose items hold a list (paragraphs in a paragraph) is shared only when
+  that one's form hides nothing at all, its settings included: an image's
+  alternative text, which Drupal hides until there is an image, closes it.
+- A list is not shared while it holds an item in a format, or of a type, its
+  field no longer takes, or when it takes a paragraph type that may contain
+  itself.
+- A module that removes a control from an item's form (`unset()`), instead of
+  denying access to it, is not noticed: use `#access`, or an access hook.
+
 ## Paragraphs and inline entities
 
 A [Paragraphs](https://www.drupal.org/project/paragraphs) field's
@@ -193,7 +217,7 @@ are, under the paragraph's key.
 
 [Inline Entity Form](https://www.drupal.org/project/inline_entity_form)'s
 **simple** widget is a multi-value field whose items are the referenced
-entities' forms: they are shared the same way, and the entities a page adds
+entities' forms: they are shared [the same way](#who-shares-a-list), and the entities a page adds
 inline are created once, by the save.
 
 ## Translations
@@ -219,10 +243,60 @@ stands, and the colleague's change is kept. So it is for a term, a block or a
 media item, whose form Drupal would save over the change. Reload the page: its
 draft still has the unsaved changes.
 
+What an editor's page could not show counts as out of the draft too: a list not
+shared with them, a text whose format they switched, an option they are not
+offered.
+
+## Text formats
+
+A formatted text is shared by the pages that show it in the same format: what is
+written in one never enters another but through the filter Drupal applies as a
+format is switched.
+
+- Switching a text's format takes it out of the page's draft until the form is
+  opened again, also when the form comes back with an error or adds an item; its
+  other fields stay shared. The format itself is never shared.
+- While Drupal asks to confirm a format, nothing is written to the text nor sent
+  from it. When a colleague wrote in it meanwhile and the change is cancelled,
+  the page's draft stops, and its form saves the ordinary way.
+- Once a text is saved in another format, the pages that still show the former
+  one stop their draft, and ask for a reload.
+- On a new entity, editors whose default formats differ each write a text of
+  their own: the first save keeps its author's.
+
+::: warning Updating from a version that shared the formats
+Save or discard the open drafts before you update the module: the formatted texts
+they hold unsaved are not taken over.
+:::
+
 ## Limits
 
+- A field whose name is in
+  [`drafts.sensitive_fields`](./configuration#drafts) never enters the draft,
+  in a paragraph or an entity edited inline too: save a value from the page it
+  was typed on, as the others' do not show it.
 - A paragraph added, removed or reordered by a colleague counts as changed out
   of the draft: the pages opened before are to be reloaded before they save.
+- The server orders the edits of a rich text without knowing its editor's
+  elements: an edit naming one the page's editor does not have stops that page's
+  draft, its content kept, rather than dropping it. The pages of one format have
+  the same editor, so only a module that changes it by user, or a forged request,
+  leads there.
+- Access that depends on what an item says (a hook reading its text) is known
+  once the item is saved: until then, and until an open page takes the saved
+  record, a list shared with an editor shares it.
+- A select or radios share the options each editor is offered: one that a
+  colleague chose and this editor is not offered is not shown, and
+  [holds their Save](./shared-drafts#choices) until they pick one of theirs. One
+  whose options a script changed in the page shares those its form was built
+  with.
+- Each of a field's checkboxes is shared on its own, and one an editor is not
+  offered is not on their page: a colleague who saved it has the page refused as
+  older than its record, until it is opened again.
+- A form whose selects hold more than 256 KiB of options keeps those past it out
+  of its draft, and the whole list of one that is in a list.
+- A list of paragraphs whose types hold nothing the draft shares (an image alone)
+  is not shared; one of a type without any field (a divider) is.
 - Comment forms are not shared, nor are front-end forms.
 - Inline Entity Form's **complex** widget is not shared: the forms it opens
   over AJAX are the editor's own, and the field holds what the last save

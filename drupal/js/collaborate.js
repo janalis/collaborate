@@ -287,6 +287,9 @@ const watchCkeditor5 = () => {
     if (!handle || ended.given) return;
     ended.given = true;
     setTimeout(() => {
+      // One switched to another format leaves the draft, which goes on without it.
+      handle.getSession().reconsider();
+      if (!handle.current()) return;
       // The field as the form has it now: this one, or its rebuild.
       const field = element.isConnected ? element : handle.getSession().form?.elements.namedItem(element.name);
       const formats = page.drupalSettings?.editor?.formats;
@@ -327,8 +330,8 @@ const watchCkeditor5 = () => {
     // Replaced, detached or gone meanwhile: nothing waits for an editor this attach never creates.
     if (!current()) return giveBack(element, mine);
     const handle = configuration.collaborate;
-    // Another field's editor may have failed meanwhile.
-    if (!session || session.stopped || !handle)
+    // Another field's editor may have failed meanwhile, or the text's format be changing.
+    if (!session || session.stopped || !handle || !session.shares(element))
       return through(ckeditor5, element, () => attach.call(ckeditor5, element, format));
     if (!Array.isArray(format?.editorSettings?.plugins)) {
       // Settings the draft's editor cannot extend: Drupal's own editor.
@@ -584,6 +587,23 @@ const touch = (event) => {
 };
 // Listened to once the drafts are loaded (once) for a shared form, on the page at first or come later (a dialog's).
 const listen = () => {
+  // A text whose format changed follows the draft no more. Drupal asks before some changes, and tells its editors of
+  // each: those are seen as they detach, the others once Drupal heard the change. This is for what the page says:
+  // the session looks at the format itself whenever it writes or sends a text.
+  const chosen = (/** @type {Event} */ event) => {
+    const select = event.target;
+    if (!(select instanceof HTMLSelectElement) || !select.name.endsWith('[format]')) return;
+    const form = select.form;
+    if (!form?.dataset.collaborate) return;
+    setTimeout(() => {
+      const text = form.elements.namedItem(select.name.replace(/\[format]$/, '[value]'));
+      const active = text instanceof Element ? text.getAttribute('data-editor-active-text-format') : null;
+      // Not while Drupal asks: the change may be cancelled.
+      if (active === null || active === select.value) sessions?.sessionFor({ form })?.reconsider();
+    });
+  };
+  // Captured: Drupal says a change cancelled with an event that does not bubble.
+  document.addEventListener('change', chosen, true);
   document.addEventListener('input', touch, true);
   document.addEventListener('change', touch, true);
 };

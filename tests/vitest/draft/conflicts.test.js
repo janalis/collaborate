@@ -95,8 +95,22 @@ test('reads a checkbox as Yes or No and a radio by its label', () => {
   expect(describeValue(current, 'Record[public]', 'false')).toBe('No');
   expect(draftValue(current, 'Record[public]')).toBe(true);
   expect(describeValue(current, 'Record[kind]', 'b')).toBe('Highlight');
-  expect(describeValue(current, 'Record[kind]', 'z')).toBe('');
+  expect(describeValue(current, 'Record[kind]', '')).toBe('');
+  expect(describeValue(current, 'Record[kind]', 'z')).toBe('#z');
+  current.history.set('Record[kind]', [{ value: 'z', labels: { z: 'Zine' } }]);
+  expect(describeValue(current, 'Record[kind]', 'z')).toBe('Zine');
   expect(draftValue(current, 'Record[kind]')).toBe('a');
+});
+
+test('reads checkboxes by those checked', () => {
+  const box = (value, checked) =>
+    `<input type="checkbox" id="${value}" name="Record[tags][]" value="${value}"${checked ? ' checked' : ''}>` +
+    `<label for="${value}">Tag ${value}</label>`;
+  const current = session(box('a', true) + box('b', false) + box('c', true), {
+    'Record[tags][]': { type: 'value' },
+  });
+  expect(draftValue(current, 'Record[tags][]')).toEqual(['a', 'c']);
+  expect(describeValue(current, 'Record[tags][]', draftValue(current, 'Record[tags][]'))).toBe('Tag a, Tag c');
 });
 
 test('reads rich text without its markup, from the editor rather than its stale source', () => {
@@ -114,6 +128,37 @@ test('reads rich text without its markup, from the editor rather than its stale 
   editable.ckeditorInstance = { sourceElement: current.form.querySelector('textarea'), getData: () => '<p>Live</p>' };
   document.body.append(editable);
   expect(draftValue(current, 'Record[body]')).toBe('<p>Live</p>');
+});
+
+test('reads from the draft a field whose control shows something else', () => {
+  const html =
+    '<select name="Record[type]"><option value="a">Allusion</option></select>' +
+    '<input type="radio" name="Record[kind]" value="a" checked><input name="Record[note]" value="Own">' +
+    '<input name="Record[name]" value="Shown">';
+  const value = { type: 'value', value: 'b' };
+  const current = session(
+    html,
+    {
+      'Record[type]': value,
+      'Record[kind]': value,
+      'Record[note]': { type: 'text', value: 'Draft’s' },
+      'Record[name]': { type: 'text', value: 'Older' },
+    },
+    new Map([['Record[type]', [{ value: 'b', labels: { b: 'Bee' } }]]])
+  );
+  current.left = new Map([['Record[note]', '']]);
+  current.adapters = new Map([
+    ['Record[type]', { skipped: () => true, withheld: () => false }],
+    ['Record[kind]', { skipped: () => false, withheld: () => true }],
+    ['Record[name]', {}],
+  ]);
+  const shown = (name) => describeValue(current, name, draftValue(current, name));
+  expect(shown('Record[type]')).toBe('Bee');
+  expect(draftValue(current, 'Record[kind]')).toBe('b');
+  expect(shown('Record[note]')).toBe('Draft’s');
+  expect(shown('Record[name]')).toBe('Shown');
+  current.history = new Map();
+  expect(shown('Record[type]')).toBe('#b');
 });
 
 test('describes collection structure in words and anything else as JSON', () => {

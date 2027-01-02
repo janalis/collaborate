@@ -59,6 +59,7 @@ use Janalis\Collaborate\Entity\DraftSourceIndex;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
 use Janalis\Collaborate\Form\FormSchemaDescriber;
+use Janalis\Collaborate\Form\OfferedChoices;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -139,6 +140,7 @@ use Twig\Environment;
 #[CoversClass(DraftSourceIndex::class)]
 #[CoversClass(CollaborateFormExtension::class)]
 #[CoversClass(FormSchemaDescriber::class)]
+#[CoversClass(OfferedChoices::class)]
 #[CoversClass(TranslatableFieldKeyResolver::class)]
 #[CoversClass(TranslationMapper::class)]
 #[CoversClass(Grant::class)]

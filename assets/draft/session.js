@@ -159,6 +159,31 @@ const matcher = (schema) => {
   return matchers.get(schema);
 };
 
+/**
+ * The fields of a schema a control may follow: its own name, or the keys of the definitions whose form name matches
+ * it. Several for an entry a page adds, whose kinds may each have a field of that name (Drupal: paragraph types whose
+ * texts start in formats of their own).
+ *
+ * @param {Record<string, any>} schema
+ * @param {string} name
+ * @returns {string[]}
+ */
+const keysIn = (schema, name) => {
+  if (schema[name]) return [name];
+  const { keys, fieldKeys } = matcher(schema);
+  if (!fieldKeys.has(name)) {
+    /** @type {[string, string, RegExp][]} the logical key, its form name, and the pattern of that name */
+    const matches = keys.filter(
+      /** @param {[string, string, RegExp]} key */
+      ([, , expression]) => expression.test(name)
+    );
+    const own = matches.find(([, form]) => form === name);
+    const names = (own ? [own] : matches).map(([key, form]) => key.slice(0, key.length - form.length) + name);
+    fieldKeys.set(name, names.length ? names : [name]);
+  }
+  return fieldKeys.get(name);
+};
+
 /** A form owns one ordered network queue; individual fields own their model versions. */
 export class DraftSession {
   /**
@@ -194,6 +219,9 @@ export class DraftSession {
     /** @type {Map<string, () => void>} */
     this.sources = new Map();
     this.revision = 0;
+    // The fields a Save was held for: others' choices its user is not offered.
+    /** @type {string[]} */
+    this.undoing = [];
     this.generation = 0;
     // How many flushes failed in a row: each waits longer than the one before to be tried again.
     this.failures = 0;
@@ -241,6 +269,9 @@ export class DraftSession {
     this.pulled = 0;
     /** @type {Map<string, EditorWaiter>} */
     this.editorWaiters = new Map();
+    // The fields this page keeps to itself (the bridge's `kept`), each with the record's value as it left the draft.
+    /** @type {Map<string, string>} */
+    this.left = new Map();
     this.schema = grantScope(configuration.grant).fields;
     // Lock existing content, not the live status/recovery controls added below.
     // Inert leaves Symfony/widget disabled and readonly settings untouched.
@@ -348,7 +379,9 @@ export class DraftSession {
 
   /** Saved or unsaved, naming the other editor whose Save the draft holds. */
   settled() {
-    if (this.revision === this.state.savedRevision) this.setStatus('saved', this.peerName(this.state.savedBy));
+    // What a field kept to this page holds is unsaved, whatever the draft says of it.
+    if (this.revision === this.state.savedRevision && !this.local())
+      this.setStatus('saved', this.peerName(this.state.savedBy));
     else this.setStatus('draft');
   }
 
@@ -419,7 +452,8 @@ export class DraftSession {
       this.stamp = this.state.stamp;
       for (const event of this.state.events) this.remember(event);
       for (const [name, field] of Object.entries(this.state.fields)) {
-        if (field.type === 'rich' && this.form.elements.namedItem(this.formName(name))) this.editorWaiter(name);
+        if (field.type === 'rich' && this.form.elements.namedItem(this.formName(name)) && this.follow(name))
+          this.editorWaiter(name);
       }
       this.removers.push(initializeCollections(this));
       this.initializeControls();
@@ -489,6 +523,9 @@ export class DraftSession {
    */
   submit(submitter) {
     if (this.stopped || this.suspended || this.resuming || this.composing) return;
+    // Posted, another's choice this page could not show would be undone by the one its form holds.
+    this.undoing = this.overtaken();
+    if (this.undoing.length) this.renderConflicts(/** @type {Record<string, unknown>} */ (this.conflicts));
     // A form that can save has joined: its conflicts are known.
     if (Object.keys(/** @type {Record<string, unknown>} */ (this.conflicts)).length) {
       this.setStatus('conflict');
@@ -591,7 +628,8 @@ export class DraftSession {
     const name = this.fieldKey(field.name);
     if (this.stopped) return {};
     const state = this.ensureField(name);
-    if (!state) return {};
+    // One in another format follows nothing: its editor starts from the textarea, as its host left it.
+    if (!state || !this.follow(name) || this.stopped) return {};
     // A field the draft follows as text gets an editor it cannot follow (a Drupal format switched to CKEditor 5):
     // what is typed there would not be shared, and a peer's edits would be lost, so the draft stops.
     if (state.type !== 'rich') {
@@ -623,7 +661,76 @@ export class DraftSession {
     }
     const name = this.fieldKey(field.name);
     // A field the draft follows from its definition on (a row typed in, a row added since) counts too.
-    return Boolean(this.state?.fields[name] ?? this.definition(name));
+    return Boolean(this.state?.fields[name] ?? this.definition(name)) && this.follow(name);
+  }
+
+  /**
+   * The control of a name, or the first of its group.
+   *
+   * @param {string} name
+   */
+  control(name) {
+    const found = this.form.elements.namedItem(name);
+    return /** @type {Element | null} */ (found instanceof RadioNodeList ? found[0] : found);
+  }
+
+  /**
+   * Whether the page's control of a field holds the field's content. One of another field's (two name the same
+   * control) does not; nor does one the bridge says the page keeps to itself, which leaves the draft until the page
+   * is opened again: back to what the field holds, it has content of its own the draft's would replace, so the draft
+   * stops instead, and the form saves the ordinary way.
+   *
+   * @param {string} name
+   */
+  follow(name) {
+    const form = this.formName(name);
+    if (this.fieldKey(form) !== name) return false;
+    const control = this.control(form);
+    const kept = this.keeps(name);
+    if (kept && !this.left.has(name)) {
+      this.left.set(name, JSON.stringify(this.definition(name)?.initial));
+      this.detachField(name);
+      if (this.initialized && !this.stopped) this.settled();
+    }
+    if (!this.left.has(name)) return true;
+    if (!kept && control) this.editorFailed();
+    return false;
+  }
+
+  /**
+   * Whether a field's content may be written to its control, or what the control holds sent as the field's: asked as
+   * each is done, as nothing tells when a host begins a change it finishes later.
+   *
+   * @param {string} name
+   */
+  holds(name) {
+    return (!this.left.has(name) && !this.keeps(name)) || this.follow(name);
+  }
+
+  /**
+   * Whether the bridge says the page keeps a field's control to itself, as it is now.
+   *
+   * @param {string} name
+   */
+  keeps(name) {
+    const form = this.formName(name);
+    const control = this.control(form);
+    return Boolean(control && bridge().kept(control, name, form));
+  }
+
+  /**
+   * Whether the draft's content may be given to a field's next editor.
+   *
+   * @param {{ name: string }} field
+   */
+  shares(field) {
+    return !this.stopped && this.holds(this.fieldKey(field.name));
+  }
+
+  /** The host changed what some controls hold (Drupal: a text's format): those the page now keeps leave the draft. */
+  reconsider() {
+    if (!this.initialized || this.stopped) return;
+    for (const name of Object.keys(this.state.fields)) this.follow(name);
   }
 
   /**
@@ -668,7 +775,7 @@ export class DraftSession {
       // An editor gone: nothing waits for a field gone from the form; one still there awaits its next editor
       // (rebuilt, or of another format), which takes this wait in time.
       release: () => {
-        if (!current() || this.stopped) return;
+        if (!current() || this.stopped || !this.follow(name)) return;
         if (this.fieldGone(name)) this.letGo(name);
         else this.awaitEditor(name, waiter);
       },
@@ -813,6 +920,8 @@ export class DraftSession {
    * @param {Adapter} buffer
    */
   register(name, buffer) {
+    // Its control changed since its editor was asked for: one that follows nothing.
+    if (!this.holds(name)) return () => {};
     const state = this.state.fields[name];
     if (
       Number.isInteger(buffer.version) &&
@@ -853,7 +962,7 @@ export class DraftSession {
       if (current) this.adapters.delete(name);
       this.replaced = this.replaced.filter((other) => other.adapter !== buffer);
       // A field removed meanwhile keeps nothing of it.
-      if (removals !== (this.removals.get(name) ?? 0)) return;
+      if (removals !== (this.removals.get(name) ?? 0) || !this.holds(name)) return;
       // What its editor typed last and had not sent (a format switched within the 150 ms edits wait): the field's
       // next editor takes it over, or one already there, on the version it was made on.
       const kept = this.unsent(name, buffer);
@@ -1115,6 +1224,7 @@ export class DraftSession {
       const element = control instanceof RadioNodeList ? control[0] : control;
       if (!element || !['text', 'value'].includes(state.type) || this.followsControl(element) || outside(element))
         continue;
+      if (!this.follow(name)) continue;
       // The first of two a host shows at once, as it puts one in the place of the other.
       if (state.type === 'text') {
         initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element), name, state);
@@ -1190,15 +1300,39 @@ export class DraftSession {
         this.report('schema', name, `${state.schema} → ${definition.schema}`);
         return;
       }
+      // The record now holds this field as another one, which the control's content is not (Drupal: a text saved in
+      // another format), or a new value of one this page kept to itself: saving the page would put its own back.
+      const form = this.formName(name);
+      const control = this.control(form);
+      const keys = keysIn(after.fields, form);
+      const key = keys.includes(name) ? name : keys[0];
+      const left = this.left.get(name);
+      if (
+        control &&
+        ((key !== name && this.fieldKey(form) === name && bridge().kept(control, key, form)) ||
+          (left !== undefined && left !== JSON.stringify(definition?.initial)))
+      ) {
+        this.halt('incompatible');
+        this.report('schema', name, `${name} → ${key}`);
+        return;
+      }
     }
     this.configuration = configuration;
     this.schema = after.fields;
+    this.sync();
     // The conflicts compare the draft with this grant's record: the next replay reads them again.
     this.stamp = null;
     if (!pull) return;
     // A replay already running answers for the previous grant: read again once it is done.
     await this.pulling?.catch(() => {});
     await this.pull();
+  }
+
+  /** Gives each choice the draft's state of it: its events tell all of it but what the grant lets its user see now. */
+  sync() {
+    // Asked without leaving the draft, which is for what is written to come to.
+    for (const [name, adapter] of this.adapters)
+      if (adapter.sync && !this.left.has(name) && !this.keeps(name)) adapter.sync(this.state.fields[name]);
   }
 
   /** @param {string} grant */
@@ -1223,16 +1357,15 @@ export class DraftSession {
    * @returns {string}
    */
   fieldKey(name) {
-    if (this.schema[name]) return name;
-    const { keys, fieldKeys } = matcher(this.schema);
-    if (!fieldKeys.has(name)) {
-      const match = keys.find(
-        /** @param {[string, string, RegExp]} key the logical key, its form name, and the pattern of that name */
-        ([, , expression]) => expression.test(name)
-      );
-      fieldKeys.set(name, match ? match[0].slice(0, match[0].length - match[1].length) + name : name);
-    }
-    return fieldKeys.get(name);
+    const keys = keysIn(this.schema, name);
+    if (keys.length === 1) return keys[0];
+    // The one the draft has, else the one its control shows.
+    const control = this.control(name);
+    return (
+      keys.find((key) => this.state?.fields[key]) ??
+      keys.find((key) => control && !bridge().kept(control, key, name)) ??
+      keys[0]
+    );
   }
 
   schedule(delay = 150) {
@@ -1280,6 +1413,16 @@ export class DraftSession {
     }, 1000);
   }
 
+  /** Whether the page holds what its draft is not given: a field it keeps, a value its grant does not name. */
+  local() {
+    return this.left.size > 0 || Array.from(this.adapters.values()).some((adapter) => adapter.withheld?.());
+  }
+
+  /** The fields of which the form, saved, would undo a choice of the draft's that its user is not offered. */
+  overtaken() {
+    return Array.from(this.adapters.keys()).filter((name) => this.adapters.get(name)?.undoes?.());
+  }
+
   /** Whether this page shows exactly the saved draft: nothing unsaved, nothing unsent. */
   clean() {
     return this.revision === this.state.savedRevision && this.sent();
@@ -1299,9 +1442,10 @@ export class DraftSession {
     );
   }
 
-  /** Every edit made on this page reached the journal. */
+  /** Every edit made on this page reached the journal: none of a field it keeps to itself does. */
   sent() {
     return (
+      !this.local() &&
       !this.retiring.length &&
       !this.owing() &&
       Array.from(this.adapters.values()).every((adapter) =>
@@ -1440,7 +1584,7 @@ export class DraftSession {
       // The server names a Discard only to the pages showing a field it reset.
       if (event.kind === 'discard') this.superseded(event);
       try {
-        this.adapters.get(event.field)?.receive(event);
+        if (this.holds(event.field)) this.adapters.get(event.field)?.receive(event);
       } catch (error) {
         this.halt('incompatible');
         this.report('replay', event.field, messageOf(error));
@@ -1448,6 +1592,7 @@ export class DraftSession {
       }
       this.remember(event);
     }
+    this.sync();
     this.revision = state.revision;
     this.digest = state.digest;
     // Conflicts read with a grant replaced meanwhile compare the previous record: keep reading them.
@@ -1468,7 +1613,10 @@ export class DraftSession {
 
   /** @param {Record<string, unknown>} conflicts */
   renderConflicts(conflicts) {
-    renderConflicts(this, conflicts);
+    // Of these the draft tells no conflict: the form is what would undo them, until its user picks.
+    const undone = this.undoing.length ? this.overtaken().filter((name) => this.undoing.includes(name)) : [];
+    const saved = undone.map((name) => [name, this.state.fields[name].saved]);
+    renderConflicts(this, { ...Object.fromEntries(saved), ...conflicts });
   }
 
   /**
@@ -1494,12 +1642,27 @@ export class DraftSession {
       if (keep) {
         // A field without draft edits has nothing to keep: it takes the saved record value,
         // as an ordinary edit, so peers converge and Save does not revert the external change.
+        const overtaken = this.overtaken();
+        let refused = overtaken.some((name) => name in /** @type {object} */ (this.conflicts));
         for (const [name, value] of Object.entries(/** @type {Record<string, unknown>} */ (this.conflicts))) {
           const state = this.state.fields[name];
           const adapter = this.adapters.get(name);
           const held = this.retiring.some((retired) => retired.field === name) || this.owing(name);
-          if (state && state.version === (state.savedVersion ?? null) && !adapter?.next() && !held)
-            adapter?.adopt?.(value);
+          if (
+            state &&
+            state.version === (state.savedVersion ?? null) &&
+            !adapter?.next() &&
+            !adapter?.withheld?.() &&
+            !held &&
+            this.holds(name)
+          )
+            refused = adapter?.adopt?.(value) === false || refused;
+        }
+        // A saved value its user is not offered: kept, the draft's would undo it. The draft's own, the form would. The
+        // conflict stays until they pick one.
+        if (refused) {
+          this.setStatus('conflict');
+          return;
         }
       }
       if (!this.stopped) await this.flush();
@@ -1531,6 +1694,7 @@ export class DraftSession {
       for (;;) {
         // A flush already under way when the form was posted sends nothing more.
         if (this.composing || this.posted) return;
+        if (this.stopped) throw new Error('Collaborate session stopped.');
         // An editor awaited meanwhile (one gone with edits it held, a format switched) is waited for too: what it
         // takes over is sent before the flush ends. A draft stopping ends the wait, and the flush, throwing.
         if (Array.from(this.editorWaiters.values()).some((waiter) => !waiter.ready)) {
@@ -1538,7 +1702,9 @@ export class DraftSession {
           continue;
         }
         let outgoing;
-        for (const [field, adapter] of this.adapters) {
+        for (const [field, adapter] of Array.from(this.adapters)) {
+          // Kept to the page, or about to be: a change its host still asks about may be cancelled, and sends nothing.
+          if (this.left.has(field) || this.keeps(field)) continue;
           const batch = adapter.next();
           if (batch) {
             // `seen` names the revision this edit was made on: one made before a Discard reset its field is refused.

@@ -155,8 +155,13 @@ final readonly class LoadedRecord
     private function digest(ContentEntityInterface $entity, array $form, array $fields): string
     {
         $drafted = [];
-        foreach ($fields as $field) {
-            $drafted[$field['formName'] ?? ''] = true;
+        foreach ($fields as $key => $field) {
+            $name = $field['formName'] ?? '';
+            $drafted[$name] = true;
+            // A formatted text's key names its format.
+            if ($key !== $name) {
+                $drafted[TextFormats::within($name) . '[format]'] = true;
+            }
         }
         $controls = new LoadedControls();
         $this->controls($form, $drafted, $controls);
@@ -211,6 +216,11 @@ final readonly class LoadedRecord
             if (\is_string($key) && str_starts_with($key, '_collaborate_')) {
                 continue;
             }
+            // Each checkbox is a field of the draft, and the page has none for one its user is not offered.
+            $hidden = 'checkboxes' === ($child['#type'] ?? null) ? Choices::hidden($child) : [];
+            if ([] !== $hidden) {
+                $controls->left[$name] = $hidden;
+            }
             if ([] !== array_filter(Element::children($child), static fn(int|string $part): bool => \is_array(
                 $child[$part],
             ))) {
@@ -222,7 +232,8 @@ final readonly class LoadedRecord
                 continue;
             }
             $controls->add($name, 'checkbox' === ($child['#type'] ?? null));
-            if (!isset($drafted[$name]) && !isset($drafted[$name . '[]'])) {
+            // Checkboxes whose user is offered none have no box: what they hide stays told.
+            if ([] === $hidden && !isset($drafted[$name]) && !isset($drafted[$name . '[]'])) {
                 $controls->left[$name] = self::plain($child['#value'] ?? null);
             }
         }

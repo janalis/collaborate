@@ -101,6 +101,10 @@ registerBridge({
 import '@janalis/collaborate/collaborate.js';
 ```
 
+`kept(control, key, name)` may say that a control holds what the draft's field
+does not, as a text switched to another format under Drupal: the page then keeps
+it to itself, and the rest of its form stays shared.
+
 ## Marking a page
 
 The saved-view refresh reloads a list or a record's detail page when a save

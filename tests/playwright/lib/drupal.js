@@ -56,6 +56,15 @@ export function savedParts(id) {
   );
 }
 
+/** The backup codes an article's first part holds, as saved. */
+export function savedCodes(id) {
+  return JSON.parse(
+    drush(`\\Drupal::entityTypeManager()->getStorage('node')->resetCache();
+      echo json_encode(array_column(\\Drupal\\node\\Entity\\Node::load(${id})->get('field_parts')->entity
+        ->get('backup_codes')->getValue(), 'value'));`)
+  );
+}
+
 /** The notes an article holds, as saved. */
 export function savedNotes(id) {
   return JSON.parse(

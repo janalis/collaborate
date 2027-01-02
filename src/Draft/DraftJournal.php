@@ -10,7 +10,7 @@ use Symfony\Contracts\Service\ResetInterface;
 /**
  * PHP orders opaque editor operations; CKEditor performs their model-level transformations.
  *
- * @phpstan-type SchemaField array{type: string, initial: mixed, schema?: string, formName?: string, unordered?: bool}
+ * @phpstan-type SchemaField array{type: string, initial: mixed, schema?: string, formName?: string, unordered?: bool, options?: list<string>}
  * @phpstan-type Field array{type: string, initial: mixed, version: int|null, value: mixed, saved: mixed, initialVersion?: int, schema?: string, formName?: string, unordered?: bool, savedVersion?: int|null, savedAt?: float, graveyardLength?: int, sourceEvents?: list<array<string, mixed>>, sourceHead?: string, sourceClock?: int, discardedAt?: int}
  * @phpstan-type Batch array{id: string, field: string, kind: string, version: int, revision: int, userId: int, label: string, operations?: list<array<string, mixed>>, value?: mixed, labels?: array<array-key, string>, fields?: list<string>}
  * @phpstan-type Actor array{userId: int, label: string}
@@ -298,6 +298,9 @@ class DraftJournal implements ResetInterface
         $definition = FieldDefinitions::prototype($field) ? null : new FieldDefinitions($allowed)->definition($field);
         if (null === $definition) {
             throw new InvalidDraftEventException(\sprintf('Collaborate field "%s" is not in this form.', $field));
+        }
+        if ('value' === ($event['kind'] ?? null) && !self::offers($definition, $event['value'] ?? null)) {
+            throw new InvalidDraftEventException(\sprintf('Collaborate field "%s" does not offer this value.', $field));
         }
         $updateLimit = FieldType::SOURCE === $definition['type'] ? $this->maxSourceUpdateBytes : $this->maxUpdateBytes;
         if ($size > $updateLimit) {
@@ -775,6 +778,23 @@ class DraftJournal implements ResetInterface
         return $this->locks->holds($id) ? $this->store->writing($work) : $this->exclusive($id, $work);
     }
 
+    /** Whether a value, or each of a list's, is among the options its user's control offers, when the form signed any.
+     *
+     * @param SchemaField $definition
+     */
+    private static function offers(array $definition, mixed $value): bool
+    {
+        $options = $definition['options'] ?? null;
+
+        // None is no choice: an editor may leave it, and their form says whether it must be one.
+        return null === $options
+        || null === $value
+        || array_all(
+            \is_array($value) ? $value : [$value],
+            static fn(mixed $choice): bool => \is_scalar($choice) && \in_array((string) $choice, $options, true),
+        );
+    }
+
     /** A field no edit has reached yet: its record value, saved.
      *
      * @param SchemaField $definition
@@ -784,6 +804,9 @@ class DraftJournal implements ResetInterface
      */
     private function fresh(array $definition, float $readAt): array
     {
+        // What a control offers is its user's: the grant's to say, not the draft's.
+        unset($definition['options']);
+
         return $definition
         + [
             'version' => null,

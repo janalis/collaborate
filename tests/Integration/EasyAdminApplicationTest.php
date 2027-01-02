@@ -59,6 +59,7 @@ use Janalis\Collaborate\Entity\DraftSourceIndex;
 use Janalis\Collaborate\Form\CollaborateFormExtension;
 use Janalis\Collaborate\Form\FormContextInterface;
 use Janalis\Collaborate\Form\FormSchemaDescriber;
+use Janalis\Collaborate\Form\OfferedChoices;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslationMapper;
 use Janalis\Collaborate\Grant;
@@ -129,6 +130,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[CoversClass(DraftSourceIndex::class)]
 #[CoversClass(CollaborateFormExtension::class)]
 #[CoversClass(FormSchemaDescriber::class)]
+#[CoversClass(OfferedChoices::class)]
 #[CoversClass(TranslatableFieldKeyResolver::class)]
 #[CoversClass(TranslationMapper::class)]
 #[CoversClass(Grant::class)]
@@ -208,6 +210,29 @@ final class EasyAdminApplicationTest extends CollaborationTestCase
         ] as $service) {
             self::assertTrue($container->has($service), $service);
         }
+    }
+
+    /** Radios list their choices, an autocomplete the one it holds: a colleague may pick another. */
+    public function testADraftTakesOnlyTheChoicesAPageListsInFull(): void
+    {
+        $this->signIn('alice');
+        $configuration = self::configuration($this->open($this->editUrl($this->article())));
+        $schema = ['fields' => self::schema($configuration['grant'])];
+        self::assertSame(['', 'everyone', 'members'], Arrays::field($schema, 'Article[audience]')['options'] ?? null);
+        self::assertArrayNotHasKey('options', Arrays::field($schema, 'Article[category][autocomplete]'));
+
+        $state = $this->draft($configuration, 'join');
+        $pick = static fn(string $value): array => [
+            'id' => bin2hex(random_bytes(16)),
+            'field' => 'Article[audience]',
+            'kind' => 'value',
+            'version' => 0,
+            'generation' => $state['generation'],
+            'seen' => $state['revision'],
+            'value' => $value,
+        ];
+        $this->draft($configuration, 'append', $pick('administrators'), 400);
+        $this->draft($configuration, 'append', $pick('members'));
     }
 
     public function testASaveAnnouncesTheSavedViewsItChanged(): void

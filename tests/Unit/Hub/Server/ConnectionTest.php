@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Janalis\Collaborate\Tests\Unit\Hub\Server;
 
 use Janalis\Collaborate\Hub\Server\Connection;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Ratchet\RFC6455\Messaging\Frame;
@@ -14,6 +15,7 @@ use React\Socket\ConnectionInterface;
 use React\Stream\ThroughStream;
 
 #[CoversClass(Connection::class)]
+#[CoversClass(FragmentBuffer::class)]
 final class ConnectionTest extends TestCase
 {
     /** @var list<string> */
@@ -105,6 +107,34 @@ final class ConnectionTest extends TestCase
         self::assertSame(Frame::CLOSE_TOO_BIG, $this->lastControl);
     }
 
+    public function testEmptyFragmentsCountTowardsTheSizeOfTheirMessage(): void
+    {
+        // 256 bytes each, about what a frame takes in memory: nothing follows the fifth in a message of 1024 bytes.
+        $connection = $this->connection(maxMessageSize: 1024);
+        $connection->receive(self::masked('', Frame::OP_TEXT, false), 5.0);
+        for ($fragment = 2; $fragment <= 5; ++$fragment) {
+            $connection->receive(self::masked('', Frame::OP_CONTINUE, false), 5.0);
+        }
+        self::assertSame(0, $this->lastControl());
+        $connection->receive(self::masked('', Frame::OP_CONTINUE, false), 5.0);
+
+        self::assertSame(Frame::CLOSE_TOO_BIG, $this->lastControl());
+        self::assertSame([], $this->received);
+    }
+
+    public function testAMessageMayComeInAFewFragments(): void
+    {
+        $connection = $this->connection(maxMessageSize: 1024);
+        $connection->receive(self::masked('hel', Frame::OP_TEXT, false), 5.0);
+        $connection->receive(self::masked('', Frame::OP_CONTINUE, false), 5.0);
+        $connection->receive(self::masked('lo', Frame::OP_CONTINUE), 5.0);
+        // A whole message is not charged for its frame.
+        $connection->receive(self::masked(str_repeat('x', 1024)), 5.0);
+
+        self::assertSame(['hello', str_repeat('x', 1024)], $this->received);
+        self::assertSame(0, $this->lastControl);
+    }
+
     public function testSubscribesAreRateLimitedPerWindow(): void
     {
         $connection = $this->connection();
@@ -164,9 +194,14 @@ final class ConnectionTest extends TestCase
         );
     }
 
-    private static function masked(string $payload): string
+    private function lastControl(): int
     {
-        $frame = new Frame($payload);
+        return $this->lastControl;
+    }
+
+    private static function masked(string $payload, int $opcode = Frame::OP_TEXT, bool $final = true): string
+    {
+        $frame = new Frame($payload, $final, $opcode);
         $frame->maskPayload();
 
         return $frame->getContents();

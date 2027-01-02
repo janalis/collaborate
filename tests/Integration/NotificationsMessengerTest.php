@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Tests\Integration;
 
+use Doctrine\DBAL\DriverManager;
 use Janalis\Collaborate\Bridge\Bridge;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Controller\PushController;
@@ -62,6 +63,7 @@ use Janalis\Collaborate\Notification\Preferences;
 use Janalis\Collaborate\Notification\Push\OnlineRecipients;
 use Janalis\Collaborate\Notification\Push\PushDispatcher;
 use Janalis\Collaborate\Notification\Push\PushPayload;
+use Janalis\Collaborate\Notification\Push\PushResult;
 use Janalis\Collaborate\Notification\Push\PushSubscriptions;
 use Janalis\Collaborate\Security\Collaborator;
 use Janalis\Collaborate\Security\SymfonyCurrentUser;
@@ -73,8 +75,12 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\EventListener\StopWorkerOnMessageLimitListener;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\ErrorDetailsStamp;
+use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Messenger\Worker;
 
@@ -244,6 +250,94 @@ final class NotificationsMessengerTest extends NotificationsTestCase
         \Janalis\Collaborate\Tests\Application\Host\Push\HubSubscriptions::$online = [];
         $pushes->sendById($subscription, $notification);
         self::assertCount(1, $this->pushes()->sent);
+    }
+
+    public function testAPushAPushServiceCouldNotTakeIsRetriedAndOneItRefusesIsNot(): void
+    {
+        $this->signIn('alice');
+        $this->subscribe($this->pushToken($this->open('/admin/library/music')));
+        $this->share(self::ALICE);
+        $this->consume();
+        self::assertCount(1, $this->sentPushes());
+        $dispatcher = static::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $failures = [];
+        $dispatcher->addListener(
+            WorkerMessageFailedEvent::class,
+            static function (WorkerMessageFailedEvent $event) use (&$failures): void {
+                $failures[] = [$event->getThrowable()->getPrevious()?->getMessage(), $event->willRetry()];
+            },
+            -1000,
+        );
+
+        // A push service down, or one that asks to slow down: Messenger sends it again later.
+        $this->pushes()->answers = [self::ENDPOINT => PushResult::Failed];
+        $this->consume();
+        self::assertCount(1, $this->pushes()->sent);
+        $retried = $this->sentPushes();
+        self::assertCount(2, $retried);
+        self::assertSame(1, $retried[1]->last(RedeliveryStamp::class)?->getRetryCount());
+        self::assertSame(
+            'The push service did not take the push.',
+            $retried[1]->last(ErrorDetailsStamp::class)?->getExceptionMessage(),
+        );
+
+        $this->pushes()->answers = [self::ENDPOINT => PushResult::Refused];
+        $this->transport()->send(new Envelope($retried[0]->getMessage()));
+        $sent = \count($this->sentPushes());
+        $this->consume();
+        self::assertCount(2, $this->pushes()->sent);
+        self::assertCount($sent, $this->sentPushes());
+        // One it takes fails nothing.
+        $this->pushes()->answers = [];
+        $this->transport()->send(new Envelope($retried[0]->getMessage()));
+        $this->consume();
+        self::assertCount(3, $this->pushes()->sent);
+        self::assertSame(
+            [
+                ['The push service did not take the push.', true],
+                ['The push service refuses the push.',      false],
+            ],
+            $failures,
+        );
+        // The browser stays subscribed: the refusal is the push's.
+        self::assertCount(1, $this->em()->getRepository(PushSubscription::class)->findAll());
+    }
+
+    public function testAPushIsSentOnceItsNotificationIsCommitted(): void
+    {
+        $this->signIn('alice');
+        $this->subscribe($this->pushToken($this->open('/admin/library/music')));
+        $dispatcher = static::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        // Another worker, on a connection of its own, may take the push as soon as it is sent.
+        $worker = DriverManager::getConnection($this->em()->getConnection()->getParams());
+        $found = [];
+        $dispatcher->addListener(SendMessageToTransportsEvent::class, static function (SendMessageToTransportsEvent $event) use (
+            $worker,
+            &$found,
+        ): void {
+            $push = $event->getEnvelope()->getMessage();
+            if ($push instanceof SendWebPush) {
+                $found[] = (int) $worker->fetchOne('SELECT COUNT(*) FROM collaborate_notification WHERE id = ?', [
+                    $push->notification,
+                ]);
+            }
+        });
+        $this->share(self::ALICE);
+        $this->consume();
+        $worker->close();
+
+        self::assertSame([1], $found);
+    }
+
+    /** @return list<Envelope> the push messages sent to the transport so far */
+    private function sentPushes(): array
+    {
+        return array_values(array_filter(
+            $this->transport()->getSent(),
+            static fn(Envelope $envelope): bool => $envelope->getMessage() instanceof SendWebPush,
+        ));
     }
 
     private function transport(): InMemoryTransport

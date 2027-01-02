@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Janalis\Collaborate\Tests\Unit\Hub\Server;
 
 use Janalis\Collaborate\Hub\Server\Connection;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use Janalis\Collaborate\Hub\Server\Router;
 use Janalis\Collaborate\Hub\Transport\WebSocket\TokenClaims;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -15,6 +16,7 @@ use React\Stream\ThroughStream;
 
 #[CoversClass(Router::class)]
 #[UsesClass(Connection::class)]
+#[UsesClass(FragmentBuffer::class)]
 #[UsesClass(TokenClaims::class)]
 final class RouterTest extends TestCase
 {

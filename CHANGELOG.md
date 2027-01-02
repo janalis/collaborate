@@ -84,6 +84,29 @@ versions follow [Semantic Versioning](https://semver.org/).
   "modified by another user"; it still does when anything else changed. A term,
   a block or a media item is refused then too: its form, which posts no date,
   saved over a colleague's change out of the draft.
+- A cursor event holding a number JSON cannot carry (`1e999`) no longer stops
+  the WebSocket hub: it is dropped and counted as invalid. Any other failure on
+  a client's message now costs that client its connection, logged, not the hub.
+- A message sent to the WebSocket hub in endless empty fragments no longer fills
+  its memory: each fragment held counts for 256 bytes of `max_message_size`.
+- Cursors over the WebSocket hub work with a `cursors.throttle` above 2000 ms: the
+  hub dropped every event.
+- The guide and nginx's example write `socket_mode` as `0o660`: YAML reads `0660`
+  as a string, which the configuration refuses.
+- The Traefik example names its network `web`, as the hub's label does.
+- `collaborate.hub.websocket.max_message_size` is 8448 bytes at least, instead of
+  1024: a page whose subscriber token did not fit reconnected forever. A lower
+  value is refused: raise it, or leave the default of 16384.
+- A push the push service could not take (a timeout, a 429 or a 5xx) fails its
+  `SendWebPush` message, which Messenger retries as the guide says: it was lost.
+  One refused for good (`PushResult::Refused`, new: a 400, 403 or 413, unusable
+  keys) is not retried. A `PushSenderInterface` of your own that answers `Failed`
+  for such a refusal is retried too: answer `Refused`.
+  This takes a `SendWebPush` routed to a transport: unrouted, a push that fails
+  is logged and dropped, as before. On Drupal, cron tries it again.
+- Through a bus with the `doctrine_transaction` middleware, a push is sent to its
+  transport once its notification is committed: another worker could take it
+  before, find no notification and drop it.
 
 ### Removed
 

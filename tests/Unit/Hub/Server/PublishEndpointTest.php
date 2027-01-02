@@ -8,6 +8,7 @@ use Janalis\Collaborate\Hub\Server\BrowserEndpoint;
 use Janalis\Collaborate\Hub\Server\ClientAddress;
 use Janalis\Collaborate\Hub\Server\Connection;
 use Janalis\Collaborate\Hub\Server\Counter;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use Janalis\Collaborate\Hub\Server\Limits;
 use Janalis\Collaborate\Hub\Server\PublishEndpoint;
 use Janalis\Collaborate\Hub\Server\Router;
@@ -33,6 +34,7 @@ use PHPUnit\Framework\Attributes\UsesClass;
 #[UsesClass(ClientAddress::class)]
 #[UsesClass(Counter::class)]
 #[UsesClass(Connection::class)]
+#[UsesClass(FragmentBuffer::class)]
 #[UsesClass(Limits::class)]
 #[UsesClass(Seconds::class)]
 #[UsesClass(Server::class)]

@@ -20,6 +20,9 @@ use Symfony\Contracts\Service\ResetInterface;
  */
 final class WebPushSender implements PushSenderInterface, ResetInterface
 {
+    /** What a push service answers that may take the push later: a timeout, too early, too many requests. */
+    private const array LATER = [408, 425, 429];
+
     private ?WebPush $client = null;
 
     public function __construct(
@@ -43,9 +46,10 @@ final class WebPushSender implements PushSenderInterface, ResetInterface
                 'contentEncoding' => $subscription->encoding,
             ]), $payload);
         } catch (\Throwable $error) {
+            // The library reports a push service it cannot reach: it throws for keys or a payload it cannot use.
             $this->logger->warning('Collaborate could not push a notification.', ['exception' => $error]);
 
-            return PushResult::Failed;
+            return PushResult::Refused;
         }
         if ($report->isSuccess()) {
             return PushResult::Sent;
@@ -54,8 +58,11 @@ final class WebPushSender implements PushSenderInterface, ResetInterface
             return PushResult::Expired;
         }
         $this->logger->warning('A push service refused a notification.', ['reason' => $report->getReason()]);
+        $status = $report->getResponse()?->getStatusCode();
 
-        return PushResult::Failed;
+        return null === $status || $status >= 500 || \in_array($status, self::LATER, true)
+            ? PushResult::Failed
+            : PushResult::Refused;
     }
 
     public function reset(): void

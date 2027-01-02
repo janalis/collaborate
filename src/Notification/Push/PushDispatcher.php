@@ -12,6 +12,8 @@ use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\DispatchAfterCurrentBusStamp;
+use Symfony\Component\Messenger\Stamp\HandlerArgumentsStamp;
 use Symfony\Contracts\Service\ResetInterface;
 
 /**
@@ -61,7 +63,14 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         \assert(null !== $id, 'A notification is pushed once it is saved.');
         foreach ($this->subscriptions->of($notification->recipient) as $subscription) {
             \assert(null !== $subscription->id);
-            $this->bus->dispatch(new SendWebPush($subscription->id, $id));
+            // From a handler, once it is done: in the transaction of a bus that opens one (`doctrine_transaction`),
+            // another worker would take the message before the notification is there to push.
+            // Handled right here unless it is routed: a transport carries no handler argument, so only a push Messenger
+            // can retry fails its message.
+            $this->bus->dispatch(new SendWebPush($subscription->id, $id), [
+                new DispatchAfterCurrentBusStamp(),
+                new HandlerArgumentsStamp([true]),
+            ]);
         }
     }
 
@@ -81,18 +90,22 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         }
     }
 
-    /** What a {@see SendWebPush} asks for: nothing when the browser or the notification is gone. */
-    public function sendById(int $subscription, int $notification): void
+    /**
+     * What a {@see SendWebPush} asks for, and what came of it: null when there was nothing to push, the browser or
+     * the notification gone, or its reader online.
+     */
+    public function sendById(int $subscription, int $notification): ?PushResult
     {
         $browser = $this->subscriptions->find($subscription);
         $row = $this->notifications->find($notification);
         if (null === $browser || null === $row || $browser->recipient !== $row->recipient) {
-            return;
+            return null;
         }
         if ($this->online->isOnline($row->recipient)) {
-            return;
+            return null;
         }
-        $this->send($browser, $this->payload->of($row));
+
+        return $this->send($browser, $this->payload->of($row));
     }
 
     public function reset(): void
@@ -100,18 +113,21 @@ final class PushDispatcher implements EventSubscriberInterface, ResetInterface
         $this->pending = [];
     }
 
-    private function send(PushSubscription $subscription, ?string $payload): void
+    private function send(PushSubscription $subscription, ?string $payload): PushResult
     {
         // A subscription saved before its host was refused, or since the allowed hosts changed: never requested.
         if (!$this->endpoints->allows($subscription->endpoint)) {
             $this->subscriptions->expire($subscription);
 
-            return;
+            return PushResult::Expired;
         }
-        match ($this->sender->send($subscription, $payload)) {
+        $result = $this->sender->send($subscription, $payload);
+        match ($result) {
             PushResult::Sent => $this->subscriptions->used($subscription),
             PushResult::Expired => $this->subscriptions->expire($subscription),
-            PushResult::Failed => null,
+            PushResult::Failed, PushResult::Refused => null,
         };
+
+        return $result;
     }
 }

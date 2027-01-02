@@ -154,7 +154,10 @@ framework:
 
 A message holds scalars alone, and is dated when it was sent. Its key makes
 handling it idempotent: a redelivered message writes no second row. Each
-browser to push to is a `SendWebPush` of its own, retried by Messenger. What
+browser to push to is a `SendWebPush` of its own, which Messenger retries while
+the push service is down or asks to slow down; a push it refuses for good is
+not sent again. Left out of the routing, a push is sent as the notification is
+written, and one that fails is not retried. What
 a worker or a console command publishes is sent once its message or command
 is done; the hub (with the WebSocket hub, its `publish_url`) must be
 reachable from the worker.

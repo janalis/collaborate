@@ -72,7 +72,9 @@ services:
     networks: [web]
 
 networks:
-  web: {}
+  # Named as the hub's traefik.docker.network label: Compose would prefix it with the project's name.
+  web:
+    name: web
 
 volumes:
   # Both containers run as the same user (the image's): socket_mode 0660 lets the application in.

@@ -8,7 +8,6 @@ use Janalis\Collaborate\Hub\Transport\WebSocket\TokenClaims;
 use Ratchet\RFC6455\Messaging\CloseFrameChecker;
 use Ratchet\RFC6455\Messaging\Frame;
 use Ratchet\RFC6455\Messaging\FrameInterface;
-use Ratchet\RFC6455\Messaging\MessageBuffer;
 use Ratchet\RFC6455\Messaging\MessageInterface;
 use React\Socket\ConnectionInterface;
 use React\Stream\WritableStreamInterface;
@@ -52,7 +51,7 @@ final class Connection
     /** Since when its close frame waits to be written. */
     public ?float $closingSince = null;
 
-    private MessageBuffer $buffer;
+    private FragmentBuffer $buffer;
 
     private int $subscribes = 0;
 
@@ -76,7 +75,7 @@ final class Connection
         $this->id = spl_object_id($this);
         $this->lastSeen = $opened;
         $this->window = $opened;
-        $this->buffer = new MessageBuffer(
+        $this->buffer = new FragmentBuffer(
             new CloseFrameChecker(),
             fn(MessageInterface $message) => $onMessage($this, $message),
             fn(FrameInterface $frame) => $onControl($this, $frame),
@@ -140,12 +139,13 @@ final class Connection
         return ++$this->subscribes <= $max;
     }
 
-    /** Whether one more cursor event is within `$rate` per second, in bursts of as many. */
+    /** Whether one more cursor event is within `$rate` per second, in bursts of as many, and of one at least. */
     public function allowCursor(float $now, float $rate): bool
     {
+        $burst = max(1.0, $rate);
         $tokens = null === $this->cursorTokens
-            ? $rate
-            : min($rate, $this->cursorTokens + (($now - $this->cursorAt) * $rate));
+            ? $burst
+            : min($burst, $this->cursorTokens + (($now - $this->cursorAt) * $rate));
         $this->cursorAt = $now;
         $this->cursorTokens = $tokens >= 1 ? $tokens - 1 : $tokens;
 

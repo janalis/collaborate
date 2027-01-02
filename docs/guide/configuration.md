@@ -33,7 +33,7 @@ collaborate:
             publish_socket: null
             listen: '127.0.0.1:8090'
             publish_listen: '127.0.0.1:8091'
-            socket_mode: 0660
+            socket_mode: 0o660
             secret: null                    # required: '%env(COLLABORATE_HUB_SECRET)%'
             previous_secret: null
             allowed_origins: []
@@ -159,7 +159,7 @@ Read with `transport: websocket` alone. The application and
 | `publish_socket` | `null` | A unix socket the application publishes through, `publish_url`'s host then naming the `Host` header alone (`http://localhost`). Needs curl. |
 | `listen` | `127.0.0.1:8090` | The server's browser side: `host:port` or `unix:///path`. `--listen` overrides it. |
 | `publish_listen` | `127.0.0.1:8091` | The server's private side: `host:port` on loopback (anything else needs `--allow-remote-publish`), or `unix:///path`. Differs from `listen`. |
-| `socket_mode` | `0660` | Permissions of the unix sockets the server creates. |
+| `socket_mode` | `0o660` | Permissions of the unix sockets the server creates. |
 | `secret` | `null` | Required. The hub's own secret, 32 bytes or more (not `kernel.secret`): it signs the subscriber tokens and the publish requests. Never a container parameter. |
 | `previous_secret` | `null` | The secret being rotated out: the server still accepts what it signed. |
 | `cursor_events` | `true` | Pages send their pointer, caret and presence over their socket, which the hub validates, stamps and relays at once, rather than posting each to the application. Off, every event is checked against the page grant as on Mercure; see [Cursor events over the socket](./websocket-hub#cursor-events-over-the-socket). |
@@ -170,7 +170,7 @@ Read with `transport: websocket` alone. The application and
 | `max_connections_per_ip` | `0` (min 0) | `0` for no limit; ignored, with a warning, when the server listens on a loopback address with no `trusted_proxies`. IPv6 clients count by their /64. |
 | `max_connections_per_user` | `50` (min 1) | Subscribed connections of one user. |
 | `max_pending` | `1000` (min 1) | Connections that have not subscribed yet. |
-| `max_message_size` | `16384` (min 1024) | Largest message a browser may send, bytes. |
+| `max_message_size` | `16384` (min 8448) | Largest message a browser may send, bytes: at least the longest subscriber token and what wraps it. |
 | `max_buffer` | `1048576` (min 65536) | Bytes queued for a slow client before it is dropped; it reconnects and catches up. |
 | `shutdown_timeout` | `10` (min 0) | Seconds the server waits for clients to close on `SIGTERM`. `--shutdown-timeout` overrides it. |
 

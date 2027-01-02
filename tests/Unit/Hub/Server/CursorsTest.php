@@ -13,6 +13,7 @@ use Janalis\Collaborate\Hub\Server\ClientAddress;
 use Janalis\Collaborate\Hub\Server\Connection;
 use Janalis\Collaborate\Hub\Server\Counter;
 use Janalis\Collaborate\Hub\Server\Cursors;
+use Janalis\Collaborate\Hub\Server\FragmentBuffer;
 use Janalis\Collaborate\Hub\Server\Limits;
 use Janalis\Collaborate\Hub\Server\PublishEndpoint;
 use Janalis\Collaborate\Hub\Server\Router;
@@ -36,6 +37,7 @@ use Ratchet\RFC6455\Messaging\Frame;
 /** Cursor events a page sends over its socket, relayed to its room at once. */
 #[CoversClass(BrowserEndpoint::class)]
 #[CoversClass(Connection::class)]
+#[UsesClass(FragmentBuffer::class)]
 #[CoversClass(Cursors::class)]
 #[UsesClass(ClientAddress::class)]
 #[UsesClass(Counter::class)]
@@ -186,6 +188,41 @@ final class CursorsTest extends ServerTestCase
         ]));
     }
 
+    public function testAnEventHoldingANumberJsonCannotCarryIsDroppedAndCounted(): void
+    {
+        $this->start(
+            $this->config(timings: self::timings(statsInterval: 60.0)),
+            new Cursors(new CursorEvents(), 4096, 100),
+        );
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->cursorClient(self::ROOM, 2);
+        // json_decode() reads it as INF, which json_encode() refuses.
+        $sender->socket->send('{"hub":"cursor","event":{"x":1e999}}');
+
+        $this->sentinel($sender, self::ROOM, $peer);
+        self::assertFalse($sender->closed);
+        self::assertSame([], $this->logged('error'));
+        $this->clock->sleep(60);
+        $this->until(fn(): bool => 2 === \count($this->logs));
+        self::assertSame(1, $this->logs[1][2]['invalid_cursors']);
+    }
+
+    public function testAConnectionWhoseMessageFailsIsDroppedAndLeavesTheOthers(): void
+    {
+        // No configuration allows a throttle of 0: its rate fails, as any bug on a message's path would.
+        $this->startRelaying(new Cursors(new CursorEvents(), 4096, 0));
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->subscriber([self::ROOM], 2);
+        $this->sendCursor($sender, self::EVENT);
+        $this->until(static fn(): bool => $sender->closed);
+
+        self::assertSame(['The hub dropped a connection whose message it failed to handle.'], $this->logged('error'));
+        self::assertInstanceOf(\DivisionByZeroError::class, $this->logs[1][2]['exception']);
+        self::assertSame(204, $this->publish([self::notice([self::ROOM], self::SENTINEL)]));
+        $this->until(static fn(): bool => [self::SENTINEL] === $peer->messages);
+        self::assertFalse($peer->closed);
+    }
+
     public function testOversizedEventsAreDropped(): void
     {
         $fits = self::EVENT + ['field' => str_repeat('f', 100)];
@@ -204,6 +241,25 @@ final class CursorsTest extends ServerTestCase
     {
         self::assertSame(40.0, new Cursors(new CursorEvents(), 4096, 50)->rate());
         self::assertSame(20.0, new Cursors(new CursorEvents(), 4096, 100)->rate());
+    }
+
+    public function testAPageMaySendOneEventAtATimeHoweverSlowTheThrottle(): void
+    {
+        // A throttle of 4 s: an event every 2 seconds, half of one each second.
+        $this->startRelaying(new Cursors(new CursorEvents(), 4096, 4000));
+        $sender = $this->cursorClient(self::ROOM, 1);
+        $peer = $this->cursorClient(self::ROOM, 2);
+        $this->sendCursor($sender, self::EVENT);
+        $this->sendCursor($sender, ['sequence' => 2] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer, 1);
+
+        $this->clock->sleep(1);
+        $this->sendCursor($sender, ['sequence' => 3] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer);
+
+        $this->clock->sleep(1);
+        $this->sendCursor($sender, ['sequence' => 4] + self::EVENT);
+        $this->sentinel($sender, self::ROOM, $peer, 1);
     }
 
     public function testEventsOverTheRateAreDropped(): void

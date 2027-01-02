@@ -13,6 +13,7 @@ use Janalis\Collaborate\Notification\Messenger\SendNotificationHandler;
 use Janalis\Collaborate\Notification\Messenger\SendWebPush;
 use Janalis\Collaborate\Notification\Messenger\SendWebPushHandler;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 
 /** Writes the notifications and sends the web pushes the bundle queued, with the bundle's own handlers. */
 #[QueueWorker(id: 'collaborate', title: new TranslatableMarkup('Collaborate notifications and web pushes'), cron: [
@@ -50,7 +51,11 @@ final class MessageWorker extends QueueWorkerBase implements ContainerFactoryPlu
         } elseif ($data instanceof SendWebPush && $this->container->has(SendWebPushHandler::class)) {
             $handler = $this->container->get(SendWebPushHandler::class);
             \assert($handler instanceof SendWebPushHandler);
-            $handler($data);
+            try {
+                $handler($data);
+            } catch (UnrecoverableMessageHandlingException) {
+                // Refused for good, which the sender logged: the queue would try the item again at every cron.
+            }
         }
     }
 }

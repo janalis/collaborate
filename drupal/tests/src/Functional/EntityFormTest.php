@@ -4,24 +4,19 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\collaborate\Functional;
 
-use Drupal\collaborate\Storage\Schema;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
-use Drupal\Tests\BrowserTestBase;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /** A node's edit form, shared as a draft with the editors who may collaborate. */
 #[RunTestsInSeparateProcesses]
-final class EntityFormTest extends BrowserTestBase
+final class EntityFormTest extends SharedFormTestBase
 {
-    protected static $modules = ['node', 'field', 'collaborate'];
-
-    protected $defaultTheme = 'stark';
+    protected static $modules = ['node', 'field', 'datetime', 'collaborate'];
 
     protected function setUp(): void
     {
         parent::setUp();
-        Schema::default()->install();
         $this->config('system.logging')->set('error_level', 'verbose')->save();
         $this->drupalCreateContentType(['type' => 'article']);
     }
@@ -158,11 +153,146 @@ final class EntityFormTest extends BrowserTestBase
             'field_notes[t2][value]' => 'Third',
         ], 'Save');
 
-        $saved = $this->container->get('entity_type.manager')->getStorage('node')->loadUnchanged($node->id());
+        $saved = $this->stored($node);
         self::assertSame(
             ['First edited', 'Second', 'Third'],
             array_column($saved->get('field_notes')->getValue(), 'value'),
         );
+    }
+
+    public function testADateStartsFromWhatIsStored(): void
+    {
+        $this->dateField('field_starts', 'datetime', 'datetime_default');
+        $this->dateField('field_day', 'date', 'datetime_default');
+        $this->dateField('field_ends', 'datetime', 'datetime_datelist');
+        $this->dateField('field_empty', 'datetime', 'datetime_default');
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Dated',
+            'field_starts' => '2027-03-14T01:30:00',
+            'field_day' => '2027-03-15',
+            'field_ends' => '2027-03-16T02:45:00',
+        ]);
+        // Who may administer nodes sees "Authored on".
+        $this->drupalLogin($this->drupalCreateUser([
+            'use collaborate',
+            'edit any article content',
+            'access content',
+            'administer nodes',
+        ]));
+        $this->drupalGet($node->toUrl('edit-form'));
+
+        $fields = $this->grantScope()['fields'];
+        foreach ([
+            'field_starts[0][value][date]',
+            'field_starts[0][value][time]',
+            'field_day[0][value][date]',
+            'field_empty[0][value][date]',
+            'created[0][value][date]',
+            'created[0][value][time]',
+        ] as $name) {
+            // What the control shows, which the page's script writes into it on joining.
+            $this->assertSession()->fieldValueEquals($name, (string) $fields[$name]['initial']);
+        }
+        self::assertNotSame('', $fields['field_starts[0][value][date]']['initial']);
+        self::assertNotSame('', $fields['created[0][value][date]']['initial']);
+        self::assertSame('', $fields['field_empty[0][value][date]']['initial']);
+        self::assertSame('2027', $fields['field_ends[0][value][year]']['initial']);
+        self::assertSame('3', $fields['field_ends[0][value][month]']['initial']);
+
+        // A draft from before its dates had a value holds none: joined again, it takes the stored ones.
+        $scope = $this->grantScope();
+        $blank = [];
+        foreach ($scope['fields'] as $name => $field) {
+            $blank[$name] = 'drupal-date:1' === ($field['schema'] ?? null)
+                ? ['type' => 'value', 'initial' => null, 'formName' => $name]
+                : $field;
+        }
+        $this->journal()->join($scope['id'], $blank, $scope['requestedAt'] ?? 0.0);
+        $joined = $this->joinDraft();
+        self::assertSame([], $joined['conflicts']);
+        self::assertSame(
+            $fields['field_starts[0][value][date]']['initial'],
+            $joined['fields']['field_starts[0][value][date]']['value'],
+        );
+
+        // A save leaves the next page nothing to reconcile, whichever date changed.
+        $this->saveShared([
+            'field_day[0][value][date]' => '2027-04-01',
+            'field_ends[0][value][month]' => '5',
+            'field_starts[0][value][date]' => '',
+            'field_starts[0][value][time]' => '',
+        ]);
+        $saved = $this->stored($node);
+        self::assertSame('2027-04-01', $saved->get('field_day')->value);
+        self::assertStringStartsWith('2027-05-16', (string) $saved->get('field_ends')->value);
+        self::assertTrue($saved->get('field_starts')->isEmpty());
+        self::assertEquals($node->getCreatedTime(), $saved->getCreatedTime());
+        $this->drupalGet($node->toUrl('edit-form'));
+        self::assertSame([], $this->joinDraft()['conflicts']);
+    }
+
+    public function testADateShownAgainAfterAnErrorIsStillTheStoredOnes(): void
+    {
+        $this->dateField('field_day', 'date', 'datetime_default');
+        $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Dated', 'field_day' => '2027-03-15']);
+        $this->drupalLogin($this->drupalCreateUser(['use collaborate', 'edit any article content', 'access content']));
+        $this->drupalGet($node->toUrl('edit-form'));
+        $this->submitForm(['title[0][value]' => '', 'field_day[0][value][date]' => '2027-06-01'], 'Save');
+
+        self::assertSame('2027-03-15', $this->initial('field_day[0][value][date]'));
+    }
+
+    /** Drupal shows a time in each editor's own time zone: one value in the draft would be two moments. */
+    public function testATimeIsSharedInTheSitesTimeZoneAlone(): void
+    {
+        $this->config('system.date')->set('timezone.user.configurable', true)->save();
+        $this->dateField('field_starts', 'datetime', 'datetime_default');
+        $this->dateField('field_day', 'date', 'datetime_default');
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Dated',
+            'field_starts' => '2027-03-14T01:30:00',
+            'field_day' => '2027-03-15',
+        ]);
+        $traveler = $this->drupalCreateUser(['use collaborate', 'edit any article content', 'access content']);
+        $traveler->set('timezone', 'America/New_York')->save();
+        $this->drupalLogin($traveler);
+        $this->drupalGet($node->toUrl('edit-form'));
+
+        $fields = $this->grantScope()['fields'];
+        self::assertArrayNotHasKey('field_starts[0][value][date]', $fields);
+        self::assertArrayNotHasKey('field_starts[0][value][time]', $fields);
+        self::assertSame('2027-03-15', $fields['field_day[0][value][date]']['initial']);
+        // Left out, it keeps what the page shows.
+        $this->assertSession()->fieldValueNotEquals('field_starts[0][value][date]', '');
+        $this->saveShared(['title[0][value]' => 'Kept']);
+        $saved = $this->stored($node);
+        self::assertSame('Kept', $saved->label());
+        self::assertSame('2027-03-14T01:30:00', $saved->get('field_starts')->value);
+    }
+
+    /** "Authored on" starts at the present second: each page of an invitation opens with its own. */
+    public function testANewEntitysPresentTimeIsNoFieldOfItsDraft(): void
+    {
+        $this->drupalLogin($this->drupalCreateUser([
+            'use collaborate',
+            'create article content',
+            'access content',
+            'administer nodes',
+        ]));
+        $this->drupalGet('node/add/article');
+
+        $this->assertSession()->fieldValueNotEquals('created[0][value][date]', '');
+        self::assertArrayNotHasKey('created[0][value][date]', $this->grantScope()['fields']);
+        self::assertArrayNotHasKey('created[0][value][time]', $this->grantScope()['fields']);
+        $this->saveShared(['title[0][value]' => 'Created together']);
+        self::assertNotFalse($this->drupalGetNodeByTitle('Created together'));
+    }
+
+    private function dateField(string $name, string $type, string $widget): void
+    {
+        $this->articleField($name, 'datetime', $widget, ['settings' => ['datetime_type' => $type]]);
     }
 
     public function testAnEditorWhoMayNotCollaborateEditsWithoutADraft(): void

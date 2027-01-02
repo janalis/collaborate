@@ -5,20 +5,30 @@ declare(strict_types=1);
 namespace Drupal\collaborate\Bridge;
 
 use Drupal\Core\Access\CsrfTokenGenerator;
+use Drupal\Core\Datetime\DrupalDateTime;
+use Drupal\Core\Datetime\Element\Datelist;
+use Drupal\Core\Datetime\Element\Datetime;
 use Drupal\Core\Entity\ContentEntityFormInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\Element\EntityAutocomplete;
 use Drupal\Core\Entity\Entity\EntityFormDisplay;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\EventSubscriber\MainContentViewSubscriber;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Form\OptGroup;
 use Drupal\Core\Render\Element;
+use Drupal\Core\Routing\RouteObjectInterface;
+use Drupal\Core\TypedData\TranslatableInterface;
 use Drupal\Core\Url;
 use Janalis\Collaborate\Access\DraftAccessCheckerInterface;
 use Janalis\Collaborate\CollaborateBundle;
 use Janalis\Collaborate\Draft\DraftAccess;
+use Janalis\Collaborate\Draft\DraftConflictException;
+use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Draft\DraftSave;
 use Janalis\Collaborate\Draft\FieldDefinitions;
 use Janalis\Collaborate\Draft\FieldNames;
@@ -28,6 +38,7 @@ use Janalis\Collaborate\Security\Collaborator;
 use Janalis\Collaborate\Security\CurrentUserInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\Routing\Route;
 use Symfony\Component\Security\Core\User\UserInterface;
 
 /**
@@ -36,7 +47,7 @@ use Symfony\Component\Security\Core\User\UserInterface;
  * signed submission begins when it validates and completes once the entity is saved, and the configuration a
  * page's refresh asks for.
  *
- * A draft's class is `<entity type>:<bundle>`; a record's id its entity's. A multi-value field's items are a
+ * A draft's class is {@see draftClass()}'s; a record's id its entity's. A multi-value field's items are a
  * collection's entries, keyed by {@see ItemKeys}.
  *
  * @phpstan-import-type Scope from DraftAccess
@@ -72,6 +83,24 @@ final class EntityForms
         'weight',
     ];
 
+    /** Form API's dates, whose controls name no default of their own. */
+    private const array DATES = ['datetime', 'datelist'];
+
+    /** A date's controls: a draft kept from before they had a value of their own takes the record's. */
+    private const string DATE_SCHEMA = 'drupal-date:1';
+
+    /** A select's or radios' choice, as its control tells it: a clean draft kept from before takes the record's. */
+    private const string CHOICE_SCHEMA = 'drupal-choice:1';
+
+    /** A number's text: a clean draft kept from before takes the record's. */
+    private const string NUMBER_SCHEMA = 'drupal-number:1';
+
+    /** The option core's widgets add for no choice. */
+    private const string NONE = '_none';
+
+    /** The form state value naming the controls that started at the present second, which a rebuild submits. */
+    private const string PRESENT = 'collaborate_present';
+
     /** Form API's own values, never a field of the entity. */
     private const array INTERNAL = ['form_build_id', 'form_token', 'form_id', 'op', 'changed'];
 
@@ -101,7 +130,10 @@ final class EntityForms
         private readonly RequestStack $requests,
         private readonly CsrfTokenGenerator $tokens,
         private readonly EntityTypeManagerInterface $entities,
+        private readonly EntityRepositoryInterface $repository,
         private readonly FormBuilderInterface $builder,
+        private readonly DraftJournal $journal,
+        private readonly LoadedRecord $loaded,
         array $options = [],
         private readonly string $role = 'use collaborate',
         private readonly string $editorVersion = 'drupal',
@@ -114,6 +146,19 @@ final class EntityForms
         )), $options['sensitive_fields'] ?? CollaborateBundle::SENSITIVE_FIELDS);
     }
 
+    /**
+     * The class of an entity's draft: `<entity type>:<bundle>`, and `:<langcode>` for a translation, whose form holds
+     * values of its own. The original's names no language: its draft is the one it had before it was translated.
+     */
+    public static function draftClass(EntityInterface $entity): string
+    {
+        $class = $entity->getEntityTypeId() . ':' . $entity->bundle();
+
+        return $entity->isNew() || !$entity instanceof TranslatableInterface || $entity->isDefaultTranslation()
+            ? $class
+            : $class . ':' . $entity->language()->getId();
+    }
+
     /** Hooks a content entity's add or edit form: its handlers, and the description once Form API built it. */
     public function alter(array &$form, FormStateInterface $state): void
     {
@@ -124,23 +169,41 @@ final class EntityForms
         if (!\in_array($object->getOperation(), ['default', 'edit', 'add'], true)) {
             return;
         }
+        // A comment is its author's alone, written on the page of what it is about.
+        if ('comment' === $object->getEntity()->getEntityTypeId()) {
+            return;
+        }
+        $form[LoadedRecord::CONTROL] = ['#type' => 'hidden', '#value' => ''];
         // First of the process callbacks: the items the page submitted under their keys go back to their deltas.
         $form['#process'] ??= [];
         array_unshift($form['#process'], [ItemKeys::class, 'onProcess']);
         $form['#after_build'][] = [self::class, 'onAfterBuild'];
         // First of the validators: a draft that changed meanwhile sends the editor back before the others run.
         array_unshift($form['#validate'], [self::class, 'onValidate']);
-        foreach (['submit', 'publish', 'unpublish'] as $action) {
-            if (!isset($form['actions'][$action]['#submit'])) {
-                continue;
-            }
-
-            $form['actions'][$action]['#submit'][] = [self::class, 'onSubmit'];
+        if (\is_array($form['actions'] ?? null)) {
+            $form['actions'] = self::completing($form['actions']);
         }
         // The bar's Save stands for the form's own, not for the first button of the form (an image's Upload).
         if (isset($form['actions']['submit'])) {
             $form['actions']['submit']['#attributes']['data-collaborate-submitter'] = '';
         }
+    }
+
+    /**
+     * The form's actions, every one that saves completing the draft: a term's "Save and go to list" and a block's
+     * "Save and configure" too.
+     */
+    private static function completing(array $actions): array
+    {
+        foreach (self::elements($actions) as $name => $action) {
+            $submit = \is_array($action['#submit'] ?? null) ? $action['#submit'] : [];
+            $known = [] !== $submit && \in_array($name, ['submit', 'publish', 'unpublish'], true);
+            if ($known || \in_array('::save', $submit, true)) {
+                $actions[$name] = ['#submit' => [...$submit, [self::class, 'onSubmit']]] + $action;
+            }
+        }
+
+        return $actions;
     }
 
     /**
@@ -186,8 +249,14 @@ final class EntityForms
         $object = $state->getFormObject();
         $this->form = $object instanceof ContentEntityFormInterface ? $object : null;
         ItemKeys::rename($form);
-        $scope = $this->scope($form, $sharing);
+        if (($sharing['record']['new'] || $sharing['entity']->isNewTranslation()) && !$state->has(self::PRESENT)) {
+            $state->set(self::PRESENT, self::present($form));
+        }
+        $scope = $this->scope($form, $sharing, self::names($state));
         $state->set('collaborate_scope', $scope);
+        $form[LoadedRecord::CONTROL] =
+            ['#value' => $this->loaded->posted($sharing['entity'], $form, $this->fields($form), $state)]
+            + (array) ($form[LoadedRecord::CONTROL] ?? []);
         $configuration = $this->drafts->configuration(
             $scope,
             $sharing['user'],
@@ -200,7 +269,11 @@ final class EntityForms
         $form['#attributes']['data-collaborate'] = json_encode($configuration, \JSON_THROW_ON_ERROR);
         self::markRows($form);
         if ($scope['new'] && \is_string($scope['draft'])) {
-            $action = \is_string($form['#action'] ?? null) ? $form['#action'] : $sharing['request']->getRequestUri();
+            $action = \is_string($form['#action'] ?? null) ? $form['#action'] : '';
+            // The page's own address, which Drupal writes into the form last: its query would follow the draft's.
+            if ('' === $action || isset($form['#attached']['placeholders'][$action])) {
+                $action = self::address($sharing['request']);
+            }
             $form['#action'] = FormDraft::action($action, $scope['draft']) ?? $action;
         }
         $sharing['request']->attributes->set(self::REFRESH, [
@@ -217,6 +290,18 @@ final class EntityForms
         return $form;
     }
 
+    /** The page's address, without what Drupal's AJAX adds to it. */
+    private static function address(Request $request): string
+    {
+        $query = http_build_query(array_diff_key($request->query->all(), [
+            FormBuilderInterface::AJAX_FORM_REQUEST => true,
+            MainContentViewSubscriber::WRAPPER_FORMAT => true,
+        ]));
+
+        // One slash: two would name another host.
+        return '/' . ltrim($request->getBaseUrl() . $request->getPathInfo(), '/') . ('' === $query ? '' : '?' . $query);
+    }
+
     /** Begins the locked save of a signed submission, before the entity is built from it. */
     public function validate(array &$form, FormStateInterface $state): void
     {
@@ -225,20 +310,28 @@ final class EntityForms
         if (null === $sharing || !\is_array($scope) || $state->getErrors()) {
             return;
         }
+        // A plain submission, of a page whose script did not join the draft: there is nothing to compare.
+        if (!$sharing['request']->request->has('_collaborate_grant')) {
+            return;
+        }
         /** @var Scope $scope */
         $object = $state->getFormObject();
         \assert($object instanceof ContentEntityFormInterface);
         $this->form = $object;
         // The form as submitted: what its controls hold, its items under their keys.
-        $submitted = $this->fields($form, fresh: true);
+        $submitted = array_diff_key($this->fields($form, fresh: true), self::names($state));
         // The save compares the record with what the draft last saw of it: the form the record builds now.
-        $record = $this->record($object);
+        $stored = $this->record($object, $state);
+        $record = null === $stored ? $this->signed($sharing) : $this->fields($stored['form']);
         $this->drafts->begin(
             $sharing['request'],
             $sharing['user'],
             ['fields' => $record] + $scope,
             fn(): array => $this->savedValues($record, $submitted, $object->getEntity()),
         );
+        if (null !== ($stored['entity'] ?? null)) {
+            $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $record);
+        }
     }
 
     /** The entity is saved: the draft's checkpoint waits for the response. */
@@ -251,16 +344,21 @@ final class EntityForms
     }
 
     /**
-     * The fields of the record as stored, as a page opening it now would describe them: the submitted form's own
-     * defaults are what its last rebuild ("Add another item") was submitted with.
+     * The record as stored, and the form a page opening it now would show: the submitted form's own
+     * defaults are what its last rebuild ("Add another item") was submitted with. Null for a new entity, or a
+     * translation being added, which is not stored yet.
      *
-     * @return array<string, SchemaField>
+     * @return array{entity: ContentEntityInterface|null, form: array<array-key, mixed>}|null its entity null once deleted
      */
-    private function record(ContentEntityFormInterface $object): array
+    private function record(ContentEntityFormInterface $object, FormStateInterface $submitted): ?array
     {
         $entity = $object->getEntity();
-        $storage = $this->entities->getStorage($entity->getEntityTypeId());
-        $bundle = $entity->getEntityType()->getKey('bundle');
+        if (!$entity instanceof ContentEntityInterface) {
+            return ['entity' => null, 'form' => []];
+        }
+        if ($entity->isNew()) {
+            return null;
+        }
         // The entities it holds as revisions (paragraphs) as stored: the submission changed those it loaded.
         foreach ($entity->getFieldDefinitions() as $definition) {
             $target = $definition->getSetting('target_type');
@@ -268,22 +366,66 @@ final class EntityForms
                 $this->entities->getStorage($target)->resetCache();
             }
         }
-        $fresh = $entity->isNew()
-            ? $storage->create(\is_string($bundle) && '' !== $bundle ? [$bundle => $entity->bundle()] : [])
-            : $storage->loadUnchanged($entity->id());
+        $fresh = $this->stored($entity);
         if (!$fresh instanceof ContentEntityInterface) {
-            return [];
+            return ['entity' => null, 'form' => []];
+        }
+        $langcode = $entity->language()->getId();
+        if (!$entity->isDefaultTranslation()) {
+            if (!$fresh->hasTranslation($langcode)) {
+                return null;
+            }
+            $fresh = $fresh->getTranslation($langcode);
         }
         $form = $this->entities->getFormObject($entity->getEntityTypeId(), $object->getOperation());
         $form->setEntity($fresh);
         $state = new FormState()->setFormObject($form)->set(self::RECORD, true);
+        // The translation the page edits, and what Content Translation knows of it, which its elements' access reads.
+        $state->set('langcode', $fresh->language()->getId());
+        $state->set('content_translation', $submitted->get('content_translation'));
         // Its base form's alterations too (`hook_form_node_form_alter`).
         $id = $this->builder->getFormId($form, $state);
         $built = $this->builder->retrieveForm($id, $state);
         $this->builder->prepareForm($id, $built, $state);
         $built = $this->builder->doBuildForm($id, $built, $state);
 
-        return $this->fields($built);
+        return ['entity' => $fresh, 'form' => $built];
+    }
+
+    /** The entity as its edit route loads it: its latest revision where the route asks for it (a moderated type's). */
+    private function stored(ContentEntityInterface $entity): ?EntityInterface
+    {
+        $type = $entity->getEntityTypeId();
+        $id = (string) $entity->id();
+        $storage = $this->entities->getStorage($type);
+        // @mago-expect analysis:mixed-assignment a request attribute, checked right below
+        $route = $this->requests->getMainRequest()?->attributes->get(RouteObjectInterface::ROUTE_OBJECT);
+        $parameter = $route instanceof Route ? $route->getOption('parameters')[$type] ?? null : null;
+        if (!\is_array($parameter) || !($parameter['load_latest_revision'] ?? false)) {
+            return $storage->loadUnchanged($id);
+        }
+        $storage->resetCache([$id]);
+
+        return $this->repository->getActive($type, $id);
+    }
+
+    /**
+     * The fields of the form as the page that saves opened it, which its grant signs: a record that is not stored
+     * yet has no other, and a bare entity of its type would lack what the page prepared (a menu link's menu).
+     *
+     * @param Sharing $sharing
+     *
+     * @return array<string, SchemaField>
+     */
+    private function signed(array $sharing): array
+    {
+        $grant = $sharing['request']->request->get('_collaborate_grant');
+
+        return $this->access->verify(
+            \is_string($grant) ? $grant : '',
+            $sharing['user'],
+            \Drupal::time()->getCurrentTime(),
+        )['fields'];
     }
 
     /**
@@ -351,6 +493,8 @@ final class EntityForms
         return match (true) {
             \is_bool($as) => (bool) $value,
             \is_array($as) => \is_array($value) ? array_values($value) : [],
+            // No choice and no number are null, as an empty text never is.
+            null === $value => null,
             \is_string($as) => \is_scalar($value) ? (string) $value : '',
             \is_int($as) => is_numeric($value) ? (int) $value : $value,
             default => '' === $value ? null : $value,
@@ -372,8 +516,11 @@ final class EntityForms
             return null;
         }
         $entity = $object->getEntity();
+        if (!$entity instanceof ContentEntityInterface) {
+            return null;
+        }
         $new = $entity->isNew();
-        $class = $entity->getEntityTypeId() . ':' . $entity->bundle();
+        $class = self::draftClass($entity);
         $permission = $new ? DraftAccessCheckerInterface::CREATE : DraftAccessCheckerInterface::UPDATE;
         if (!$this->checker->canEdit($user, $permission, $class)) {
             return null;
@@ -396,19 +543,105 @@ final class EntityForms
     }
 
     /**
-     * @param Sharing $sharing
+     * @param Sharing             $sharing
+     * @param array<string, true> $except  the controls each page keeps to itself
      *
      * @return Scope
      */
-    private function scope(array $form, array $sharing): array
+    private function scope(array $form, array $sharing, array $except): array
     {
-        /** @var Scope */
-        return $this->drafts->scope(
+        $scope = $this->drafts->scope(
             $sharing['record'],
             $sharing['permission'],
             $sharing['request'],
-            $this->fields($form),
+            array_diff_key($this->fields($form), $except),
         );
+
+        return $scope['new'] ? ['fields' => $this->started($scope)] + $scope : $scope;
+    }
+
+    /**
+     * A new entity's fields, each from what its draft started with: nothing else holds the entity, and a page opened
+     * later, or by another editor, has defaults of its own (a date relative to now, the author), which differ from
+     * the draft's without anyone having changed them.
+     *
+     * @param Scope $scope
+     *
+     * @return array<string, SchemaField>
+     */
+    private function started(array $scope): array
+    {
+        $fields = $scope['fields'];
+        try {
+            // Its fields alone: no event is past the last revision a 32-bit column holds.
+            $draft = $this->journal->replay($scope['id'], $fields, 2_147_483_647)['fields'];
+        } catch (DraftConflictException) {
+            // No page joined it yet: it starts with this one's.
+            return $fields;
+        }
+        foreach ($draft as $name => $state) {
+            $own = $fields[$name] ?? null;
+            if (
+                null === $own
+                || [$own['type'], $own['schema'] ?? null] !== [$state['type'], $state['schema'] ?? null]
+            ) {
+                continue;
+            }
+            $fields[$name]['initial'] = $state['saved'];
+        }
+
+        return $fields;
+    }
+
+    /** @return array<string, true> the controls a new entity's form started at the present second */
+    private static function names(FormStateInterface $state): array
+    {
+        /** @var array<string, true> */
+        return $state->get(self::PRESENT) ?? [];
+    }
+
+    /**
+     * The controls of the dates that start at the present second ("Authored on"): every page of a new entity opens
+     * with its own, which the others' would contradict.
+     *
+     * @return array<string, true>
+     */
+    private static function present(array $element): array
+    {
+        $names = [];
+        foreach (self::elements($element) as $child) {
+            foreach (self::startsNow($child) ? self::elements($child) : [] as $part) {
+                $names[\is_string($part['#name'] ?? null) ? $part['#name'] : ''] = true;
+            }
+            $names += self::present($child);
+        }
+
+        return $names;
+    }
+
+    /** @return array<array-key, array<array-key, mixed>> */
+    private static function elements(array $element): array
+    {
+        /** @var array<array-key, array<array-key, mixed>> */
+        return array_filter(
+            $element,
+            static fn(mixed $child, string|int $key): bool => \is_array($child) && Element::child((string) $key),
+            \ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    private static function startsNow(array $element): bool
+    {
+        if (!\in_array($element['#type'] ?? null, self::DATES, true)) {
+            return false;
+        }
+        $date = ($element['#default_value'] ?? null) instanceof DrupalDateTime ? $element['#default_value'] : null;
+        if (null === $date || $date->hasErrors()) {
+            return false;
+        }
+        $clock = \Drupal::time();
+
+        return $date->getTimestamp() >= $clock->getRequestTime() && $date->getTimestamp() <= $clock->getCurrentTime();
     }
 
     /**
@@ -451,6 +684,10 @@ final class EntityForms
                 $fields += $this->fields($child, $shared, $fresh, null !== $editor && !$shared);
                 continue;
             }
+            if (\in_array($type, self::DATES, true)) {
+                $fields += $this->date($child, $type, $fresh);
+                continue;
+            }
             // The value and its format go together: a peer's format switch would put this page's own value under it.
             if ($hidden && ('value' === $key || 'format' === $key)) {
                 continue;
@@ -469,6 +706,72 @@ final class EntityForms
         }
 
         return $fields;
+    }
+
+    /**
+     * A date's controls by value, each starting from what it shows of the stored date: they name no default of
+     * their own, and a form shown again holds what was submitted. A time shown in the time zone of an editor who
+     * chose another than the site's is theirs alone: its text is another moment for the others.
+     *
+     * @return array<string, SchemaField>
+     */
+    private function date(array $element, string $type, bool $fresh): array
+    {
+        $parts = self::elements($element);
+        // The "datetime-local" control holds both.
+        $timed =
+            isset($parts['time'])
+            || isset($parts['hour'])
+            || 'datetime-local' === ($element['#date_date_element'] ?? null);
+        if ($timed && !self::siteZone($element['#date_timezone'] ?? null)) {
+            return [];
+        }
+        $shown = $fresh ? $element : self::shown($element, $type);
+        $fields = $this->fields($element, fresh: true);
+        foreach ($parts as $part => $control) {
+            $name = \is_string($control['#name'] ?? null) ? $control['#name'] : '';
+            if (!isset($fields[$name])) {
+                continue;
+            }
+            $fields[$name]['initial'] = \is_scalar($shown[$part]['#value'] ?? null)
+                ? (string) $shown[$part]['#value']
+                : '';
+            $fields[$name]['schema'] ??= self::DATE_SCHEMA;
+        }
+
+        return $fields;
+    }
+
+    /**
+     * A date's element as Form API builds it from its default.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function shown(array $element, string $type): array
+    {
+        $state = new FormState();
+        // Form API moves the date to the element's time zone, and rounds it: on a copy.
+        $element['#default_value'] = ($element['#default_value'] ?? null) instanceof DrupalDateTime
+            ? clone $element['#default_value']
+            : null;
+        $complete = [];
+        if ('datelist' === $type) {
+            $element['#value'] = Datelist::valueCallback($element, false, $state);
+
+            return Datelist::processDatelist($element, $state, $complete);
+        }
+        $element['#value'] = Datetime::valueCallback($element, false, $state);
+
+        return Datetime::processDatetime($element, $state, $complete);
+    }
+
+    /** Whether a date's time zone is every editor's: the site's, or one the element sets. */
+    private static function siteZone(mixed $zone): bool
+    {
+        // @mago-expect analysis:mixed-assignment a configuration's value, checked right below
+        $site = \Drupal::config('system.date')->get('timezone.default');
+
+        return !\is_string($site) || '' === $site || $zone === $site || date_default_timezone_get() !== $zone;
     }
 
     /**
@@ -625,23 +928,79 @@ final class EntityForms
             // A radio is its group's: the radios element names the value.
             return (
                 'radios' === $type
-                    ? [$name => ['type' => 'value', 'initial' => self::value($value), 'formName' => $name]]
+                    ? [$name => [
+                        'type' => 'value',
+                        'initial' => \is_scalar($value) && !\in_array((string) $value, ['', self::NONE], true)
+                            ? (string) $value
+                            : null,
+                        'formName' => $name,
+                        'schema' => self::CHOICE_SCHEMA,
+                    ]]
                     : []
             );
         }
-        $multiple = 'select' === $type && true === ($control['#multiple'] ?? false);
-        $key = $multiple ? $name . '[]' : $name;
+        if ('select' === $type) {
+            return self::select($control, $name, $value);
+        }
 
-        return [$key => [
+        if ('number' === $type) {
+            return [$name => [
+                'type' => 'value',
+                'initial' => self::number($value),
+                'formName' => $name,
+                'schema' => self::NUMBER_SCHEMA,
+            ]];
+        }
+
+        return [$name => [
             'type' => 'value',
             'initial' => match (true) {
-                $multiple => array_values((array) $value),
                 'entity_autocomplete' === $type => self::autocompleteText($value),
                 // A weight is a number: the form submits its text.
                 'weight' === $type => is_numeric($value) ? (int) $value : 0,
                 default => self::value($value),
             },
+            'formName' => $name,
+        ]];
+    }
+
+    /**
+     * A number's text, none for an emptied one: a decimal without the zeros a database ends it with (1.50), or does
+     * not.
+     */
+    private static function number(mixed $value): ?string
+    {
+        if (!is_numeric($value)) {
+            return null;
+        }
+        $text = trim((string) $value);
+
+        return 1 === preg_match('/^-?\d+\.\d+$/D', $text) ? rtrim(rtrim($text, '0'), '.') : $text;
+    }
+
+    /**
+     * A select's choice as its control tells it, whatever the form's default is made of: option keys, as text; the
+     * first option when a single one has none, as browsers show it.
+     *
+     * @return array<string, SchemaField>
+     */
+    private static function select(array $control, string $name, mixed $value): array
+    {
+        $chosen = array_map(
+            strval(...),
+            array_values(array_filter(\is_array($value) ? $value : [$value], \is_scalar(...))),
+        );
+        $multiple = true === ($control['#multiple'] ?? false);
+        $options = \is_array($control['#options'] ?? null) ? OptGroup::flattenOptions($control['#options']) : [];
+        $key = $multiple ? $name . '[]' : $name;
+
+        return [$key => [
+            'type' => 'value',
+            'initial' => $multiple
+                ? array_values(array_diff($chosen, [self::NONE]))
+                : $chosen[0] ?? (string) array_key_first($options),
             'formName' => $key,
+            'schema' => self::CHOICE_SCHEMA,
         ]];
     }
 
@@ -726,7 +1085,11 @@ final class EntityForms
         if (!$entity->getEntityType()->hasLinkTemplate('edit-form')) {
             return '';
         }
-        $url = Url::fromRoute('entity.' . $type . '.edit_form', [$type => self::PLACEHOLDER])->toString();
+        $url = Url::fromRoute(
+            'entity.' . $type . '.edit_form',
+            [$type => self::PLACEHOLDER],
+            $entity->isNew() || $entity->isDefaultTranslation() ? [] : ['language' => $entity->language()],
+        )->toString();
 
         return str_replace((string) self::PLACEHOLDER, '__record__', \is_string($url) ? $url : $url->getGeneratedUrl());
     }

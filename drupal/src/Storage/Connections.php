@@ -16,6 +16,7 @@ use Drupal\Core\Database\Database;
 use Janalis\Collaborate\Doctrine\PortableSchema;
 use Janalis\Collaborate\Entity\Draft;
 use Janalis\Collaborate\Notification\Entity\Notification;
+use Pdo\Mysql;
 
 /**
  * The bundle's storage on Drupal's default database (MariaDB or MySQL, PostgreSQL, SQLite): a DBAL connection for
@@ -30,6 +31,7 @@ final class Connections
 
     public static function dbal(): Connection
     {
+        /** @var array<string, mixed> $info */
         $info = Database::getConnectionInfo()['default'] ?? [];
         $driver = self::driver();
         if (!\in_array($driver, self::DRIVERS, true)) {
@@ -77,7 +79,33 @@ final class Connections
         /** @var array{driver: 'pdo_mysql'|'pdo_pgsql'|'pdo_sqlite', path?: string, host?: string, port?: int, unix_socket?: string, dbname?: string, user?: string, password?: string, charset?: string} $parameters */
         $parameters = array_filter($parameters, static fn(string|int|null $value): bool => null !== $value);
 
+        $options = self::options($info['pdo'] ?? null, $driver);
+        if ([] !== $options) {
+            $parameters['driverOptions'] = $options;
+        }
+
         return DriverManager::getConnection($parameters, $configuration);
+    }
+
+    /**
+     * What settings.php asks of PDO (a managed database's TLS), as Drupal's own connection is given it, without what
+     * Drupal adds there once connected: how its statements fetch and count, which the journal's do not expect.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function options(mixed $options, string $driver): array
+    {
+        $own = [\PDO::ATTR_ERRMODE, \PDO::ATTR_EMULATE_PREPARES, \PDO::ATTR_STRINGIFY_FETCHES];
+        if ('mysql' === $driver) {
+            $own = [
+                ...$own,
+                Mysql::ATTR_USE_BUFFERED_QUERY,
+                Mysql::ATTR_FOUND_ROWS,
+                Mysql::ATTR_MULTI_STATEMENTS,
+            ];
+        }
+
+        return \is_array($options) ? array_diff_key($options, array_flip($own)) : [];
     }
 
     /** The type of Drupal's default database: `mysql` for MariaDB and MySQL, `pgsql`, `sqlite`. */
@@ -94,7 +122,7 @@ final class Connections
     {
         $prefix = Database::getConnectionInfo()['default']['prefix'] ?? '';
 
-        return \is_string($prefix) && 'sqlite' !== self::driver() ? $prefix : '';
+        return 'sqlite' !== self::driver() ? $prefix : '';
     }
 
     /**

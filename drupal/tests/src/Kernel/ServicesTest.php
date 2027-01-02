@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\collaborate\Kernel;
 
 use Drupal\collaborate\Bridge\EntityForms;
+use Drupal\collaborate\Hook\CollaborateHooks;
 use Drupal\collaborate\Security\DrupalCurrentUser;
 use Drupal\collaborate\Storage\Connections;
 use Drupal\collaborate\Storage\Schema;
@@ -20,6 +21,7 @@ use Janalis\Collaborate\Hub\Transport\Mercure\MercureTransport;
 use Janalis\Collaborate\Security\CurrentUserInterface;
 use Janalis\Collaborate\Twig\CollaborateExtension;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\DependencyInjection\Container;
 
 /** The bundle's services in Drupal's container, on the module's adapters and Drupal's database. */
@@ -92,5 +94,28 @@ final class ServicesTest extends KernelTestBase
             (int) $this->container->get('database')->query('SELECT COUNT(*) FROM {collaborate_draft}')->fetchField(),
             $prefixed,
         );
+    }
+
+    /** Each page's grant is cached with its fields' values: one nobody asks for again is deleted by cron. */
+    public function testCronDeletesTheGrantsThatExpired(): void
+    {
+        $cache = $this->container->get('collaborate.grant_cache');
+        self::assertInstanceOf(CacheItemPoolInterface::class, $cache);
+        $cache->save($cache->getItem('collaborate_grant.kept')->set(['fields' => []])->expiresAfter(3600));
+        $cache->save($cache->getItem('collaborate_grant.gone')->set(['fields' => []])->expiresAfter(1));
+        $count = static fn(): int => (int) \Drupal::database()
+            ->select('collaborate_grant_cache')
+            ->countQuery()
+            ->execute()
+            ?->fetchField();
+        self::assertSame(2, $count());
+        sleep(2);
+
+        $hooks = $this->container->get(CollaborateHooks::class);
+        self::assertInstanceOf(CollaborateHooks::class, $hooks);
+        $hooks->cron();
+
+        self::assertSame(1, $count());
+        self::assertTrue($cache->getItem('collaborate_grant.kept')->isHit());
     }
 }

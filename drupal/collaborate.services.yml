@@ -85,6 +85,9 @@ services:
       - '@Janalis\Collaborate\Draft\DraftJournal'
       - '@Janalis\Collaborate\Security\CurrentUserInterface'
       - '%collaborate.role%'
+  Drupal\collaborate\Bridge\LoadedRecord:
+    arguments: ['@private_key']
+
   Drupal\collaborate\Bridge\EntityForms:
     arguments:
       - '@Janalis\Collaborate\Draft\FormDraft'
@@ -96,7 +99,10 @@ services:
       - '@request_stack'
       - '@csrf_token'
       - '@entity_type.manager'
+      - '@entity.repository'
       - '@form_builder'
+      - '@Janalis\Collaborate\Draft\DraftJournal'
+      - '@Drupal\collaborate\Bridge\LoadedRecord'
       - '%collaborate.drafts%'
       - '%collaborate.role%'
       - '%collaborate.editor_version%'

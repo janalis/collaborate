@@ -44,6 +44,46 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On PostgreSQL, a page that joins or polls a draft while a peer writes reads it
   at one moment: the reply could hold edits newer than the revision it named, and
   the page applied them twice.
+- Drupal: opening a shared form no longer blanks its dates, which the next Save
+  stored. Each date and time starts from the stored one; a draft kept from
+  before takes the stored ones when it is opened. A time stays out of the draft
+  for an editor whose time zone is not the site's, and so does a date that
+  starts at the present second ("Authored on") on a new entity's form.
+- Drupal: each translation of an entity has a draft of its own. They shared the
+  original's, so opening one showed the other's text, and saving stored it in
+  the wrong language. The original keeps the draft it had.
+- Drupal: the pending revision of moderated content is saved from a shared form.
+  The save compared the draft with the published revision, and was refused.
+- Drupal: posting a comment no longer answers a 500 to those who may collaborate.
+  Comment forms are not shared, and a form submitted without a draft is not
+  compared with one.
+- Drupal: a menu link is added to the menu its form was opened for. Its save
+  compared the draft with a bare new link, of the Tools menu, and was refused.
+- Drupal: "Save and go to list" (terms) and "Save and configure" (blocks)
+  complete the draft as Save does, instead of leaving its changes unsaved.
+- Drupal: the module's connection takes the PDO options of settings.php, as
+  Drupal's own does: a database that requires TLS refused it.
+- Drupal: cron deletes the expired grants of shared forms, which each page load
+  added to the cache table for good.
+- Drupal: an editor invited to a new entity's draft can save it, and a new entity
+  whose address has a query (`?destination=`) keeps its draft. The form posted to
+  an address naming the draft twice, or inside another parameter, and was refused.
+- Drupal: a new entity whose form has a default relative to now (a date "+7 days"),
+  and a translation being added by who may administer nodes, can be saved. Each
+  Save opens the form again, seconds later: its dates then read as changed
+  outside the draft, for good. A new entity's page takes the draft's defaults,
+  so an invited editor's own (the author) are no conflict either; the "Authored
+  on" of a translation being added stays out of its draft.
+- Drupal: a term's parents, the choice of any select or radios, an emptied
+  number and a decimal (2.5 and 2.50) no longer differ from the saved record
+  once saved. The save
+  recorded them in another form than the next page read, which then told of a
+  conflict and refused to save until it was reviewed.
+- Drupal: an editor still on the page after a colleague saved can save too,
+  when all the colleague changed is in the draft. Drupal refused it as
+  "modified by another user"; it still does when anything else changed. A term,
+  a block or a media item is refused then too: its form, which posts no date,
+  saved over a colleague's change out of the draft.
 
 ### Removed
 

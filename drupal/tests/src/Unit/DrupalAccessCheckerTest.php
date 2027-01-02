@@ -6,6 +6,7 @@ namespace Drupal\Tests\collaborate\Unit;
 
 use Drupal\collaborate\Security\DrupalAccessChecker;
 use Drupal\collaborate\Security\DrupalUser;
+use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -83,6 +84,24 @@ final class DrupalAccessCheckerTest extends UnitTestCase
             'node:article',
             '7',
         ));
+    }
+
+    /** A translation's draft is `<entity type>:<bundle>:<langcode>`: its own access decides, the entity's until it is added. */
+    public function testATranslationsDraftNeedsTheAccountsAccessToTheTranslation(): void
+    {
+        $user = new DrupalUser($this->account);
+        $update = DraftAccessCheckerInterface::UPDATE;
+        foreach ([[true, false], [false, true]] as [$original, $translated]) {
+            $entity = $this->createStub(ContentEntityInterface::class);
+            $entity->method('bundle')->willReturn('article');
+            $entity->method('access')->willReturn($original);
+            $entity->method('hasTranslation')->willReturnCallback(static fn(string $code): bool => 'fr' === $code);
+            $entity->method('getTranslation')->willReturn($this->article($translated));
+            $checker = $this->checker($entity);
+            self::assertSame($translated, $checker->canEditRecord($user, $update, 'node:article:fr', '7'));
+            self::assertSame($original, $checker->canEditRecord($user, $update, 'node:article:de', '7'));
+            self::assertFalse($checker->canEditRecord($user, $update, 'node:page:fr', '7'));
+        }
     }
 
     public function testANewRecordHasNoIdentityYet(): void

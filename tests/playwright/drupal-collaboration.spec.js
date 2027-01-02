@@ -1,4 +1,4 @@
-import { article, drush, expect, test } from './lib/drupal.js';
+import { article, drush, event, expect, savedStart, test } from './lib/drupal.js';
 
 // The Drupal module on Claro: entity forms shared as drafts, the others in Navigation's top bar, listings
 // refreshed by a save elsewhere, and the bell.
@@ -63,6 +63,59 @@ test.describe('an article edited by two editors', () => {
       .toBeNull();
     await expect(carol.page.locator('body')).toContainText(after);
   });
+
+  test('saves the page an editor still has open after the other one saved', async ({ editor }) => {
+    const id = article('Opened by both');
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+    await bob.title.fill('Titled by Bob');
+    await expect(alice.title).toHaveValue('Titled by Bob');
+    await bob.save(id);
+    await expect(alice.bar).toContainText('All changes saved by bob.');
+
+    await alice.body.click();
+    await alice.page.keyboard.press('End');
+    await alice.page.keyboard.type(' and Alice');
+    await expect(alice.bar).toContainText('Unsaved changes');
+    await alice.save(id);
+    await expect(alice.page.locator('body')).toContainText('Titled by Bob');
+    await expect(alice.page.locator('body')).toContainText('Hello world and Alice');
+
+    // Nothing is left to review on the page opened next.
+    await bob.edit(id);
+    await expect(bob.title).toHaveValue('Titled by Bob');
+    await expect(bob.body).toContainText('Hello world and Alice');
+  });
+});
+
+test.describe('an event edited by two editors', () => {
+  test('keeps its stored date and time, and shares a change of its date', async ({ editor }) => {
+    const id = event('Launch', '2027-05-14T12:30:00');
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    const [date, time] = ['date', 'time'].map((part) => `input[name="field_starts[0][value][${part}]"]`);
+    for (const person of [alice, bob]) {
+      await person.edit(id);
+      // The draft is joined, and has written its values into the page.
+      await expect(person.page.locator(date)).toHaveValue('2027-05-14');
+      await expect(person.page.locator(time)).toHaveValue(/^\d\d:30:00$|^\d\d:30$/);
+    }
+    await alice.title.fill('Launch party');
+    await expect(bob.title).toHaveValue('Launch party');
+    await bob.save(id);
+    expect(savedStart(id)).toBe('2027-05-14T12:30:00');
+
+    // Alice stays on the page she had open.
+    await expect(alice.bar).toContainText('All changes saved by bob.');
+    await bob.edit(id);
+    await expect(bob.page.locator(date)).toHaveValue('2027-05-14');
+    await bob.page.locator(date).fill('2027-06-01');
+    await expect(alice.page.locator(date)).toHaveValue('2027-06-01');
+    await alice.save(id);
+    expect(savedStart(id)).toBe('2027-06-01T12:30:00');
+  });
 });
 
 test.describe('a new article', () => {
@@ -90,6 +143,25 @@ test.describe('a new article', () => {
         )
       )
     ).toBe(1);
+  });
+
+  test('is saved by the editor invited to its draft', async ({ editor }) => {
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    // Opened from a listing, which the save goes back to.
+    await alice.page.goto('/node/add/article?destination=/admin/content');
+    await expect(alice.form).toHaveAttribute('data-collaborate-state', 'saved');
+    await bob.page.goto(JSON.parse((await alice.form.getAttribute('data-collaborate')) ?? '{}').invitation);
+    await expect(bob.form).toHaveAttribute('data-collaborate-state', 'saved');
+    const title = `Saved by the invited editor ${Date.now()}`;
+    await alice.title.fill(title);
+    await expect(bob.title).toHaveValue(title);
+    await Promise.all([
+      bob.page.waitForURL('**/admin/content'),
+      bob.page.locator('[data-collaborate-bar] [data-collaborate-save]').click(),
+    ]);
+    await expect(bob.page.locator('main')).toContainText(title);
+    await expect(alice.bar).toContainText('created');
   });
 });
 

@@ -89,7 +89,7 @@ final class ItemKeys
             $key = match (true) {
                 null === $item || $item->isEmpty() => '',
                 $state->isRebuilding() => 'n' . bin2hex(random_bytes(8)),
-                default => $this->savedKey($items, $delta, [] !== ($context['form']['#parents'] ?? [])),
+                default => $this->savedKey($items, $delta, [] === ($context['form']['#parents'] ?? []) ? $state : null),
             };
         }
         $element[self::KEY] = ['#type' => 'hidden', '#default_value' => $key];
@@ -478,13 +478,15 @@ final class ItemKeys
      * The key the draft's last save recorded for a saved item's place, else one of its delta. A nested field's
      * items (a paragraph's) take their delta's: the draft records the host entity's own fields.
      */
-    private function savedKey(FieldItemListInterface $items, int $delta, bool $nested): string
+    private function savedKey(FieldItemListInterface $items, int $delta, ?FormStateInterface $state): string
     {
-        $entity = $items->getEntity();
-        if ($nested || $entity->isNew()) {
+        // The form's entity, in the language it edits: a field its translations share names the original.
+        $form = $state?->getFormObject();
+        $entity = $form instanceof ContentEntityFormInterface ? $form->getEntity() : null;
+        if (null === $entity || $entity->isNew()) {
             return 'p' . $delta;
         }
-        $id = $this->access->draftId($entity->getEntityTypeId() . ':' . $entity->bundle(), (string) $entity->id());
+        $id = $this->access->draftId(EntityForms::draftClass($entity), (string) $entity->id());
         $this->saved[$id] ??= $this->journal->listKeys($id);
         $keys = $this->saved[$id][$items->getName()] ?? [];
         $count = 0;

@@ -14,6 +14,8 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Janalis\Collaborate\Draft\DraftJournal;
+use Psr\Cache\CacheItemPoolInterface;
+use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /** What the module does on Drupal's hooks: entity forms, entity saves, the pages, and cron. */
@@ -25,6 +27,8 @@ final readonly class CollaborateHooks
         private EntityChanges $changes,
         private Pages $pages,
         private DraftJournal $journal,
+        #[Autowire(service: 'collaborate.grant_cache')]
+        private CacheItemPoolInterface $grants,
         #[Autowire(param: 'collaborate.hub.transport')]
         private string $transport = 'mercure',
     ) {}
@@ -99,10 +103,13 @@ final readonly class CollaborateHooks
         return CollaborateRequirements::runtime('websocket' !== $this->transport);
     }
 
-    /** Drafts saved or abandoned long enough ago go, as `collaborate:purge` does. */
+    /** Drafts saved or abandoned long enough ago go, as `collaborate:purge` does, and the grants that expired. */
     #[Hook('cron')]
     public function cron(): void
     {
         $this->journal->purge(new \DateTimeImmutable());
+        if ($this->grants instanceof PruneableInterface) {
+            $this->grants->prune();
+        }
     }
 }

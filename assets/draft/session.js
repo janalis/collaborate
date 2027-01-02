@@ -1568,7 +1568,6 @@ export class DraftSession {
       this.recordCreated(state.recordId);
       throw new Error('Collaborate record created.');
     }
-    if (this.stopped) return;
     this.settled();
     if (current) this.renderConflicts(state.conflicts || {});
   }

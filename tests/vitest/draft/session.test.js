@@ -2805,6 +2805,98 @@ test('a choice a host renders again keeps the value picked and not sent, its lab
   expect(session.sent()).toBe(true);
 });
 
+describe('a select whose grant names its options', () => {
+  const html = (...values) =>
+    `<select name="Record[type]">${values.map((value) => `<option>${value}</option>`).join('')}</select>`;
+  const fields = (...options) => ({ 'Record[type]': { type: 'value', initial: 'a', options } });
+  const pick = (select, value) => {
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+  };
+  const appended = (fetcher) =>
+    fetcher.mock.calls.filter(([url]) => url === '/append').map(([, options]) => JSON.parse(options.body).value);
+
+  /** A page whose pick is not sent yet when its grant is renewed without it. */
+  const renewed = async () => {
+    const page = fixture(html('a', 'b', 'c'), fields('a', 'b', 'c'));
+    const { session, form, fetcher, configuration } = page;
+    await session.ready;
+    const free = busyAppends(fetcher);
+    pick(form.querySelector('select'), 'b');
+    await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+    free();
+    fetcher.mockClear();
+    const grant = `${btoa(JSON.stringify({ fields: fields('a', 'c') }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    return page;
+  };
+
+  test('sends no pick a renewed grant offers no more', async () => {
+    const { session, form, fetcher } = await renewed();
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.sent()).toBe(true);
+    expect(session.stopped).toBeFalsy();
+    pick(form.querySelector('select'), 'c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['c']);
+  });
+
+  test('hands no such pick to the control a host renders again', async () => {
+    const { session, form, fetcher } = await renewed();
+    form.querySelector('select').outerHTML = html('a', 'c');
+    await new Promise((resolve) => setTimeout(resolve));
+    await session.flush();
+    expect(Array.from(form.querySelector('select').options, (option) => option.value)).toEqual(['a', 'c']);
+    expect(form.querySelector('select').value).toBe('a');
+    expect(appended(fetcher)).toEqual([]);
+  });
+
+  test('keeps to the page an option its script added, in place of the pick before it', async () => {
+    const { session, form, state, fetcher } = fixture(html('a', 'b', 'added'), fields('a', 'b'));
+    await session.ready;
+    const select = form.querySelector('select');
+    pick(select, 'b');
+    pick(select, 'added');
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(select.value).toBe('added');
+    expect(session.stopped).toBeFalsy();
+    // What a colleague picks later replaces it, as any value.
+    state.events.push({
+      id: 'peer-1',
+      field: 'Record[type]',
+      kind: 'value',
+      version: 0,
+      revision: ++state.revision,
+      value: 'b',
+    });
+    await session.pull();
+    expect(select.value).toBe('b');
+  });
+
+  test('keeps that option when the pick before it was under way', async () => {
+    const { session, form, fetcher } = fixture(html('a', 'b', 'added', 'other'), fields('a', 'b'));
+    await session.ready;
+    const answer = fetcher.getMockImplementation();
+    const held = Promise.withResolvers();
+    fetcher.mockImplementation(async (url, options) => {
+      if (url === '/append') await held.promise;
+      return answer(url, options);
+    });
+    const select = form.querySelector('select');
+    pick(select, 'b');
+    const sending = session.flush();
+    await vi.waitFor(() => expect(appended(fetcher)).toEqual(['b']));
+    pick(select, 'added');
+    pick(select, 'other');
+    held.resolve();
+    await sending;
+    expect(select.value).toBe('other');
+    expect(appended(fetcher)).toEqual(['b']);
+  });
+});
+
 test('a control a host puts back after another took its place is followed again', async () => {
   const { session, form, state } = fixture();
   await session.ready;
@@ -4513,6 +4605,40 @@ describe('a control holding what its field does not', () => {
       await session.flush();
       expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toHaveLength(1);
       expect(form.dataset.collaborateState).not.toBe('unavailable');
+    });
+
+    test('takes over nothing unsent when its host renders it again', async () => {
+      const { session, form, state, fetcher } = fixture(input, choice);
+      await session.ready;
+      const free = busyAppends(fetcher);
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Typed';
+      name.dispatchEvent(new Event('change'));
+      await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+      free();
+      name.outerHTML = '<input name="Record[name]" value="Other" data-other>';
+      await new Promise((resolve) => setTimeout(resolve));
+      await session.flush();
+      expect(form.elements.namedItem('Record[name]').value).toBe('Other');
+      expect(state.events).toEqual([]);
+      expect(session.left.has('a:Record[name]')).toBe(true);
+    });
+
+    test('hands over no text when its host renders it again', async () => {
+      const text = { 'a:Record[name]': { type: 'text', initial: 'Own', formName: 'Record[name]' } };
+      const { session, form, state, fetcher } = fixture(input, text);
+      await session.ready;
+      const free = busyAppends(fetcher);
+      const name = form.elements.namedItem('Record[name]');
+      name.value = 'Own, typed';
+      name.dispatchEvent(new Event('input'));
+      await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+      free();
+      name.outerHTML = '<input name="Record[name]" value="Other" data-other>';
+      await new Promise((resolve) => setTimeout(resolve));
+      await session.flush();
+      expect(form.elements.namedItem('Record[name]').value).toBe('Other');
+      expect(state.events).toEqual([]);
     });
 
     test('takes no saved value a conflict keeps', async () => {

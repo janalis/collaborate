@@ -48,6 +48,7 @@ function escapedText(label, id) {
  * @property {() => object | null} next
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
+ * @property {() => void} withhold
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
@@ -129,24 +130,35 @@ export function initializeText(session, control, name, state) {
 
 /**
  * A value field's model: one version, at most one unsent value, which replaces whatever a peer sent.
- * `show(event, pending)` renders a received value; `drops(event)` names a received value that cancels the unsent one.
+ * `show(event, pending)` renders a received value; `drops(event)` names a received value that cancels the unsent one;
+ * `offered(value)` tells one the grant lets the field hold.
  *
  * @param {DraftSession} session
  * @param {(event: DraftEvent, pending: PendingValue | null | undefined) => void} show
  * @param {(event: DraftEvent) => boolean} [drops]
+ * @param {(value: any) => boolean} [offered]
  * @returns {ValueAdapter}
  */
-export function valueAdapter(session, show, drops = () => false) {
+export function valueAdapter(session, show, drops = () => false, offered = () => true) {
   let version = 0;
+  /** @type {string | undefined} */
+  let withheld;
   /** @type {PendingValue | null | undefined} */
   let pending;
   return {
-    next: () => (pending ? { ...pending, version } : null),
+    // A grant renewed since may offer it no more: the server would refuse it, and stop the draft.
+    next: () => (pending && offered(pending.value) ? { ...pending, version } : null),
     receive(event) {
       if (event.version < version) return;
       version = event.version + 1;
       if (pending?.id === event.id || drops(event)) pending = null;
-      show(event, pending);
+      // Sent before its user chose what stays on their page.
+      if (event.id !== withheld) show(event, pending);
+    },
+    /** Sends no more what was not sent yet: its user chose since what the grant does not name. */
+    withhold() {
+      withheld = pending?.id ?? withheld;
+      pending = null;
     },
     /**
      * @param {unknown} value
@@ -240,11 +252,16 @@ export function initializeValue(session, control, name, state) {
   };
   // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code
   // that derives one field from others listens for `collaborate:applied` instead.
-  const adapter = valueAdapter(session, (event, pending) => {
-    if (pending || !offered(event.value)) return;
-    render(event.value, event.labels);
-    controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
-  });
+  const adapter = valueAdapter(
+    session,
+    (event, pending) => {
+      if (pending || !offered(event.value)) return;
+      render(event.value, event.labels);
+      controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
+    },
+    undefined,
+    offered
+  );
   // What a draft started with may be another's to choose: the control stays as the server built it.
   if (offered(state.initial)) render(state.initial);
   else observed = JSON.stringify(read());
@@ -254,8 +271,7 @@ export function initializeValue(session, control, name, state) {
   );
   session.adapters.get(name)?.destroy?.();
   session.register(name, adapter);
-  // Not one its user is no longer offered, the grant renewed since: the server would refuse it.
-  if (unsent && offered(unsent.value)) {
+  if (unsent) {
     const { id, value, labels: names } = unsent;
     render(value, names);
     // Under its own id: the batch may be under way.
@@ -275,6 +291,7 @@ export function initializeValue(session, control, name, state) {
     if (identity === observed) return;
     observed = identity;
     if (offered(value)) adapter.send(value, labels());
+    else adapter.withhold();
   };
   for (const element of controls) {
     element.addEventListener('input', changed);

@@ -116,6 +116,37 @@ test('reads rich text without its markup, from the editor rather than its stale 
   expect(draftValue(current, 'Record[body]')).toBe('<p>Live</p>');
 });
 
+test('reads from the draft a field whose control shows something else', () => {
+  const html =
+    '<select name="Record[type]"><option value="a">Allusion</option></select>' +
+    '<input type="radio" name="Record[kind]" value="a" checked><input name="Record[note]" value="Own">' +
+    '<input name="Record[name]" value="Shown">';
+  const value = { type: 'value', value: 'b' };
+  const current = session(
+    html,
+    {
+      'Record[type]': value,
+      'Record[kind]': value,
+      'Record[note]': { type: 'text', value: 'Draft’s' },
+      'Record[name]': { type: 'text', value: 'Older' },
+    },
+    new Map([['Record[type]', [{ value: 'b', labels: { b: 'Bee' } }]]])
+  );
+  current.left = new Map([['Record[note]', '']]);
+  current.adapters = new Map([
+    ['Record[type]', { skipped: () => true, withheld: () => false }],
+    ['Record[kind]', { skipped: () => false, withheld: () => true }],
+    ['Record[name]', {}],
+  ]);
+  const shown = (name) => describeValue(current, name, draftValue(current, name));
+  expect(shown('Record[type]')).toBe('Bee');
+  expect(draftValue(current, 'Record[kind]')).toBe('b');
+  expect(shown('Record[note]')).toBe('Draft’s');
+  expect(shown('Record[name]')).toBe('Shown');
+  current.history = new Map();
+  expect(shown('Record[type]')).toBe('#b');
+});
+
 test('describes collection structure in words and anything else as JSON', () => {
   const current = session('<input name="Record[note]">', {
     'Record[items][@a]': { type: 'member', value: { alive: true, order: 1 } },

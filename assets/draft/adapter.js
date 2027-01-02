@@ -17,6 +17,7 @@
  * @property {number} [version]
  * @property {() => boolean} [hasPending]
  * @property {() => boolean} [withheld] whether it holds a value its grant does not let the field have
+ * @property {() => boolean} [skipped] whether the draft's value is not shown, its user not offered it
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy]
  */

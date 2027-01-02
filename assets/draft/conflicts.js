@@ -104,7 +104,8 @@ export function fieldLabel(session, name) {
 }
 
 /**
- * What the draft holds for a field now, read from its control.
+ * What the draft holds for a field now, read from its control; from the draft's own state where the page shows
+ * something else: a field it keeps to itself, a choice its user is not offered, or one of theirs the draft is not given.
  *
  * @param {DraftSession} session
  * @param {string} name
@@ -112,6 +113,8 @@ export function fieldLabel(session, name) {
 export function draftValue(session, name) {
   const type = session.state?.fields?.[name]?.type;
   if (type === 'member' || type === 'collection') return session.state.fields[name].value;
+  const adapter = session.adapters?.get(name);
+  if (session.left?.has(name) || adapter?.skipped?.() || adapter?.withheld?.()) return session.state.fields[name].value;
   const found = control(session, name);
   if (!found) return '';
   if (found instanceof RadioNodeList) return found.value;

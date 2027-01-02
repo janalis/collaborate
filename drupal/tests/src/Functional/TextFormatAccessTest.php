@@ -518,6 +518,56 @@ final class TextFormatAccessTest extends SharedFormTestBase
         }
     }
 
+    /** A page whose text is in another format than its draft's holds none of what a colleague saves of it. */
+    public function testAColleaguesTextIsNotSavedOverByAPageThatChoseAnotherFormat(): void
+    {
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'body' => ['value' => '<p>Before</p>', 'format' => 'basic'],
+            'changed' => time() - 1000,
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::EDITOR));
+        $ours = $this->openedPage();
+        $this->saveShared(['body[0][value]' => '<p>Theirs</p>']);
+        $this->saveOpened($ours, ['body[0][format]' => 'full', 'body[0][value]' => '<p>Ours</p>']);
+        $this->assertSession()->pageTextContains('modified by another user');
+        self::assertSame('<p>Theirs</p>', $this->stored($node)->get('body')->getValue()[0]['value'] ?? null);
+    }
+
+    /** Nor does a page a list is withheld from, or one whose select has too many options for its grant. */
+    public function testAColleaguesChangeOfAFieldThePageKeepsIsNotSavedOver(): void
+    {
+        $this->articleField('field_texts', 'text_long', 'text_textarea', ['cardinality' => -1]);
+        $this->articleField('field_choice', 'list_string', 'options_select', [
+            'settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B', 'c' => 'C']],
+        ]);
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $large = str_repeat('x', 300_000);
+        $changes = [
+            'a list' => [[], 'field_texts', [['value' => 'Theirs', 'format' => 'full']]],
+            'a large select' => [[$large => true], 'field_choice', 'b'],
+            'a choice not offered' => [['c' => false], 'field_choice', 'c'],
+        ];
+        foreach ($changes as $what => [$options, $field, $theirs]) {
+            \Drupal::state()->set('collaborate_test_access.options', $options);
+            $node = $this->drupalCreateNode([
+                'type' => 'article',
+                'title' => 'Before',
+                'field_texts' => [['value' => 'Withheld', 'format' => 'full']],
+                'field_choice' => 'a',
+                'changed' => time() - 1000,
+            ]);
+            $this->open($node);
+            $ours = $this->openedPage();
+            $this->stored($node)->set($field, $theirs)->save();
+            $saved = $this->stored($node)->get($field)->getString();
+            $this->saveOpened($ours, ['title[0][value]' => 'Ours']);
+            self::assertSame('Before', $this->stored($node)->label(), $what);
+            self::assertSame($saved, $this->stored($node)->get($field)->getString(), $what);
+        }
+    }
+
     private function sharesParts(NodeInterface $node): bool
     {
         $this->open($node);

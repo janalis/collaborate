@@ -187,6 +187,9 @@ as without a draft.
 - A list whose form disables or hides, in some item, a control that the draft
   would share in another is not shared either. One that the field's settings
   hide in every item (a link's text) closes nothing.
+- A list whose items hold a list (paragraphs in a paragraph) is shared only when
+  that one's form hides nothing at all, its settings included: an image's
+  alternative text, which Drupal hides until there is an image, closes it.
 - A list is not shared while it holds an item in a format, or of a type, its
   field no longer takes, or when it takes a paragraph type that may contain
   itself.
@@ -239,6 +242,10 @@ compares it with the stored entity's. When they differ, Drupal's refusal
 stands, and the colleague's change is kept. So it is for a term, a block or a
 media item, whose form Drupal would save over the change. Reload the page: its
 draft still has the unsaved changes.
+
+What an editor's page could not show counts as out of the draft too: a list not
+shared with them, a text whose format they switched, an option they are not
+offered.
 
 ## Text formats
 

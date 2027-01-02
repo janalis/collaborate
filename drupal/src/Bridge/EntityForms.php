@@ -256,8 +256,12 @@ final class EntityForms
         $state->set(self::SHARED, $this->shared);
         $state->set('collaborate_scope', $scope);
         $form[LoadedRecord::CONTROL] =
-            ['#value' => $this->loaded->posted($sharing['entity'], $form, $this->fields($form), $state)]
-            + (array) ($form[LoadedRecord::CONTROL] ?? []);
+            ['#value' => $this->loaded->posted(
+                $sharing['entity'],
+                $form,
+                Choices::bounded($this->fields($form)),
+                $state,
+            )] + (array) ($form[LoadedRecord::CONTROL] ?? []);
         $configuration = $this->drafts->configuration(
             $scope,
             $sharing['user'],
@@ -341,7 +345,10 @@ final class EntityForms
             fn(): array => $this->savedValues($record, $submitted, $object->getEntity(), $signed),
         );
         if (null !== ($stored['entity'] ?? null)) {
-            $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $record);
+            // What the page's draft could not show it is no part of what it followed: a select its grant has no room for,
+            // a text whose format it changed.
+            $followed = TextFormats::followed(Choices::bounded($record), $submitted);
+            $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $followed);
         }
     }
 

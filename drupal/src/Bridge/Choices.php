@@ -43,15 +43,9 @@ final class Choices
      */
     public static function radios(array $control, string $name, mixed $value): array
     {
-        return [$name => [
-            'type' => 'value',
-            'initial' => \is_scalar($value) && !\in_array((string) $value, ['', self::NONE], true)
-                ? (string) $value
-                : null,
-            'formName' => $name,
-            'schema' => self::CHOICE_SCHEMA,
-            'options' => self::of($control),
-        ]];
+        $chosen = \is_scalar($value) && !\in_array((string) $value, ['', self::NONE], true) ? (string) $value : null;
+
+        return self::field($name, $chosen, self::of($control));
     }
 
     /**
@@ -68,15 +62,35 @@ final class Choices
         );
         $multiple = true === ($control['#multiple'] ?? false);
         $options = self::of($control);
-        $key = $multiple ? $name . '[]' : $name;
 
-        return [$key => [
-            'type' => 'value',
-            'initial' => $multiple ? array_values(array_diff($chosen, [self::NONE])) : $chosen[0] ?? $options[0] ?? '',
-            'formName' => $key,
-            'schema' => self::CHOICE_SCHEMA,
-            'options' => $options,
-        ]];
+        return self::field(
+            $multiple ? $name . '[]' : $name,
+            $multiple ? array_values(array_diff($chosen, [self::NONE])) : $chosen[0] ?? $options[0] ?? '',
+            $options,
+        );
+    }
+
+    /**
+     * None for a control that holds a value it does not offer: its user's page would show another.
+     *
+     * @param string|list<string>|null $chosen
+     * @param list<string>             $options
+     *
+     * @return array<string, SchemaField>
+     */
+    private static function field(string $name, string|array|null $chosen, array $options): array
+    {
+        return (
+            [] === array_diff(\is_array($chosen) ? $chosen : [$chosen ?? $options[0] ?? ''], $options)
+                ? [$name => [
+                    'type' => 'value',
+                    'initial' => $chosen,
+                    'formName' => $name,
+                    'schema' => self::CHOICE_SCHEMA,
+                    'options' => $options,
+                ]]
+                : []
+        );
     }
 
     /**

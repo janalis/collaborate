@@ -51,6 +51,25 @@ final class Access
     }
 
     /**
+     * Changes the options of "field_choice", as the state says: an option's key, and whether it is offered.
+     *
+     * @param array<array-key, mixed> $options
+     */
+    #[Hook('options_list_alter')]
+    public function options(array &$options): void
+    {
+        /** @var array<string, bool> $offered */
+        $offered = \Drupal::state()->get('collaborate_test_access.options', []);
+        foreach ($offered as $key => $is) {
+            if ($is) {
+                $options[$key] = 'Option';
+                continue;
+            }
+            unset($options[$key]);
+        }
+    }
+
+    /**
      * Withholds a control of the paragraphs whose text says so ("Marked"), or of the new "other" ones, from who may not use the
      * "full" format, as the state says: `{widget: its field, property: '#access' or '#disabled', new: bool}`.
      *

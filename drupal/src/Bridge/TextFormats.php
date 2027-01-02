@@ -43,6 +43,27 @@ final class TextFormats
         return $editor instanceof EditorInterface ? $editor->getEditor() : null;
     }
 
+    /**
+     * The record's fields but the texts its page submits in another format than the record's.
+     *
+     * @param array<string, SchemaField> $fields    the record's
+     * @param array<string, SchemaField> $submitted the submitted form's
+     *
+     * @return array<string, SchemaField>
+     */
+    public static function followed(array $fields, array $submitted): array
+    {
+        return array_filter(
+            $fields,
+            // A formatted text's key is its format's, then its control's name.
+            static fn(array $field, string $key): bool => (
+                $key === ($field['formName'] ?? $key)
+                || isset($submitted[$key])
+            ),
+            \ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
     /** The name a formatted text's controls are below. */
     public static function text(array $element): string
     {

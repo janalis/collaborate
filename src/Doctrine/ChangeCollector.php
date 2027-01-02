@@ -19,8 +19,8 @@ use Symfony\Component\HttpFoundation\RequestStack;
  */
 final class ChangeCollector
 {
-    /** @var array<string, list<string>>|null Classes holding an association to each class: the mapping, built once per worker. */
-    private ?array $inbound = null;
+    /** @var \WeakMap<EntityManagerInterface, array<string, list<string>>> Classes holding an association to each class: each manager's mapping, built once per worker. */
+    private \WeakMap $inbound;
 
     private bool $enabled;
 
@@ -54,6 +54,7 @@ final class ChangeCollector
         private readonly ?TranslationMapperInterface $translations = null,
         bool $drafts = false,
     ) {
+        $this->inbound = new \WeakMap();
         // Saved views need the changed classes, open drafts the changed records: collect for either.
         $this->enabled = true === ($options['enabled'] ?? false) || $drafts;
         $this->pathPattern = $options['path_pattern'] ?? self::DEFAULTS['path_pattern'];
@@ -200,6 +201,19 @@ final class ChangeCollector
         ]);
     }
 
+    /** @return array<string, list<string>> the classes of a manager holding an association to each class */
+    private static function inbound(EntityManagerInterface $em): array
+    {
+        $inbound = [];
+        foreach ($em->getMetadataFactory()->getAllMetadata() as $metadata) {
+            foreach ($metadata->getAssociationMappings() as $association) {
+                $inbound[$association->targetEntity][] = $metadata->getName();
+            }
+        }
+
+        return $inbound;
+    }
+
     /**
      * The classes of the views a change can alter: the changed classes, their hierarchy, and the
      * classes up to `association_depth` associations away in either direction.
@@ -218,15 +232,8 @@ final class ChangeCollector
                 $classes[$related] = $related;
             }
         }
-        if (null === $this->inbound) {
-            $this->inbound = [];
-            foreach ($em->getMetadataFactory()->getAllMetadata() as $metadata) {
-                foreach ($metadata->getAssociationMappings() as $association) {
-                    $this->inbound[$association->targetEntity][] = $metadata->getName();
-                }
-            }
-        }
-        $inbound = $this->inbound;
+        $this->inbound[$em] ??= self::inbound($em);
+        $inbound = $this->inbound[$em];
         // Two hops by default: a join entity sits between a record and the records it lists.
         for ($hop = 0; $hop < $this->associationDepth; ++$hop) {
             // foreach walks a copy: the classes this hop adds are walked by the next one.

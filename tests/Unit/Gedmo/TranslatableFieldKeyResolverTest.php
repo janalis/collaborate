@@ -7,6 +7,8 @@ namespace Janalis\Collaborate\Tests\Unit\Gedmo;
 use Janalis\Collaborate\Draft\FieldKeyResolver;
 use Janalis\Collaborate\Gedmo\TranslatableFieldKeyResolver;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Article;
+use Janalis\Collaborate\Tests\Fixtures\Draft\TranslatedPage;
+use Janalis\Collaborate\Tests\Fixtures\Draft\TranslatedSubpage;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -50,6 +52,23 @@ final class TranslatableFieldKeyResolverTest extends TestCase
         self::assertSame('article[parent]', $french->key(Article::class, 'parent', 'article[parent]', false));
         self::assertSame('article[extra]', $french->key(Article::class, 'extra', 'article[extra]', false));
         self::assertFalse($french->savedElsewhere(Article::class, 'parent', false));
+    }
+
+    public function testAPrivatePropertyOfAParentClassIsKeyedByItsLocale(): void
+    {
+        $child = new class extends TranslatedPage {};
+        $grandchild = new class extends TranslatedSubpage {};
+
+        foreach ([$child::class, $grandchild::class] as $class) {
+            self::assertSame('fr:page[title]', $this->resolver('fr')->key($class, 'title', 'page[title]', false));
+            self::assertTrue($this->resolver('fr')->savedElsewhere($class, 'title', false));
+            self::assertSame('page[slug]', $this->resolver('fr')->key($class, 'slug', 'page[slug]', false));
+        }
+        // The nearest declaration is the one the form edits.
+        $shared = new class extends TranslatedPage {
+            public string $title = '';
+        };
+        self::assertSame('page[title]', $this->resolver('fr')->key($shared::class, 'title', 'page[title]', false));
     }
 
     public function testOnlyAnotherLocalesValueIsSavedElsewhere(): void

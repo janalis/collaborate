@@ -5,6 +5,52 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Data loss.** A form collection edited by reference (`by_reference: true`,
+  Symfony's default) keeps the record's own Doctrine collection: a save replaced
+  it, and under `orphanRemoval` an unchanged save deleted every row of it, or
+  failed without a setter. As in Symfony, the record's adder and remover are then
+  not called, which that replacement did: set `by_reference: false` if your adder
+  sets the owning side, or the entries an editor adds are saved without it.
+- A validation error of a collection entry shows by the entry's field when the
+  record stores its entries in a plain array or through an adder and a remover: it
+  showed on the whole form.
+- A save no longer answers a 500 after it stored the record when the draft cannot
+  read the record back; the failure is logged. On a New page, saving again
+  created the record twice.
+- A draft reads the saved record as the form does: through a field's `getter` or a
+  custom data mapper, which failed the save, and with any scalar as the string its
+  control shows. A number or boolean in a custom field type was a conflict after
+  every save, and so was each entry of a Doctrine collection with a transformer.
+- A Gedmo translatable property declared private in a parent class has its own
+  draft per locale: its locales shared one, so a French page showed the English
+  draft's text, and a false conflict.
+- A plain-text removal that counts more characters than the text holds is refused
+  with a 400 however large the count: the largest integers answered a 500.
+- Lists refresh for the changes of every entity manager: a worker read the
+  associations of the first one to flush, and missed the others' lists.
+- Drafts are dated in UTC instead of the process's time zone, which Drupal sets to
+  each user's: a colleague in another zone could find a draft written a moment ago
+  idle, and compact it under the page still editing it. A draft's date is in the
+  old zone until its next write.
+- A draft's first page dates the record by when it read it, not by when it joined:
+  an outside write between the two was no conflict for the page that read it, and
+  a headless session's save could overwrite it.
+- The first edits of two drafts' source fields no longer deadlock on MariaDB and
+  MySQL.
+- On SQLite, a draft's write no longer fails with "database is locked" when the
+  application writes between the journal's first read and its write: it waits.
+- On PostgreSQL, a page that joins or polls a draft while a peer writes reads it
+  at one moment: the reply could hold edits newer than the revision it named, and
+  the page applied them twice.
+
+### Removed
+
+- The `$ownerMappers` argument of `CollaborateFormExtension`, which the EasyAdmin
+  bridge alone set: the form's own data mapper tells what it did. An application
+  whose service definition names the argument drops it.
+
 ## [0.7.4] - 2026-12-22
 
 ### Changed

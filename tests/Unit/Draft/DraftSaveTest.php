@@ -15,6 +15,7 @@ use Janalis\Collaborate\Draft\RecordIdentifierInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -59,6 +60,43 @@ final class DraftSaveTest extends TestCase
         )->completed(new \stdClass());
 
         self::assertTrue($request->attributes->all('_collaborate_save')['completed']);
+    }
+
+    public function testARecordThatCannotBeReadBackIsStillSavedAndBoundToItsDraft(): void
+    {
+        $identifier = $this->createStub(RecordIdentifierInterface::class);
+        $identifier->method('value')->willReturn(42);
+        $journal = $this->createMock(DraftJournal::class);
+        $journal->expects(self::once())->method('created')->with('draft-1', '42');
+        $request = new Request();
+        $request->attributes->set('_collaborate_save', [
+            'scope' => ['new' => true, 'id' => 'draft-1'],
+            'completed' => false,
+            'actor' => ['id' => 1, 'name' => 'Ada'],
+        ]);
+        $failure = new \RuntimeException('No such property.');
+        $request->attributes->set('_collaborate_snapshot', static fn(): array => throw $failure);
+        $requests = new RequestStack();
+        $requests->push($request);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger
+            ->expects(self::once())
+            ->method('error')
+            ->with('The saved record could not be read back for its shared draft.', [
+                'draft' => 'draft-1',
+                'exception' => $failure,
+            ]);
+
+        new DraftSave(
+            $journal,
+            $requests,
+            $identifier,
+            $logger,
+            $this->createStub(TranslatorInterface::class),
+        )->completed(new \stdClass());
+
+        self::assertTrue($request->attributes->all('_collaborate_save')['completed']);
+        self::assertFalse($request->attributes->has('_collaborate_values'));
     }
 
     public function testOnlyScalarAndStringableIdentifiersHaveAString(): void

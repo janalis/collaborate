@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace Janalis\Collaborate\Tests\Unit\Form;
 
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\ORMSetup;
+use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\Persistence\Mapping\ClassMetadata as PersistenceClassMetadata;
 use Doctrine\Persistence\ObjectManager;
@@ -35,6 +41,10 @@ use Janalis\Collaborate\Tests\Fixtures\Draft\PageContext;
 use Janalis\Collaborate\Tests\Fixtures\Draft\PositionedEntryType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\RichTextType;
 use Janalis\Collaborate\Tests\Fixtures\Draft\Tag;
+use Janalis\Collaborate\Tests\Fixtures\Form\Album;
+use Janalis\Collaborate\Tests\Fixtures\Form\AlbumType;
+use Janalis\Collaborate\Tests\Fixtures\Form\Track;
+use Janalis\Collaborate\Tests\Fixtures\Form\TrackType;
 use Janalis\Collaborate\Tests\Fixtures\TestUser;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -51,6 +61,7 @@ use Symfony\Component\AssetMapper\ImportMap\RemotePackageStorage;
 use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Form\CallbackTransformer;
+use Symfony\Component\Form\DataMapperInterface;
 use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
 use Symfony\Component\Form\Extension\Core\Type\CollectionType;
@@ -58,7 +69,9 @@ use Symfony\Component\Form\Extension\Core\Type\DateTimeType;
 use Symfony\Component\Form\Extension\Core\Type\FormType;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\PasswordType;
+use Symfony\Component\Form\Extension\Core\Type\SubmitType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
+use Symfony\Component\Form\Extension\Validator\ValidatorExtension;
 use Symfony\Component\Form\FormBuilder;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormEvents;
@@ -66,6 +79,7 @@ use Symfony\Component\Form\FormInterface;
 use Symfony\Component\Form\FormRenderer;
 use Symfony\Component\Form\Forms;
 use Symfony\Component\Form\FormView;
+use Symfony\Component\Form\PreloadedExtension;
 use Symfony\Component\Form\Test\TypeTestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -74,6 +88,8 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Security\Csrf\CsrfToken;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Validation;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
@@ -215,7 +231,6 @@ final class CollaborateFormExtensionTest extends TypeTestCase
                 $importMapped ? $importMap ?? $this->importMap : null,
                 'ROLE_EDITOR',
                 $options,
-                [CrudAutocompleteType::class],
             );
         };
         $this->extension = ($this->extensionFactory)(true);
@@ -254,7 +269,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
 
     protected function getTypes(): array
     {
-        return [new PositionedEntryType(), new RichTextType()];
+        return [new PositionedEntryType(), new RichTextType(), new TrackType(), new AlbumType()];
     }
 
     /** @return array{grant: string, url: string, csrf: string, invitation: string, editUrl: string, isNew: bool, messages: array<string, string>, config: array<string, int>} */
@@ -1281,6 +1296,685 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame('1.5', $values['Record[ratio]']);
     }
 
+    /** @param array<string, mixed> $options */
+    private function tracks(object $record, array $options = []): FormInterface
+    {
+        $this->page->entity = $record;
+
+        return $this->factory
+            ->createNamedBuilder('Album', FormType::class, $record, ['data_class' => $record::class])
+            ->add(
+                'tracks',
+                CollectionType::class,
+                $options
+                + [
+                    'entry_type' => TrackType::class,
+                    'allow_add' => true,
+                    'allow_delete' => true,
+                ],
+            )
+            ->getForm();
+    }
+
+    private function track(int $id, string $title): Track
+    {
+        $track = new Track(title: $title);
+        $track->id = $id;
+
+        return $track;
+    }
+
+    public function testACollectionEditedByReferenceStaysTheRecordsOwn(): void
+    {
+        $album = new Album();
+        $collection = $album->tracks;
+        $first = $this->track(1, 'First');
+        $second = $this->track(2, 'Second');
+        // Not a list: an earlier removal left a gap.
+        $collection->set(3, $first);
+        $collection->set(5, $second);
+
+        $form = $this->tracks($album);
+        self::assertSame(['i1', 'i2'], array_keys($form->get('tracks')->all()));
+        $form->submit(['tracks' => ['i1' => ['title' => 'First'], 'i2' => ['title' => 'Edited']]]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([3 => $first, 5 => $second], $collection->toArray());
+        self::assertSame('Edited', $second->title);
+
+        // Reordered: the record's collection stores no order.
+        $this->tracks($album)->submit([
+            'tracks' => ['i2' => ['title' => 'Edited'], 'i1' => ['title' => 'First']],
+        ]);
+        self::assertSame([3 => $first, 5 => $second], $collection->toArray());
+
+        $this->tracks($album)->submit([
+            'tracks' => ['n1' => ['title' => 'Added'], 'i2' => ['title' => 'Edited']],
+        ]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([5, 6], $collection->getKeys());
+        self::assertSame($second, $collection->get(5));
+        self::assertSame('Added', $collection->get(6)?->title);
+
+        $this->tracks($album)->submit(['tracks' => []]);
+        self::assertSame($collection, $album->tracks);
+        self::assertSame([], $collection->toArray());
+    }
+
+    public function testACollectionEditedByValueIsLeftToTheRecordsSetter(): void
+    {
+        $track = $this->track(1, 'First');
+        $former = new ArrayCollection([$track]);
+        $record = (object) ['tracks' => $former];
+
+        $this->tracks($record, ['by_reference' => false])->submit(['tracks' => ['n1' => ['title' => 'Added']]]);
+
+        // The setter takes the submitted entries; the form changed nothing of what the record held.
+        self::assertSame([$track], $former->toArray());
+        self::assertNotSame($former, $record->tracks);
+        // By the keys of the page's entries.
+        self::assertSame(
+            ['n1' => 'Added'],
+            $record->tracks->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
+    public function testACollectionGivenOtherDataForgetsTheFormer(): void
+    {
+        $former = new ArrayCollection([$this->track(1, 'Former')]);
+        $record = (object) ['tracks' => $former];
+        $empty = ['empty_data' => static fn(): Collection => new ArrayCollection()];
+        $form = $this->tracks($record, $empty);
+        $form->get('tracks')->setData(null);
+        $form->submit(['tracks' => ['n1' => ['title' => 'Added']]]);
+        self::assertSame(['Former'], $former->map(static fn(Track $track): string => $track->title)->toArray());
+        self::assertNotSame($former, $record->tracks);
+
+        // A list, then an array whose keys say something.
+        $record = (object) ['tracks' => [$this->track(1, 'Former')]];
+        $form = $this->tracks($record);
+        $form->get('tracks')->setData(['en' => new Track(title: 'Hello')]);
+        $form->submit(['tracks' => ['en' => ['title' => 'Hello']]]);
+        self::assertSame(['en'], array_keys($record->tracks));
+    }
+
+    public function testAnEntryAddedToAKeyedCollectionKeepsItsKey(): void
+    {
+        $collection = new ArrayCollection(['en' => $this->track(1, 'Hello'), 'n1' => $this->track(2, 'Other')]);
+        $record = (object) ['tracks' => $collection];
+
+        $this->tracks($record)->submit([
+            'tracks' => [
+                'i1' => ['title' => 'Hello'],
+                'i2' => ['title' => 'Other'],
+                'fr' => ['title' => 'Bonjour'],
+                // The record holds another entry under that key, which the page names by its record.
+                'n1' => ['title' => 'Added'],
+            ],
+        ]);
+
+        self::assertSame($collection, $record->tracks);
+        self::assertSame(
+            ['en' => 'Hello', 'n1' => 'Other', 'fr' => 'Bonjour', 0 => 'Added'],
+            $collection->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
+    public function testAnEntryACollectionHoldsTwiceIsRemovedWhole(): void
+    {
+        $twice = $this->track(1, 'Twice');
+        $other = $this->track(2, 'Other');
+        $collection = new ArrayCollection([$twice, $other, $twice]);
+        $record = (object) ['tracks' => $collection];
+        $rows = ['i1' => ['title' => 'Twice'], 'i2' => ['title' => 'Other']];
+
+        $this->tracks($record)->submit(['tracks' => $rows]);
+        self::assertSame([$twice, $other, $twice], $collection->toArray());
+
+        // The entry before the removed one is unchanged.
+        $kept = new ArrayCollection([$other, $twice, $twice]);
+        $this->tracks((object) ['tracks' => $kept])->submit(['tracks' => ['i2' => $rows['i2']]]);
+        self::assertSame([$other], $kept->toArray());
+
+        $this->tracks($record)->submit(['tracks' => ['i2' => $rows['i2']]]);
+        self::assertSame([1 => $other], $collection->toArray());
+
+        // Two entries of one identifier stay two: the form shows the last.
+        $first = $this->track(1, 'First');
+        $last = $this->track(1, 'Last');
+        $record->tracks = new ArrayCollection([$first, $last]);
+        $this->tracks($record)->submit(['tracks' => ['i1' => ['title' => 'Edited']]]);
+        self::assertSame([$first, $last], $record->tracks->toArray());
+        self::assertSame(['First', 'Edited'], [$first->title, $last->title]);
+
+        // An entry its form replaces is replaced wherever it is.
+        $replaced = new ArrayCollection([$last, $last]);
+        $record->tracks = $replaced;
+        $this->tracks($record, ['entry_options' => ['by_reference' => false]])->submit([
+            'tracks' => ['i1' => ['title' => 'Replaced']],
+        ]);
+        self::assertNotSame($last, $replaced->get(0));
+        self::assertSame($replaced->get(0), $replaced->get(1));
+        self::assertSame([0, 1], $replaced->getKeys());
+    }
+
+    public function testACollectionEditedByReferenceNeedsNoSetter(): void
+    {
+        $record = new class(new ArrayCollection([$this->track(1, 'First')])) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+        };
+        $collection = $record->getTracks();
+
+        $this->tracks($record)->submit([
+            'tracks' => ['i1' => ['title' => 'Edited'], 'n1' => ['title' => 'Added']],
+        ]);
+
+        self::assertSame($collection, $record->getTracks());
+        self::assertSame(
+            ['Edited', 'Added'],
+            $collection->map(static fn(Track $track): string => $track->title)->toArray(),
+        );
+    }
+
+    public function testACollectionEditedByValueGoesThroughTheAdderAndRemover(): void
+    {
+        $record = new class(new ArrayCollection([$this->track(1, 'First'), $this->track(2, 'Second')])) {
+            /** @var list<string> */
+            public array $calls = [];
+
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+
+            public function addTrack(Track $track): void
+            {
+                $this->calls[] = 'add ' . $track->title;
+                $this->tracks->add($track);
+            }
+
+            public function removeTrack(Track $track): void
+            {
+                $this->calls[] = 'remove ' . $track->title;
+                $this->tracks->removeElement($track);
+            }
+        };
+
+        $this->tracks($record, ['by_reference' => false])->submit([
+            'tracks' => ['i2' => ['title' => 'Second'], 'n1' => ['title' => 'Added']],
+        ]);
+
+        self::assertSame(['remove First', 'add Added'], $record->calls);
+    }
+
+    /** Rebuilds the form factory with Symfony's validation, whose extension comes after this one or before. */
+    private function validated(bool $last = true): void
+    {
+        $validation = new ValidatorExtension(
+            Validation::createValidatorBuilder()->enableAttributeMapping()->getValidator(),
+            false,
+        );
+        $builder = Forms::createFormFactoryBuilder()->addTypes($this->getTypes());
+        if ($last) {
+            // The factory asks the extensions of its own types and type extensions last.
+            $this->factory = $builder->addExtensions([
+                new PreloadedExtension([], [FormType::class => [$this->extension]]),
+                $validation,
+            ])->getFormFactory();
+
+            return;
+        }
+        $this->factory = $builder->addExtension($validation)->addTypeExtension($this->extension)->getFormFactory();
+    }
+
+    /** @return list<string> the fields of a submitted form that show an error, each as its path */
+    private static function refused(FormInterface $form, string $path = ''): array
+    {
+        $fields = array_map(static fn(): string => $path, iterator_to_array($form->getErrors(), false));
+        foreach ($form as $name => $child) {
+            $fields = [...$fields, ...self::refused($child, $path . '[' . $name . ']')];
+        }
+
+        return $fields;
+    }
+
+    /** @param list<Track> $tracks */
+    private static function album(array $tracks): Album
+    {
+        $album = new Album();
+        foreach ($tracks as $track) {
+            $album->tracks->add($track);
+        }
+
+        return $album;
+    }
+
+    /** @param list<Track> $tracks */
+    private static function listOfTracks(array $tracks): object
+    {
+        return new class($tracks) {
+            /** @param list<Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                public array $tracks,
+            ) {}
+        };
+    }
+
+    /** @param list<Track> $tracks */
+    private static function tracksWithAnAdder(array $tracks): object
+    {
+        return new class(new ArrayCollection($tracks)) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function getTracks(): Collection
+            {
+                return $this->tracks;
+            }
+
+            public function addTrack(Track $track): void
+            {
+                $this->tracks->add($track);
+            }
+
+            public function removeTrack(Track $track): void
+            {
+                $this->tracks->removeElement($track);
+            }
+        };
+    }
+
+    /** @return iterable<string, array{0: \Closure(list<Track>): object, 1?: bool, 2?: bool}> */
+    public static function collectionsOfValidatedEntries(): iterable
+    {
+        yield 'a collection edited by reference' => [self::album(...)];
+        yield 'a collection edited by reference, this extension first' => [self::album(...), true, false];
+        yield 'a collection its setter replaces' => [self::album(...), false];
+        yield 'a plain array' => [self::listOfTracks(...)];
+        yield 'a collection its adder and remover change' => [self::tracksWithAnAdder(...), false];
+        yield 'a collection with an adder and a remover, edited by reference' => [self::tracksWithAnAdder(...)];
+    }
+
+    /** @param \Closure(list<Track>): object $record */
+    #[DataProvider('collectionsOfValidatedEntries')]
+    public function testAViolationOfAnEntryIsShownByItsField(
+        \Closure $record,
+        bool $byReference = true,
+        bool $validatorLast = true,
+    ): void {
+        $this->validated($validatorLast);
+        $tracks = [$this->track(1, 'One'), $this->track(2, 'Two'), $this->track(3, 'Three')];
+        $form = $this->tracks($record($tracks), ['by_reference' => $byReference]);
+
+        // One is removed, Three comes before Two, and two are added.
+        $form->submit([
+            'tracks' => [
+                'i3' => ['title' => Track::REFUSED],
+                'i2' => ['title' => 'Two'],
+                'n1' => ['title' => 'Added'],
+                'n2' => ['title' => Track::REFUSED],
+            ],
+        ]);
+
+        self::assertSame(['[tracks][i3][title]', '[tracks][n2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfANestedEntryIsShownByItsField(): void
+    {
+        $this->validated();
+        $albums = [];
+        foreach ([1, 2] as $id) {
+            $album = new Album();
+            $album->id = $id;
+            $album->tracks->set(4, $this->track(10 * $id, 'Title'));
+            $album->tracks->set(7, $this->track((10 * $id) + 1, 'Title'));
+            $albums[] = $album;
+        }
+        $record = new class(new ArrayCollection($albums)) {
+            /** @param Collection<int, Album> $albums */
+            public function __construct(
+                #[Assert\Valid]
+                public Collection $albums,
+            ) {}
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Shelf', FormType::class, $record, [
+            'data_class' => $record::class,
+        ]);
+        // A group of the page, which has no data of its own.
+        $group = $builder->create('group', FormType::class, ['inherit_data' => true]);
+        $group->add('albums', CollectionType::class, ['entry_type' => AlbumType::class, 'allow_add' => true]);
+        $form = $builder->add($group)->getForm();
+
+        $form->submit([
+            'group' => [
+                'albums' => [
+                    'i1' => ['tracks' => ['i10' => ['title' => 'Title'], 'i11' => ['title' => 'Title']]],
+                    'i2' => ['tracks' => ['i21' => ['title' => Track::REFUSED], 'n1' => ['title' => Track::REFUSED]]],
+                ],
+            ],
+        ]);
+
+        self::assertSame(
+            [
+                '[group][albums][i2][tracks][i21][title]',
+                '[group][albums][i2][tracks][n1][title]',
+            ],
+            self::refused($form),
+        );
+    }
+
+    public function testAViolationOfAnEntryOfACollectionFormIsShownByItsField(): void
+    {
+        $this->validated();
+        $collection = new ArrayCollection([$this->track(1, 'One'), $this->track(2, 'Two')]);
+        $this->page->entity = $collection;
+        // The whole form is a collection, which no record holds.
+        $form = $this->factory->createNamedBuilder('tracks', CollectionType::class, $collection, [
+            'entry_type' => TrackType::class,
+            'constraints' => [new Assert\Valid()],
+        ])->getForm();
+        $form->submit(['i1' => ['title' => 'One'], 'i2' => ['title' => Track::REFUSED]]);
+
+        self::assertSame(['[i2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfAnEntryReadThroughAGetterIsShownByItsField(): void
+    {
+        $this->validated();
+        $record = new class(new ArrayCollection([$this->track(1, 'One'), $this->track(2, 'Two')])) {
+            /** @param Collection<int, Track> $tracks */
+            public function __construct(
+                #[Assert\Valid]
+                private readonly Collection $tracks,
+            ) {}
+
+            /** @return Collection<int, Track> */
+            public function read(): Collection
+            {
+                return $this->tracks;
+            }
+        };
+        $form = $this->tracks($record, [
+            'getter' => static fn(object $album): Collection => $record->read(),
+            'setter' => static function (): void {},
+        ]);
+        $form->submit(['tracks' => ['i1' => ['title' => 'One'], 'i2' => ['title' => Track::REFUSED]]]);
+
+        self::assertSame(['[tracks][i2][title]'], self::refused($form));
+    }
+
+    public function testAViolationOfAnEntryOfAnArrayIsShownByItsField(): void
+    {
+        $this->validated();
+        $refused = [new Assert\All([new Assert\NotIdenticalTo(Track::REFUSED)])];
+        $record = (object) ['meta' => ['tags' => ['one', 'two'], 'words' => new \ArrayObject(['one', 'two'])]];
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $options = ['entry_type' => TextType::class, 'allow_add' => true];
+        $builder->add(
+            $builder
+                ->create('meta', FormType::class, ['constraints' => [
+                    new Assert\Collection(['tags' => $refused, 'words' => $refused]),
+                ]])
+                ->add('tags', CollectionType::class, $options)
+                // Neither an array nor a Doctrine collection: its entries keep the record's keys.
+                ->add('words', CollectionType::class, $options),
+        );
+        $form = $builder->getForm();
+
+        $form->submit([
+            'meta' => [
+                'tags' => ['p1' => Track::REFUSED, 'p0' => 'one'],
+                'words' => ['one', Track::REFUSED],
+            ],
+        ]);
+
+        self::assertSame(['[meta][tags][p1]', '[meta][words][1]'], self::refused($form));
+    }
+
+    public function testAViolationOfAValueIsShownByItsField(): void
+    {
+        $this->validated();
+        $record = new class {
+            /** @var list<string> */
+            #[Assert\All([new Assert\NotIdenticalTo(Track::REFUSED)])]
+            public array $tags = ['one', 'two'];
+        };
+        $this->page->entity = $record;
+        $form = $this->factory
+            ->createNamedBuilder('Record', FormType::class, $record)
+            ->add('tags', CollectionType::class, ['entry_type' => TextType::class, 'allow_add' => true])
+            ->getForm();
+
+        $form->submit(['tags' => ['p1' => Track::REFUSED, 'p0' => 'one', 'n1' => Track::REFUSED]]);
+
+        self::assertSame(['[tags][p1]', '[tags][n1]'], self::refused($form));
+    }
+
+    public function testACollectionKeepsTheErrorMappingOfItsHost(): void
+    {
+        $this->validated();
+        $album = new Album();
+        $album->tracks->add($this->track(1, 'One'));
+        $builder = $this->factory->createNamedBuilder('Album', FormType::class, $album, [
+            'data_class' => Album::class,
+            'error_mapping' => ['id' => 'tracks'],
+        ])->add('tracks', CollectionType::class, [
+            'entry_type' => TrackType::class,
+            'allow_add' => true,
+            'error_mapping' => ['.' => 'i1.title'],
+        ]);
+        $this->page->entity = $album;
+        self::assertSame(['id' => 'tracks'], $builder->getForm()->getConfig()->getOption('error_mapping'));
+        $mapping = static function (FormInterface $form): array {
+            /** @var mixed $mapping */
+            $mapping = $form->get('tracks')->getConfig()->getOption('error_mapping');
+            self::assertInstanceOf(\ArrayObject::class, $mapping);
+
+            return $mapping->getArrayCopy();
+        };
+
+        $form = $builder->getForm();
+        $form->submit(['tracks' => ['i1' => ['title' => 'One'], 'n1' => ['title' => 'Two']]]);
+        self::assertSame(['[0]' => 'i1', '[1]' => 'n1', '.' => 'i1.title'], $mapping($form));
+
+        // Another form of the same builder, whose record holds one entry.
+        $album->tracks->remove(1);
+        $form = $builder->getForm();
+        $form->submit(['tracks' => ['i1' => ['title' => 'One']]]);
+        self::assertSame(['[0]' => 'i1', '.' => 'i1.title'], $mapping($form));
+    }
+
+    public function testTheErrorsOfAFormThatSharesNoDraftAreLeftToSymfony(): void
+    {
+        $this->validated();
+        $album = new Album();
+        $album->tracks->add($this->track(1, 'One'));
+        $form = $this->tracks($album);
+        $this->page->entity = new Album();
+        $form->submit(['tracks' => ['i1' => ['title' => 'One']]]);
+        /** @var mixed $mapping */
+        $mapping = $form->get('tracks')->getConfig()->getOption('error_mapping');
+        self::assertInstanceOf(\ArrayObject::class, $mapping);
+        self::assertCount(0, $mapping);
+
+        $this->extension = ($this->extensionFactory)(false);
+        $this->validated();
+        $form = $this->tracks($album);
+        self::assertSame([], $form->get('tracks')->getConfig()->getOption('error_mapping'));
+        $form->submit(['tracks' => [['title' => Track::REFUSED]]]);
+        self::assertSame(['[tracks][0][title]'], self::refused($form));
+    }
+
+    public function testANewRecordsPlainArrayOfEntriesIsStoredAsAList(): void
+    {
+        $record = new class {
+            /** @var array<array-key, Track>|null */
+            public ?array $tracks = [];
+        };
+
+        $this->tracks($record)->submit(['tracks' => ['n1' => ['title' => 'One'], 'n2' => ['title' => 'Two']]]);
+        self::assertSame([0, 1], array_keys($record->tracks ?? []));
+        self::assertSame('Two', $record->tracks[1]->title ?? null);
+    }
+
+    public function testASavedSnapshotReadsTheEntriesOfACollectionEditedByReference(): void
+    {
+        $record = new class {
+            /** @param Collection<int, string> $tracks */
+            public function __construct(
+                public Collection $tracks = new ArrayCollection(['one', 'two', 'three']),
+            ) {}
+        };
+        $collection = $record->tracks;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->tracks($record, ['entry_type' => TextType::class]);
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['tracks' => ['n1' => 'new', 'p2' => 'three', 'p0' => 'edited']]);
+        });
+
+        self::assertSame($collection, $record->tracks);
+        self::assertSame([0 => 'edited', 2 => 'three', 3 => 'new'], $collection->toArray());
+        self::assertSame(['n1', 'p2', 'p0'], $values['Album[tracks][__collection__]']);
+        self::assertSame('edited', $values['Album[tracks][p0]']);
+        self::assertSame('three', $values['Album[tracks][p2]']);
+        self::assertSame('new', $values['Album[tracks][n1]']);
+    }
+
+    public function testACollectionItsFormTransformsIsLeftToItsTransformer(): void
+    {
+        $record = new class {
+            /** @param Collection<int, string> $tracks */
+            public function __construct(
+                public Collection $tracks = new ArrayCollection(['one']),
+            ) {}
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Album', FormType::class, $record, [
+            'data_class' => $record::class,
+        ])->add('tracks', CollectionType::class, ['entry_type' => TextType::class, 'allow_add' => true]);
+        $builder->get('tracks')->addModelTransformer(
+            new CallbackTransformer(
+                static fn(?Collection $tracks): array => $tracks?->toArray() ?? [],
+                static fn(array $tracks): Collection => new ArrayCollection(array_values($tracks)),
+            ),
+        );
+
+        $builder->getForm()->submit(['tracks' => ['p0' => 'one', 'n1' => 'two']]);
+
+        self::assertSame(['one', 'two'], $record->tracks->toArray());
+    }
+
+    /** @return iterable<string, array{list<string>|Collection<int, string>, bool}> */
+    public static function transformedCollections(): iterable
+    {
+        yield 'a plain list' => [['one'], true];
+        yield 'a collection edited by reference' => [new ArrayCollection(['one']), true];
+        yield 'a collection edited by value' => [new ArrayCollection(['one']), false];
+    }
+
+    /** @param list<string>|Collection<int, string> $tags */
+    #[DataProvider('transformedCollections')]
+    public function testASavedSnapshotReadsACollectionAsItsTransformersShowIt(
+        array|Collection $tags,
+        bool $byReference,
+    ): void {
+        $record = new class($tags) {
+            /** @param list<string>|Collection<int, string> $tags */
+            public function __construct(
+                public array|Collection $tags,
+            ) {}
+        };
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'tags',
+            CollectionType::class,
+            ['entry_type' => TextType::class, 'allow_add' => true, 'by_reference' => $byReference],
+        );
+        // The record stores the tags bare; the page shows them marked.
+        $mark = static fn(string $tag): string => '#' . $tag;
+        $strip = static fn(string $tag): string => substr($tag, 1);
+        $builder->get('tags')->addModelTransformer(
+            \is_array($record->tags)
+                ? new CallbackTransformer(
+                    static fn(?array $tags): array => array_map($mark, $tags ?? []),
+                    static fn(array $tags): array => array_map($strip, $tags),
+                )
+                : new CallbackTransformer(
+                    static fn(?Collection $tags): array => array_map($mark, $tags?->toArray() ?? []),
+                    static fn(array $tags): Collection => new ArrayCollection(array_map($strip, array_values($tags))),
+                ),
+        );
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['tags' => ['p0' => '#one', 'n1' => '#two']]);
+        });
+
+        self::assertSame(['one', 'two'], \is_array($record->tags) ? $record->tags : $record->tags->toArray());
+        self::assertSame('#one', $values['Record[tags][p0]']);
+        self::assertSame('#two', $values['Record[tags][n1]']);
+    }
+
+    public function testDoctrineKeepsTheRowsOfACollectionEditedByReference(): void
+    {
+        $configuration = ORMSetup::createAttributeMetadataConfig([\dirname(__DIR__, 2) . '/Fixtures/Form'], true);
+        $configuration->enableNativeLazyObjects(true);
+        $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $em = new EntityManager($connection, $configuration);
+        new SchemaTool($em)->createSchema($em->getMetadataFactory()->getAllMetadata());
+        $album = new Album();
+        foreach (['First', 'Second'] as $title) {
+            $album->tracks->add(new Track($album, $title));
+        }
+        $em->persist($album);
+        $em->flush();
+        $titles = static fn(): array => $connection->fetchAllKeyValue(
+            'SELECT id, title FROM form_fixture_track ORDER BY id',
+        );
+        $save = function (array $tracks) use ($em): void {
+            $em->clear();
+            $album = $em->find(Album::class, 1);
+            \assert($album instanceof Album);
+            $this->tracks($album, ['entry_options' => [
+                'empty_data' => static fn(FormInterface $entry): Track => new Track(
+                    $album,
+                    (string) $entry->get('title')->getData(),
+                ),
+            ]])->submit(['tracks' => $tracks]);
+            $em->flush();
+        };
+
+        // Nothing changed: no row goes.
+        $save(['i1' => ['title' => 'First'], 'i2' => ['title' => 'Second']]);
+        self::assertSame([1 => 'First', 2 => 'Second'], $titles());
+
+        $save(['i2' => ['title' => 'Edited'], 'n1' => ['title' => 'Added']]);
+        self::assertSame([2 => 'Edited', 3 => 'Added'], $titles());
+    }
+
     public function testAReopenedPlainListTakesTheKeysItsLastSaveRecorded(): void
     {
         $account = new Account(['ROLE_B', 'ROLE_C']);
@@ -1640,6 +2334,8 @@ final class CollaborateFormExtensionTest extends TypeTestCase
                 FormEvents::PRE_SET_DATA => [512],
                 FormEvents::PRE_SUBMIT => [2048, -1024],
                 FormEvents::SUBMIT => [-1024],
+                // Before Symfony validates the form (0).
+                FormEvents::POST_SUBMIT => [1],
             ],
             $priorities,
         );
@@ -1799,7 +2495,7 @@ final class CollaborateFormExtensionTest extends TypeTestCase
         self::assertSame('PERSISTED', $values['en:Article[title]']);
     }
 
-    public function testOnlyTextControlsAreTextAndKeepTheirValuesType(): void
+    public function testASavedSnapshotReadsAScalarAsTheStringItsControlShows(): void
     {
         $record = new class {
             /** @var list<string> */
@@ -1824,14 +2520,215 @@ final class CollaborateFormExtensionTest extends TypeTestCase
             $fields['Record[roles][]'],
         );
         self::assertSame('text', $fields['Record[flag]']['type']);
-        // The saved record is read from its properties: only a text control shows a number as a string, and
-        // keeps any other value as it is.
+        // The saved record is read from its properties, and a control without transformers shows any scalar as a
+        // string: another type would be a conflict with the page that opens the record.
         $this->page->page = PageContext::EDIT;
         $values = $this->snapshot($form, static function () use ($form): void {
             $form->submit(['roles' => ['ROLE_USER'], 'count' => '4', 'flag' => '1']);
         });
-        self::assertSame(4, $values['Record[count]']);
-        self::assertTrue($values['Record[flag]']);
+        self::assertSame('4', $values['Record[count]']);
+        self::assertSame('1', $values['Record[flag]']);
+        self::assertSame(['ROLE_USER'], $values['Record[roles][]']);
+        $reopened = $this->factory->createNamedBuilder('Record', FormType::class, $record, [
+            'data_class' => $record::class,
+        ])->add('count', FormType::class, ['compound' => false])->getForm();
+        self::assertSame(
+            $values['Record[count]'],
+            $this->scope($reopened->createView())['fields']['Record[count]']['initial'],
+        );
+    }
+
+    public function testASavedSnapshotReadsAFieldThroughItsGetter(): void
+    {
+        // The setter stores what it is given in capitals, under a name of its own.
+        $record = new Track(title: 'old');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->factory
+            ->createNamedBuilder('Record', FormType::class, $record, [
+                'data_class' => $record::class,
+            ])
+            ->add('note', TextType::class, [
+                'getter' => static fn(Track $track): string => $track->title,
+                'setter' => static function (Track $track, ?string $value): void {
+                    $track->title = strtoupper((string) $value);
+                },
+            ])
+            ->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['note' => 'new']);
+        });
+
+        self::assertSame('NEW', $values['Record[note]']);
+    }
+
+    public function testASavedSnapshotGivesAGetterTheFormOfItsField(): void
+    {
+        $track = $this->track(1, 'Title');
+        $this->page->entity = $track;
+        $this->page->page = PageContext::EDIT;
+        $form = $this->factory
+            ->createNamedBuilder('Track', FormType::class, $track, ['data_class' => Track::class])
+            ->add('title', TextType::class, [
+                'getter' => static fn(Track $track, FormInterface $title): string => (
+                    $title->getRoot()->getName() . ': ' . $track->title
+                ),
+                'setter' => static function (Track $track, ?string $value): void {
+                    $track->title = substr((string) $value, \strlen('Track: '));
+                },
+            ])
+            ->getForm();
+        $title = $form->get('title');
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['title' => 'Track: Edited']);
+        });
+
+        self::assertSame('Edited', $track->title);
+        self::assertSame('Track: Edited', $values['Track[title]']);
+        self::assertSame(['title' => $title], $form->all());
+    }
+
+    public function testASavedSnapshotReadsTheFieldsOfACustomDataMapper(): void
+    {
+        $record = new Track(title: '3 EUR');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $builder
+            ->add('value', TextType::class)
+            ->add('internal', TextType::class, ['disabled' => true])
+            ->add($builder->create('group', FormType::class, [
+                'inherit_data' => true,
+            ])->add('currency', TextType::class))
+            ->setDataMapper(new class implements DataMapperInterface {
+                public function mapDataToForms(mixed $viewData, \Traversable $forms): void
+                {
+                    $forms = iterator_to_array($forms);
+                    \assert($viewData instanceof Track);
+                    [$value, $currency] = explode(' ', $viewData->title);
+                    $forms['value']->setData($value);
+                    $forms['currency']->setData($currency);
+                    $forms['internal']->setData($viewData->title);
+                }
+
+                public function mapFormsToData(\Traversable $forms, mixed &$viewData): void
+                {
+                    $forms = iterator_to_array($forms);
+                    \assert($viewData instanceof Track);
+                    $viewData->title =
+                        (string) $forms['value']->getData() . ' ' . strtoupper((string) $forms['currency']->getData());
+                }
+            });
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['value' => '5', 'group' => ['currency' => 'usd']]);
+        });
+
+        self::assertSame('5 USD', $record->title);
+        self::assertSame(['Record[value]' => '5', 'Record[group][currency]' => 'USD'], $values);
+    }
+
+    public function testATextControlShowsTheNumberOfItsTransformerAsAString(): void
+    {
+        $record = new class {
+            public string $year = '2026';
+            public string $ratio = '1.5';
+        };
+        $this->page->entity = $record;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'year',
+            TextType::class,
+        )->add('ratio', TextType::class);
+        $builder->get('year')->addViewTransformer(new CallbackTransformer(intval(...), strval(...)));
+        $builder->get('ratio')->addViewTransformer(new CallbackTransformer(floatval(...), strval(...)));
+
+        $fields = $this->scope($builder->getForm()->createView())['fields'];
+
+        self::assertSame('2026', $fields['Record[year]']['initial']);
+        self::assertSame('1.5', $fields['Record[ratio]']['initial']);
+    }
+
+    public function testASavedSnapshotAppliesAFieldsTransformersInTheirOrder(): void
+    {
+        $record = new Track(title: 'old');
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'title',
+            TextType::class,
+        );
+        $mark = static fn(string $mark): CallbackTransformer => new CallbackTransformer(
+            static fn(mixed $value): string => (string) $value . $mark,
+            static fn(mixed $value): string => str_replace($mark, '', (string) $value),
+        );
+        $builder->get('title')->addModelTransformer($mark('1'), true)->addModelTransformer($mark('2'), true);
+        $builder->get('title')->addViewTransformer($mark('3'))->addViewTransformer($mark('4'));
+        $form = $builder->getForm();
+        self::assertSame('old1234', $form->get('title')->getViewData());
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['title' => 'new1234']);
+        });
+
+        self::assertSame('new', $record->title);
+        self::assertSame('new1234', $values['Record[title]']);
+    }
+
+    public function testASavedSnapshotReadsAGroupsFieldOfTheSameNameFromItsOwnProperty(): void
+    {
+        $record = new class {
+            public string $title = 'Title';
+            public string $subtitle = 'Subtitle';
+        };
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record);
+        $builder->add('text', TextType::class, [
+            'property_path' => 'title',
+        ])->add($builder->create('group', FormType::class, ['inherit_data' => true])->add('text', TextType::class, [
+            'property_path' => 'subtitle',
+        ]))->add('save', SubmitType::class);
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form): void {
+            $form->submit(['text' => 'One', 'group' => ['text' => 'Two']]);
+        });
+
+        self::assertSame(['Record[text]' => 'One', 'Record[group][text]' => 'Two'], $values);
+    }
+
+    public function testASavedSnapshotDoesNotTransformAFieldLeftOutOfTheDraft(): void
+    {
+        $record = new class {
+            public string $title = 'Title';
+            public string $secret = 'kept';
+        };
+        $this->page->entity = $record;
+        $this->page->page = PageContext::EDIT;
+        $builder = $this->factory->createNamedBuilder('Record', FormType::class, $record)->add(
+            'title',
+            TextType::class,
+        )->add('secret', HiddenType::class);
+        $shown = true;
+        $builder->get('secret')->addModelTransformer(
+            new CallbackTransformer(
+                static function (mixed $value) use (&$shown): mixed {
+                    return $shown ? $value : throw new \LogicException('Read for a draft it is no part of.');
+                },
+                static fn(mixed $value): mixed => $value,
+            ),
+        );
+        $form = $builder->getForm();
+
+        $values = $this->snapshot($form, static function () use ($form, &$shown): void {
+            $form->submit(['title' => 'New', 'secret' => 'kept']);
+            $shown = false;
+        });
+
+        self::assertSame(['Record[title]' => 'New'], $values);
     }
 
     public function testAnEntryWhoseIdIsNoFormKeyIsKeyedByItsPositionOrItsHash(): void

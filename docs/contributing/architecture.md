@@ -20,7 +20,7 @@ keep it current when you change one.
 | `templates/` | The layer and presence markup (`@JanalisCollaborate`). |
 | `translations/` | The `collaborate` domain, English and French; keys are the English strings. |
 | `assets/` | Native ES modules and Sass partials, served by AssetMapper as `@janalis/collaborate`. |
-| `docs/schema.sql` | Reference DDL of the six tables: three for drafts, three for notifications. |
+| `docs/schema.sql` | Reference DDL of the seven tables: four for drafts, three for notifications. |
 | `docs/deploy/` | Copy-ready proxy, process-manager and platform files for the WebSocket hub. |
 
 ## Service files
@@ -66,7 +66,7 @@ built: it must be a boolean, not an environment variable.
 | `Updates\` | `UpdatesSubscriber`: the response half of saved-view updates. |
 | `Security\` | `CurrentUserInterface` (the user and their access decisions) and Symfony's, `SymfonyCurrentUser`; `Collaborator::current()`, the one check of who may take part (signed in, an id from the identity provider, the role), which the drafts, the hub, the layer and the notifications make. |
 | `Gedmo\` | Per-locale field keys and the translation-to-record mapping. |
-| `Entity\` | `Draft`, `DraftField`, `DraftEvent`: the mapping of the three draft tables. |
+| `Entity\` | `Draft`, `DraftField`, `DraftEvent`, `DraftSourceIndex`: the mapping of the four draft tables. |
 | `Notification\` | `Notifier` (stores and announces a notification), `Preferences` (a user's topics), `NotificationRepository`, `NotificationAccess`, `NotificationCatalog`; `Entity\` (`Notification`, `NotificationPreference`, `PushSubscription`), `Messenger\` (the messages and their handlers), `Push\` (VAPID keys, the web push sender and dispatcher, subscriptions). |
 | `DependencyInjection\` | `Configuration`, the configuration tree, and its branches in `Section\`. |
 | `Command\` | `collaborate:purge`, `collaborate:push:setup`, `collaborate:hub:serve` (checks the server's packages, then builds and runs it). |

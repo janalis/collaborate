@@ -40,7 +40,13 @@ final class DraftText
             } elseif ('MoveOperation' === ($operation['__className'] ?? null)) {
                 $offset = $this->position($operation['sourcePosition'] ?? null, 'main', true);
                 $target = $this->position($operation['targetPosition'] ?? null, '$graveyard', false);
-                if (!\is_int($operation['howMany'] ?? null) || $operation['howMany'] < 1 || $target > $graveyard) {
+                // Bounded by the text before it is added to the offset: PHP_INT_MAX would overflow to a float.
+                if (
+                    !\is_int($operation['howMany'] ?? null)
+                    || $operation['howMany'] < 1
+                    || $operation['howMany'] > intdiv(\strlen($text), 2)
+                    || $target > $graveyard
+                ) {
                     throw new InvalidDraftEventException('Invalid plain-text removal.');
                 }
                 $this->boundary($text, $offset);

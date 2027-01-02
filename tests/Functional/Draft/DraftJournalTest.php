@@ -2080,6 +2080,78 @@ final class DraftJournalTest extends TestCase
         );
     }
 
+    public function testAWriteBetweenTwoPagesReadsIsAConflictWhicheverJoinsFirst(): void
+    {
+        $now = microtime(true);
+        $read = static fn(string $value): array => ['choice' => ['type' => 'value', 'initial' => $value]];
+        // Both read the record before either joins: one before an outside write, the other after it.
+        self::assertSame([], $this->journal->join('raced', $read('old'), $now - 20)['conflicts']);
+        self::assertSame(['choice' => 'new'], $this->journal->join('raced', $read('new'), $now - 10)['conflicts']);
+
+        self::assertSame([], $this->journal->join('raced-back', $read('new'), $now - 10)['conflicts']);
+        self::assertSame([], $this->journal->join('raced-back', $read('old'), $now - 20)['conflicts']);
+        // A caller that says nothing of its read has read the record now.
+        $this->journal->join('undated', $read('old'));
+        self::assertSame([], $this->journal->join('undated', $read('new'), $now - 10)['conflicts']);
+    }
+
+    public function testAWriteAfterANewSchemasReadIsAConflict(): void
+    {
+        $now = microtime(true);
+        $read = static fn(string $value, string $schema): array => [
+            'body' => ['type' => 'text', 'initial' => $value, 'schema' => $schema],
+        ];
+        $this->journal->join('upgraded', $read('old', 'first'), $now - 30);
+
+        self::assertSame([], $this->journal->join('upgraded', $read('old', 'second'), $now - 20)['conflicts']);
+        self::assertSame(
+            ['body' => 'new'],
+            $this->journal->join('upgraded', $read('new', 'second'), $now - 10)['conflicts'],
+        );
+    }
+
+    public function testADraftIdlesByTheTimePassedWhateverTheWritersTimeZones(): void
+    {
+        $zone = date_default_timezone_get();
+        $journal = new DraftJournal($this->db, limits: ['compact' => ['bytes' => 0]], firstGeneration: 1);
+        try {
+            // Drupal runs each request in its user's time zone.
+            date_default_timezone_set('America/New_York');
+            $journal->append(
+                'record',
+                $this->fields,
+                $this->event([
+                    'field' => 'choice',
+                    'kind' => 'value',
+                    'version' => 0,
+                    'value' => 'b',
+                ]),
+                1,
+                'Alice',
+            );
+            $journal->saved('record', ['choice' => 'b']);
+            date_default_timezone_set('Europe/Paris');
+            // Written just now: the page that wrote it may hold an edit it has not sent.
+            self::assertSame(1, $journal->join('record', $this->fields)['generation']);
+
+            $this->db->update(
+                'collaborate_draft',
+                ['updated_at' => JournalStore::now('-' . self::CLEAN_DAYS . ' days +1 hour')],
+                ['id' => 'record'],
+            );
+            self::assertSame(0, $journal->purge(new \DateTimeImmutable()));
+            $this->db->update(
+                'collaborate_draft',
+                ['updated_at' => JournalStore::now('-' . self::CLEAN_DAYS . ' days -1 hour')],
+                ['id' => 'record'],
+            );
+            date_default_timezone_set('America/New_York');
+            self::assertSame(1, $journal->purge(new \DateTimeImmutable()));
+        } finally {
+            date_default_timezone_set($zone);
+        }
+    }
+
     public function testPurgeKeepsADraftWrittenAfterItWasSelected(): void
     {
         // Temporary tables are private to $this->db: the race runs on the real tables.

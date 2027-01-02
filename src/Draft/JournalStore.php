@@ -48,10 +48,57 @@ final class JournalStore
         return $this->dialect ??= JournalDialect::for($this->connection);
     }
 
-    /** A timestamp as the draft rows store it. */
+    /**
+     * Runs work that reads the draft and writes it in one transaction.
+     *
+     * @template T
+     * @param \Closure(Connection): T $work
+     *
+     * @return T
+     */
+    public function writing(\Closure $work): mixed
+    {
+        return $this->db()->transactional(function (Connection $db) use ($work): mixed {
+            $begin = $this->dialect()->beginWriting();
+            if (null !== $begin) {
+                $db->executeStatement($begin);
+            }
+
+            return $work($db);
+        });
+    }
+
+    /**
+     * Runs work that reads the draft in several statements from one snapshot. Inside a transaction of the
+     * application's, whose isolation can no longer change, it reads as that transaction does.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     *
+     * @return T
+     */
+    public function reading(\Closure $work): mixed
+    {
+        return $this->db()->transactional(function (Connection $db) use ($work): mixed {
+            $begin = $this->dialect()->beginReading();
+            if (null !== $begin && 1 === $db->getTransactionNestingLevel()) {
+                $db->executeStatement($begin);
+            }
+
+            return $work();
+        });
+    }
+
+    /** A timestamp as the draft rows store it: UTC, whatever time zone the process is in (Drupal sets each user's). */
     public static function now(string $modifier = 'now'): string
     {
-        return new \DateTimeImmutable($modifier)->format('Y-m-d H:i:s.u');
+        return self::timestamp(new \DateTimeImmutable($modifier));
+    }
+
+    /** A moment as the draft rows store it. */
+    public static function timestamp(\DateTimeImmutable $moment): string
+    {
+        return $moment->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
     }
 
     /** Creates the draft's row unless it exists. */
@@ -295,12 +342,7 @@ final class JournalStore
     /** @param Checkpoint $checkpoint */
     public function writeSourceIndex(string $id, string $field, array $checkpoint): void
     {
-        $this->db()->delete('collaborate_draft_source_index', ['draft_id' => $id, 'field' => $field]);
-        $this->db()->insert('collaborate_draft_source_index', [
-            'draft_id' => $id,
-            'field' => $field,
-            'state' => self::encode($checkpoint),
-        ]);
+        $this->db()->executeStatement($this->dialect()->writeSourceIndex(), [$id, $field, self::encode($checkpoint)]);
     }
 
     /** @return list<string> the fields the journal holds batches of */

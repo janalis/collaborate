@@ -43,6 +43,12 @@ final class JournalDialectTest extends TestCase
             $mysql->writeFields(2),
         );
         self::assertSame(' FOR UPDATE', $mysql->forUpdate());
+        self::assertSame(
+            'REPLACE INTO collaborate_draft_source_index (draft_id, field, state) VALUES (?, ?, ?)',
+            $mysql->writeSourceIndex(),
+        );
+        self::assertNull($mysql->beginWriting());
+        self::assertNull($mysql->beginReading());
 
         $postgres = new PostgreSqlDialect();
         self::assertStringEndsWith(' ON CONFLICT (id) DO NOTHING', $postgres->createDraft());
@@ -52,11 +58,24 @@ final class JournalDialectTest extends TestCase
             $postgres->writeFields(1),
         );
         self::assertSame(' FOR UPDATE', $postgres->forUpdate());
+        self::assertSame(
+            'INSERT INTO collaborate_draft_source_index (draft_id, field, state) VALUES (?, ?, ?) '
+            . 'ON CONFLICT (draft_id, field) DO UPDATE SET state = EXCLUDED.state',
+            $postgres->writeSourceIndex(),
+        );
+        self::assertNull($postgres->beginWriting());
+        self::assertSame('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', $postgres->beginReading());
 
         $sqlite = new SqliteDialect();
         self::assertStringStartsWith('INSERT OR IGNORE INTO collaborate_draft ', $sqlite->createDraft());
         self::assertStringStartsWith('INSERT OR REPLACE INTO collaborate_draft_field ', $sqlite->writeFields(1));
         self::assertSame('', $sqlite->forUpdate());
+        self::assertSame(
+            'INSERT OR REPLACE INTO collaborate_draft_source_index (draft_id, field, state) VALUES (?, ?, ?)',
+            $sqlite->writeSourceIndex(),
+        );
+        self::assertSame('DELETE FROM collaborate_draft WHERE 0', $sqlite->beginWriting());
+        self::assertNull($sqlite->beginReading());
     }
 
     public function testMySqlTakesNamedLocks(): void

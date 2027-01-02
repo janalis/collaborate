@@ -51,6 +51,18 @@ final class SqliteDialect extends JournalDialect
         . self::values($rows);
     }
 
+    public function writeSourceIndex(): string
+    {
+        return 'INSERT OR REPLACE INTO collaborate_draft_source_index (draft_id, field, state) VALUES (?, ?, ?)';
+    }
+
+    public function beginWriting(): string
+    {
+        // A transaction that has read cannot write once another connection did: SQLite fails it at once, whatever
+        // its timeout. A write that changes nothing takes the database first, and waits for it.
+        return 'DELETE FROM collaborate_draft WHERE 0';
+    }
+
     public function forUpdate(): string
     {
         return '';

@@ -119,7 +119,9 @@ class DraftJournal implements ResetInterface
     public function join(string $id, array $fields, float $requestedAt = 0.0): array
     {
         $definitions = new FieldDefinitions($fields);
-        $this->exclusive($id, function () use ($id, $fields, $definitions): void {
+        // The page read the record before it joined: a write in between is newer than the baseline the page gives.
+        $readAt = $requestedAt > 0.0 ? $requestedAt : microtime(true);
+        $this->exclusive($id, function () use ($id, $fields, $definitions, $readAt): void {
             // A draft recreated after purge() must not reuse a generation a page left open still holds:
             // that page would take the new revisions for ones it has seen. Half the INT range leaves room for ++.
             $this->store->create($id, $this->firstGeneration ?? $this->randomGeneration());
@@ -169,7 +171,7 @@ class DraftJournal implements ResetInterface
                 }
                 if (!isset($draft['fields'][$name])) {
                     $added[] = $name;
-                    $draft['fields'][$name] = $this->fresh($field);
+                    $draft['fields'][$name] = $this->fresh($field, $readAt);
                 }
             }
             $adopted = [];
@@ -196,7 +198,7 @@ class DraftJournal implements ResetInterface
                     $state['initial'] = $definition['initial'];
                     $state['saved'] = $definition['initial'];
                     $state['value'] = $definition['initial'];
-                    $state['savedAt'] = microtime(true);
+                    $state['savedAt'] = $readAt;
                     if (isset($definition['formName'])) {
                         $state['formName'] = $definition['formName'];
                     }
@@ -220,7 +222,7 @@ class DraftJournal implements ResetInterface
         // The view is read after the lock is released: decoding a long journal must not hold appends off past
         // their wait. One snapshot, as in replay(), so that no event is newer than the revision it carries.
         // @infection-ignore-all: revisions start at 1, so the events after revision 0 and after -1 are the same.
-        return $this->store->db()->transactional(fn(): array => $this->visible(
+        return $this->store->reading(fn(): array => $this->visible(
             $this->store->read($id),
             $definitions,
             0,
@@ -258,7 +260,7 @@ class DraftJournal implements ResetInterface
     ): array {
         // One transaction, one snapshot: an append committed between the two reads would
         // otherwise return events newer than the revision, and the client would replay them twice.
-        $view = $this->store->db()->transactional(fn(): array => $this->visible(
+        $view = $this->store->reading(fn(): array => $this->visible(
             $this->store->read($id),
             new FieldDefinitions($allowed),
             $since,
@@ -350,7 +352,7 @@ class DraftJournal implements ResetInterface
                 if ($this->store->fieldCount($id) >= $this->maxFields) {
                     throw new DraftTooLargeException('Collaborate draft is full. Save or discard before continuing.');
                 }
-                $draft['fields'][$field] = $this->fresh($definition);
+                $draft['fields'][$field] = $this->fresh($definition, microtime(true));
             }
             $state = &$draft['fields'][$field];
             // The page edited the field as it stood before a Discard it has not replayed yet.
@@ -706,8 +708,8 @@ class DraftJournal implements ResetInterface
      */
     public function purge(\DateTimeImmutable $now): int
     {
-        $clean = $now->modify('-' . $this->cleanDays . ' days')->format('Y-m-d H:i:s.u');
-        $unsaved = $now->modify('-' . $this->unsavedDays . ' days')->format('Y-m-d H:i:s.u');
+        $clean = JournalStore::timestamp($now->modify('-' . $this->cleanDays . ' days'));
+        $unsaved = JournalStore::timestamp($now->modify('-' . $this->unsavedDays . ' days'));
         $purged = 0;
         foreach ($this->store->stale($clean, $unsaved) as $id) {
             try {
@@ -754,7 +756,7 @@ class DraftJournal implements ResetInterface
     {
         $this->lock($id, min($this->lockSeconds, $this->writerLockSeconds));
         try {
-            return $this->store->db()->transactional($work);
+            return $this->store->writing($work);
         } finally {
             $this->unlock($id);
         }
@@ -770,23 +772,24 @@ class DraftJournal implements ResetInterface
      */
     private function guarded(string $id, \Closure $work): mixed
     {
-        return $this->locks->holds($id) ? $this->store->db()->transactional($work) : $this->exclusive($id, $work);
+        return $this->locks->holds($id) ? $this->store->writing($work) : $this->exclusive($id, $work);
     }
 
     /** A field no edit has reached yet: its record value, saved.
      *
      * @param SchemaField $definition
+     * @param float $readAt when that value was read
      *
      * @return Field
      */
-    private function fresh(array $definition): array
+    private function fresh(array $definition, float $readAt): array
     {
         return $definition
         + [
             'version' => null,
             'value' => $definition['initial'],
             'saved' => $definition['initial'],
-            'savedAt' => microtime(true),
+            'savedAt' => $readAt,
         ];
     }
 

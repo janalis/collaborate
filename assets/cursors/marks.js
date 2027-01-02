@@ -3,7 +3,7 @@
 // at or have a popup of, marked with their initials (`cursors.markers`); an arrow at the edge of a pane for a
 // pointer scrolled out of it (`cursors.edges`); and, in a popup of a record, who else has it open
 // (`cursors.popups`).
-import { capturePopup, findRecord, offscreenAnchor, samePopup, seen } from './geometry.js';
+import { findRecord, offscreenAnchor, openPopup, samePopup, seen } from './geometry.js';
 import { initialOf } from './presence.js';
 
 /** @typedef {import('./cursors.js').Peer} Peer */
@@ -12,13 +12,13 @@ import { initialOf } from './presence.js';
 export const MARKED = 3;
 
 /**
- * Fills the placeholders of a sentence: `%name%` and the like.
+ * Fills the placeholders of a sentence, `%name%` and the like, each value written as it is.
  *
  * @param {string | undefined} message
  * @param {Record<string, string>} parameters
  */
 export function format(message, parameters) {
-  return Object.entries(parameters).reduce((text, [name, value]) => text.replaceAll(`%${name}%`, value), message ?? '');
+  return (message ?? '').replace(/%(\w+)%/g, (placeholder, name) => parameters[name] ?? placeholder);
 }
 
 /**
@@ -186,9 +186,7 @@ export function createMarks(layer, presence, { markers = false, edges = null, po
    * @param {boolean} active
    */
   function drawPopupLine(active) {
-    const mine = active ? capturePopup(kinds) : null;
-    const open =
-      mine && document.querySelector(`[data-collaborate-popup="${CSS.escape(/** @type {string} */ (mine.kind))}"]`);
+    const { popup: mine = null, element: open = null } = (active && openPopup(kinds)) || {};
     const container = open?.closest('dialog, .modal') ?? open;
     for (const line of /** @type {NodeListOf<HTMLElement>} */ (
       document.querySelectorAll('[data-collaborate-popup-line]')

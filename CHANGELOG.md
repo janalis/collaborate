@@ -103,10 +103,50 @@ versions follow [Semantic Versioning](https://semver.org/).
   keys) is not retried. A `PushSenderInterface` of your own that answers `Failed`
   for such a refusal is retried too: answer `Refused`.
   This takes a `SendWebPush` routed to a transport: unrouted, a push that fails
-  is logged and dropped, as before. On Drupal, cron tries it again.
+  is logged and dropped, as before. On Drupal, cron tries it again for a day, less
+  and less often.
 - Through a bus with the `doctrine_transaction` middleware, a push is sent to its
   transport once its notification is committed: another worker could take it
   before, find no notification and drop it.
+- A page whose WebSocket had gone silent (a device waking up, a connection a NAT
+  dropped) asks again for the notifications and saved views it may have missed
+  once its new socket opens.
+- A pointer scrolled out of sight, covered or gone no longer shows again at its
+  old place when another collaborator moves.
+- A hidden tab no longer shows its reader as present when a collaborator edits the
+  field it had the focus in.
+- "Also open by" goes in the dialog open here, not in a closed one of the same kind
+  that comes before it in the page.
+- A pointer on a radio button, or on any control whose siblings share its `name`, no
+  longer shows on the first of them.
+- A name or a topic label holding `$&` or `$$` is written as it is in the sentences of
+  the presence and of the notification topics.
+- The bell no longer goes back to an older list and count when two answers of the
+  server cross.
+- "Mark all as read" in the bell leaves the keyboard focus in the menu, on its next
+  item, instead of losing it with the button.
+- The bell follows the hub again once a page entered without loading
+  (`collaborate:enter`) brings a new grant, after its old one was refused.
+- A web push is no longer lost when the page that has the focus renders no bell: the
+  system shows it.
+- The page of all notifications keeps the older ones its reader scrolled to when a
+  notice comes, and no longer misses a notice that comes while it waits for the
+  server.
+- A notification leads only to a relative URL or an `http(s)` one: the `Notifier`
+  refuses any other scheme with an `\InvalidArgumentException`, and the bell, the
+  page and the service worker follow no such link of an older row (`javascript:`
+  ran in the page of its reader).
+- A caret in right-to-left text stands where its reader has it, not one character
+  further.
+- A caret at the start of a wrapped line shows there where the lines are closer than their
+  text is high. It showed at the end of the line, or not at all.
+- In Firefox, a caret at the start of a wrapped right-to-left line shows at the line's right
+  edge, not one character to the left.
+- On a device web push reaches, a notification whose count came while the page had not the
+  focus, and its push once it had it back, is shown by the system. Nothing showed it.
+- On the page of all notifications, the older ones loaded while scrolling show as read,
+  or leave, when they are read or cleared on another page. They stayed as they were
+  until the page was loaded again.
 
 ### Removed
 

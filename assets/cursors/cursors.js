@@ -321,7 +321,8 @@ export function initCursors(
   // `state` sends the pointer or caret, or hides them; `reply` answers a hello with them, or a heartbeat.
   /** @param {string} kind */
   function publish(kind) {
-    if (stopped || denied || !userId || !navigator.onLine) return;
+    // A hidden tab left: a peer's edit replayed in its focused field is no word of its reader.
+    if (stopped || denied || !userId || !navigator.onLine || document.hidden) return;
     if (silentAlone && !presence.users.size && kind !== 'hello' && kind !== 'reply') return;
     if (kind === 'hello') pendingHello = kind;
     else pending = kind;
@@ -674,10 +675,12 @@ export function initCursors(
     }
     if (!shown) return;
     // Every peer is measured before any is drawn: a write between two reads lays the page out again. A peer that
-    // only glides on to where it was going measures nothing.
+    // only glides on to where it was going measures nothing, nor does one out of sight, which stays so until the
+    // page or the peer moves.
     const pointed = [...peers.values()].map((peer) => {
       const fresh = layout || peer.dirty;
-      const target = peer.cursor && (fresh || !peer.to ? resolveAnchor(peer.anchor) : peer.to);
+      const going = peer.cursor?.element.hidden ? null : peer.to;
+      const target = peer.cursor && (fresh ? resolveAnchor(peer.anchor) : going);
       const edge = peer.cursor && fresh ? marks.edgeOf(peer, !!target) : undefined;
       peer.dirty = false;
       return { peer, target, edge };

@@ -145,6 +145,17 @@ function regionRoot(region) {
 // ULID (`content-ea_form_fieldset_01J…`), other generators a UUID.
 const generatedId = /[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
+/**
+ * Whether the element's name is also a sibling's, as the choices of a group have.
+ *
+ * @param {Element} element
+ * @param {string} name
+ */
+const sharesName = (element, name) =>
+  [.../** @type {HTMLElement} */ (element.parentElement).children].some(
+    (sibling) => sibling !== element && sibling.getAttribute('name') === name
+  );
+
 // Stable semantic attributes survive different scroll positions, translations and viewport widths. A record's
 // key names it however long, the path as a whole being bounded.
 /** @param {Element} element */
@@ -152,6 +163,8 @@ function segment(element) {
   const { keyAttribute, anchorAttributes, anchorClasses } = settings;
   for (const name of keyAttribute ? [keyAttribute, ...anchorAttributes] : anchorAttributes) {
     const value = element.getAttribute(name);
+    // The name of a group leads to its first choice: each goes by its id, else by its place.
+    if (name === 'name' && value && sharesName(element, value)) continue;
     if (name === 'id' && generatedId.test(value ?? '')) continue;
     if (value && (name === keyAttribute || value.length < 160))
       return `${element.localName}[${name}="${CSS.escape(value)}"]`;
@@ -429,13 +442,14 @@ export function samePopup(a, b) {
 }
 
 /**
- * The popup of a record the reader has open (`data-collaborate-popup="<kind>"` beside the key attribute), or
- * null: one of a record the page shows to its peers alone, since naming another would hand them its key.
+ * The popup of a record the reader has open (`data-collaborate-popup="<kind>"` beside the key attribute) and the
+ * element showing it, or null: one of a record the page shows to its peers alone, since naming another would hand
+ * them its key.
  *
  * @param {string[]} kinds
- * @returns {Popup | null}
+ * @returns {{ popup: Popup, element: HTMLElement } | null}
  */
-export function capturePopup(kinds) {
+export function openPopup(kinds) {
   const { keyAttribute } = settings;
   if (!keyAttribute || !kinds.length) return null;
   for (const element of /** @type {NodeListOf<HTMLElement>} */ (
@@ -443,10 +457,18 @@ export function capturePopup(kinds) {
   )) {
     if (element.closest('dialog:not([open])') || !visible(element)) continue;
     const popup = { kind: element.dataset.collaboratePopup, key: element.getAttribute(keyAttribute) };
-    if (isPopup(popup, kinds) && findRecord(popup.key)) return popup;
+    if (isPopup(popup, kinds) && findRecord(popup.key)) return { popup, element };
   }
   return null;
 }
+
+/**
+ * The popup of `openPopup()` alone, as peers are told of it.
+ *
+ * @param {string[]} kinds
+ * @returns {Popup | null}
+ */
+export const capturePopup = (kinds) => openPopup(kinds)?.popup ?? null;
 
 /**
  * A point on its way from one place to another, a tenth of a second long, or there at once.

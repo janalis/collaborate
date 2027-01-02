@@ -45,13 +45,15 @@ final readonly class Notifier
      *
      * @param UserInterface|int     $to         a user, or the id {@see CollaboratorProviderInterface::id()} gives
      * @param array<string, string> $parameters the values of the placeholders of the sentence of the type
-     * @param string|null           $url        where a click on the notification leads
+     * @param string|null           $url        where a click on the notification leads: a relative URL, or an http(s) one
      *
-     * @throws \InvalidArgumentException for a type the configuration does not declare
+     * @throws \InvalidArgumentException for a type the configuration does not declare,
+     *                                   or a URL of another scheme
      */
     public function notify(UserInterface|int $to, string $type, array $parameters = [], ?string $url = null): void
     {
         $this->catalog->type($type);
+        self::requireWebUrl($url);
         $recipient = $to instanceof UserInterface ? $this->collaborators->id($to) : $to;
         if (null === $recipient) {
             return;
@@ -70,10 +72,13 @@ final readonly class Notifier
      *
      * @param iterable<UserInterface|int> $to
      * @param array<string, string>       $parameters
+     *
+     * @throws \InvalidArgumentException as {@see notify()} does
      */
     public function notifyAll(iterable $to, string $type, array $parameters = [], ?string $url = null): void
     {
         $topic = $this->catalog->type($type)['topic'];
+        self::requireWebUrl($url);
         $recipients = [];
         foreach ($to as $user) {
             $recipient = $user instanceof UserInterface ? $this->collaborators->id($user) : $user;
@@ -115,6 +120,8 @@ final readonly class Notifier
      * @param array<string, string> $parameters
      *
      * @return Notification|null null when the user unsubscribed from the topic of the type
+     *
+     * @throws \InvalidArgumentException as {@see notify()} does
      */
     public function write(
         int $recipient,
@@ -125,6 +132,7 @@ final readonly class Notifier
         ?string $key = null,
     ): ?Notification {
         $topic = $this->catalog->type($type)['topic'];
+        self::requireWebUrl($url);
         if (!$this->preferences->isSubscribed($recipient, $topic)) {
             return null;
         }
@@ -173,6 +181,18 @@ final readonly class Notifier
                 self::key(),
             ),
         );
+    }
+
+    /**
+     * The bell, the page and the service worker follow the URL: a `javascript:` one would run in the page of its
+     * reader. It is read as browsers read it, which skip what leads it and the line breaks and tabs within.
+     */
+    private static function requireWebUrl(?string $url): void
+    {
+        $read = preg_replace('/^[\x00-\x20]+|[\t\r\n]+/', '', $url ?? '');
+        if (1 === preg_match('/^(?!https?:)[a-z][a-z0-9+.-]*:/i', (string) $read)) {
+            throw new \InvalidArgumentException('The URL of a notification is relative, or http or https.');
+        }
     }
 
     /** A random version 4 UUID: the key of a message. */

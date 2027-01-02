@@ -14,7 +14,7 @@
 import { backgroundFetch, isAccepted, postJson } from '../http.js';
 import { hubFor } from '../hub.js';
 import { popoverMenu } from '../popover-menu.js';
-import { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf } from './shared.js';
+import { fetchFragment, formatDates, isWebUrl, leaves, parseFragment, postChange, settingsOf } from './shared.js';
 
 // The page and the topics list read these from shared.js: importing bell.js starts the bells.
 export { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf };
@@ -32,6 +32,9 @@ const HEADER = '.collaborate-notifications__header';
 // The notifications the host was told of, once each whatever told the page (hub, service worker, bells).
 /** @type {Set<string | undefined>} */
 const told = new Set();
+// Those of them a page without the focus said nothing of, left to the system.
+/** @type {Set<string | undefined>} */
+const left = new Set();
 
 /**
  * A web push public key, base64url as the server gives it, as the bytes `pushManager.subscribe()` takes.
@@ -85,6 +88,7 @@ export const pushSupported = (settings) =>
  *   navigate?: (url: string) => void,
  *   serviceWorker?: ServiceWorkerContainer | null,
  *   announced?: Set<string | undefined>,
+ *   unsaid?: Set<string | undefined>,
  * }} [options]
  */
 export function initBell(
@@ -95,6 +99,7 @@ export function initBell(
     navigate = (url) => location.assign(url),
     serviceWorker = 'serviceWorker' in navigator ? navigator.serviceWorker : null,
     announced = told,
+    unsaid = left,
   } = {}
 ) {
   const settings = settingsOf(root, 'data-collaborate-notifications');
@@ -113,10 +118,15 @@ export function initBell(
   /** @type {(() => void) | null} */
   let leave = null;
   let stopped = false;
+  // The page's grant was refused: another one entered without loading (`collaborate:enter`) joins again.
+  let refused = false;
   // A notice came while the menu was open: the list is asked for once it is closed.
   let owed = false;
   // The list is asked for because of what happened elsewhere, rather than on this very page.
   let heard = false;
+  // The requests for the list, numbered: an answer older than the list shown is not news.
+  let asked = 0;
+  let shown = 0;
   // The newest notification the bell has shown: one newer than it, unread, is news.
   let newest = newestShown();
 
@@ -168,6 +178,14 @@ export function initBell(
     return Number.isInteger(value) ? value : null;
   }
 
+  /** Nothing is left to mark as read: its button goes, the focus it had moving to the next item of the menu. */
+  function dropReadAll() {
+    const button = menu.querySelector('.collaborate-notifications__read-all');
+    const focused = button !== null && button === document.activeElement;
+    button?.remove();
+    if (focused) /** @type {HTMLElement | null} */ (menu.querySelector('[role^="menuitem"]:not([hidden])'))?.focus();
+  }
+
   /** Shows what is left unread: as the server counted it when it answered, as the list tells it otherwise. */
   /** @param {{ unread: number, total?: number | null } | null} [answer] */
   function settle(answer = null) {
@@ -178,7 +196,7 @@ export function initBell(
       if (Number.isInteger(counts.total)) head.dataset.totalCount = String(counts.total);
     }
     const count = counts ? counts.unread : counted();
-    if (count === 0) menu.querySelector('.collaborate-notifications__read-all')?.remove();
+    if (count === 0) dropReadAll();
     showCount(count);
     const reported = answer?.total;
     return { unread: count, total: Number.isInteger(reported) ? reported : total() };
@@ -197,8 +215,13 @@ export function initBell(
   }
 
   /**
-   * Tells the host of a notification, once whatever told the page of it. A page without the focus says nothing
-   * on a device web push reaches: the system shows it there, and a toast nobody looks at would show it twice.
+   * A page without the focus says nothing on a device web push reaches: the system shows it there, and a toast
+   * nobody looks at would show it twice.
+   */
+  const silent = () => subscription !== null && !document.hasFocus();
+
+  /**
+   * Tells the host of a notification, once whatever told the page of it, unless the system shows it.
    *
    * @param {string | undefined} id
    * @param {string} text
@@ -207,8 +230,13 @@ export function initBell(
   function announce(id, text, url) {
     if (announced.has(id)) return;
     announced.add(id);
-    if (subscription !== null && !document.hasFocus()) return;
-    document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url } }));
+    if (silent()) {
+      unsaid.add(id);
+      return;
+    }
+    // A host follows the url: it is given none that is no page.
+    const target = url !== null && isWebUrl(url) ? url : null;
+    document.dispatchEvent(new CustomEvent('collaborate:notification', { detail: { id, text, url: target } }));
   }
 
   /**
@@ -238,8 +266,9 @@ export function initBell(
       owed = true;
       return;
     }
+    const number = ++asked;
     const html = await fetchFragment(settings.src, fetcher);
-    if (stopped || html === null) return;
+    if (stopped || html === null || number < shown) return;
     const nodes = parseFragment(html);
     // An expired session answers the sign-in page: the list is left as it is.
     if (!nodes.some((node) => node instanceof Element && node.matches(HEADER))) return;
@@ -248,6 +277,7 @@ export function initBell(
       owed = true;
       return;
     }
+    shown = number;
     const before = newest;
     menu.replaceChildren(...nodes);
     formatDates(menu);
@@ -293,9 +323,12 @@ export function initBell(
       switchPush();
       return;
     }
+    const link = /** @type {Element} */ (event.target).closest(`${ITEM}[href]`);
+    const followed = link !== null && isWebUrl(/** @type {string} */ (link.getAttribute('href')));
+    if (link && !followed) event.preventDefault();
     const item = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest(UNREAD));
     if (!item || !menu.contains(item)) return;
-    if (item.matches('a[href]') && leaves(event)) {
+    if (followed && leaves(event)) {
       // Followed once the server knows it read: the page it leads to then counts it read, which a beacon
       // racing that page's own request could not promise. Followed all the same when the server was not told.
       event.preventDefault();
@@ -327,6 +360,9 @@ export function initBell(
       return;
     }
     if (data?.type !== 'collaborate:notification') return;
+    // Unanswered, as by a page without a bell, one that just lost the focus, or one that had not got it back when its
+    // list brought this notification, the worker has the system show it.
+    if (!silent() && !unsaid.has(String(data.id))) event.ports[0]?.postMessage(true);
     hear();
     if (data.id !== undefined && data.id !== null)
       announce(String(data.id), typeof data.body === 'string' ? data.body : '', data.url ?? null);
@@ -444,6 +480,7 @@ export function initBell(
     if (!hub) return;
     let streamed = false;
     let lost = false;
+    refused = false;
     leave = hub.join({
       channel: 'notifications',
       receive: () => hear(),
@@ -462,6 +499,7 @@ export function initBell(
       },
       denied: () => {
         leave = null;
+        refused = true;
         root.dataset.connected = 'false';
       },
     });
@@ -489,6 +527,14 @@ export function initBell(
     hear();
   }
 
+  /** @param {Event} event the host's `collaborate:enter`, whose grant the hub has taken */
+  function enter(event) {
+    if (!refused || typeof (/** @type {CustomEvent} */ (event).detail?.grant) !== 'string') return;
+    join();
+    // The hub keeps no history: what was published since the refusal is asked for.
+    hear();
+  }
+
   function stop() {
     stopped = true;
     clearTimeout(/** @type {number} */ (timer));
@@ -496,6 +542,7 @@ export function initBell(
     menu.removeEventListener('click', click);
     unbindMenu();
     document.removeEventListener('collaborate:notifications-changed', pageChanged);
+    document.removeEventListener('collaborate:enter', enter);
     serviceWorker?.removeEventListener('message', pushed);
     window.removeEventListener('pagehide', hide);
     window.removeEventListener('pageshow', show);
@@ -504,6 +551,7 @@ export function initBell(
   menu.addEventListener('click', click);
   const unbindMenu = popoverMenu(toggle, menu, { closed });
   document.addEventListener('collaborate:notifications-changed', pageChanged);
+  document.addEventListener('collaborate:enter', enter);
   serviceWorker?.addEventListener('message', pushed);
   window.addEventListener('pagehide', hide);
   window.addEventListener('pageshow', show);

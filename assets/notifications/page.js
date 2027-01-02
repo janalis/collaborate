@@ -8,7 +8,7 @@
 // (`collaborate:notifications-changed`, `origin: 'page'`), which tells it in return when the hub said the
 // list changed elsewhere (`origin: 'bell'`, `heard`).
 import { backgroundFetch } from '../http.js';
-import { fetchFragment, formatDates, leaves, parseFragment, postChange, settingsOf } from './shared.js';
+import { fetchFragment, formatDates, isWebUrl, leaves, parseFragment, postChange, settingsOf } from './shared.js';
 
 const ROW = '.collaborate-notification-row';
 const MORE = '.collaborate-notification-more';
@@ -88,6 +88,9 @@ export function initPage(
   let posts = 0;
   // The listing asked for last: an older one answered after it is dropped.
   let turn = 0;
+  // What the bell heard while the page waited for the server: the listing is asked for once it answered.
+  /** @type {{ unread?: number } | null} */
+  let owed = null;
 
   /** Whether the listing holds the unread notifications only: one that is read leaves it. */
   const isUnreadOnly = () =>
@@ -117,7 +120,8 @@ export function initPage(
     if (!row || !list.contains(row)) return () => {};
     return () => {
       const again = [.../** @type {NodeListOf<HTMLElement>} */ (list.querySelectorAll(ROW))].find(
-        (candidate) => candidate.dataset.id === row.dataset.id
+        // The row itself, or the one after it where it is gone: the newest are first.
+        (candidate) => Number(candidate.dataset.id) <= Number(row.dataset.id)
       );
       focusRow(again, focused.dataset.action);
     };
@@ -130,6 +134,7 @@ export function initPage(
       return parseRows(await fetchFragment(url, fetcher));
     } finally {
       loads -= 1;
+      settled();
     }
   }
 
@@ -143,7 +148,18 @@ export function initPage(
       return await postChange(url, id, fetcher, url === hrefs.clear ? settings.clearToken : null);
     } finally {
       posts -= 1;
+      settled();
     }
+  }
+
+  // Once what asked went on: marking them all asks for the listing itself.
+  function settled() {
+    if (owed) setTimeout(catchUp);
+  }
+
+  /** Asks for the listing again for what the bell heard, unless the page still waits for the server. */
+  function catchUp() {
+    if (owed && !stopped && loads + posts === 0) reload(owed);
   }
 
   /**
@@ -192,14 +208,61 @@ export function initPage(
     if (sentinel) observer?.observe(sentinel);
   }
 
-  /** Asks for the first notifications of the listing again, and shows them in place of the list. */
-  async function reload() {
+  /**
+   * The rows older than the ones the server just listed, which the reader had loaded, with the row naming the next
+   * ones. None when the first rows are all there is, or when others may lie between.
+   *
+   * @param {Element[]} rows
+   * @returns {HTMLElement[]}
+   */
+  function olderThan(rows) {
+    const [oldest, more] = rows.slice(-2);
+    if (!more?.matches(MORE)) return [];
+    /** @param {Element} row */
+    const idOf = (row) => Number(/** @type {HTMLElement} */ (row).dataset.id);
+    const current = /** @type {HTMLElement[]} */ ([...list.children]);
+    const last = idOf(oldest);
+    const from = current.findIndex((row) => idOf(row) < last);
+    // The newest row shown is older than the last one listed: what came between was never shown.
+    return from > 0 ? current.slice(from) : [];
+  }
+
+  /**
+   * Asks for the first notifications of the listing again, and shows them in place of the list; for what the bell
+   * heard, with the older ones as far as the reader scrolled, which change in place.
+   *
+   * @param {{ unread?: number } | null} [told]
+   */
+  async function reload(told = null) {
+    owed = null;
     turn += 1;
     const mine = turn;
-    const rows = await fetchRows(/** @type {string} */ (list.dataset.src));
+    let rows = await fetchRows(/** @type {string} */ (list.dataset.src));
     if (!rows || stopped || mine !== turn) return;
+    const first = rows.filter((row) => row.matches(ROW)).length;
+    let older = told ? olderThan(rows) : [];
+    while (older.length > 0) {
+      const more = /** @type {HTMLElement} */ (rows.at(-1));
+      const next = await fetchRows(/** @type {string} */ (more.dataset.next));
+      if (stopped || mine !== turn) return;
+      // Not listed this time: the rows left stay as they are.
+      if (!next) break;
+      rows = [...rows.slice(0, -1), ...next];
+      older = olderThan(rows);
+    }
     const restore = keepFocus();
-    list.replaceChildren(...rows);
+    if (told?.unread === 0) for (const row of older) if (row.matches(ROW)) show(row, false);
+    // The older ones are left in place rather than written again: the scroll and the focus stay where they are.
+    const written = (older.length > 0 ? rows.slice(0, -1) : rows).map((row, index) =>
+      inPlace(row, !told || index < first)
+    );
+    const kept = new Set([...written, ...older]);
+    for (const row of [...list.children]) if (!kept.has(row)) row.remove();
+    let at = list.firstElementChild;
+    for (const row of written) {
+      if (row === at) at = at.nextElementSibling;
+      else list.insertBefore(row, at);
+    }
     formatDates(list);
     restore();
     showEmpty();
@@ -207,16 +270,33 @@ export function initPage(
   }
 
   /**
+   * Shows a row read or unread, and answers the button it then offers.
+   *
    * @param {HTMLElement} row
    * @param {boolean} unread
    */
-  function mark(row, unread) {
-    const shown = /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'read' : 'unread'])));
+  function show(row, unread) {
+    const offered = /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'read' : 'unread'])));
     row.dataset.unread = String(unread);
     /** @type {HTMLElement} */ (row.querySelector(buttons([unread ? 'unread' : 'read']))).hidden = true;
-    shown.hidden = false;
-    // The button that was pressed is gone.
-    shown.focus();
+    offered.hidden = false;
+    return offered;
+  }
+
+  /**
+   * The row to show for one the server listed: the one shown already, made as the server has it, unless it is written
+   * anew. So is the row naming the next ones, whose button may have the focus.
+   *
+   * @param {Element} listed
+   * @param {boolean} anew
+   */
+  function inPlace(listed, anew) {
+    const { id, unread, next } = /** @type {HTMLElement} */ (listed).dataset;
+    const row = /** @type {HTMLElement | null} */ (list.querySelector(next ? MORE : `${ROW}[data-id="${id}"]`));
+    if (anew || !row) return listed;
+    if (next) row.dataset.next = next;
+    else show(row, unread === 'true');
+    return row;
   }
 
   /** @param {HTMLElement} row */
@@ -243,7 +323,8 @@ export function initPage(
     const answer = await post(hrefs[action], row.dataset.id);
     if (!answer || stopped) return;
     if (action === 'clear' || (action === 'read' && isUnreadOnly())) drop(row);
-    else mark(row, action === 'unread');
+    // The button that was pressed is gone.
+    else show(row, action === 'unread').focus();
     tell(answer);
   }
 
@@ -320,22 +401,23 @@ export function initPage(
       loadMore();
       return;
     }
-    const link = /** @type {Element} */ (event.target).closest(`${ROW}[data-unread="true"] a[href]`);
-    if (link && leaves(event)) {
+    const link = /** @type {Element} */ (event.target).closest(`${ROW} a[href]`);
+    if (!link) return;
+    const row = /** @type {HTMLElement} */ (link.closest(ROW));
+    if (!isWebUrl(/** @type {string} */ (link.getAttribute('href')))) event.preventDefault();
+    else if (row.dataset.unread === 'true' && leaves(event)) {
       event.preventDefault();
-      follow(link, /** @type {HTMLElement} */ (link.closest(ROW)));
+      follow(link, row);
     }
   }
 
   // The bell was told by the hub: the reader did something on another page, or was told something.
   /** @param {Event} event */
   function heard(event) {
-    if (
-      /** @type {CustomEvent} */ (event).detail?.origin === 'bell' &&
-      /** @type {CustomEvent} */ (event).detail.heard &&
-      loads + posts === 0
-    )
-      reload();
+    const { detail } = /** @type {CustomEvent} */ (event);
+    if (detail?.origin !== 'bell' || !detail.heard) return;
+    owed = detail;
+    catchUp();
   }
 
   function stop() {
@@ -351,7 +433,7 @@ export function initPage(
   showEmpty();
   watch();
 
-  return { stop, reload, loadMore };
+  return { stop, reload: () => reload(), loadMore };
 }
 
 const started = new WeakSet();

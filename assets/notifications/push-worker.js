@@ -5,8 +5,8 @@
 // what a push without a payload says).
 //
 // A push said while a page of the origin has the focus is shown in that page: it is posted it, and its bell
-// tells the host (bell.js), which shows a toast. Otherwise -- every page closed, hidden, or behind another
-// window -- the system shows it. Every other open page is told to ask for its list again, without a toast: its
+// answers and tells the host (bell.js), which shows a toast. Otherwise -- every page closed, hidden, or behind
+// another window, or the one that has the focus without a bell to answer -- the system shows it. Every other open page is told to ask for its list again, without a toast: its
 // bell counts the notification at once, whatever the hub told it. A notification is never shown twice: in the
 // page while its reader looks at it, else by the system.
 //
@@ -62,24 +62,67 @@ function payloadOf(event) {
   };
 }
 
+// How long the bell of the page that has the focus has to answer, before the system shows the notification.
+const ANSWER_TIMEOUT = 1000;
+
+/**
+ * Posts a message to pages, and answers whether the bell of one of them has it: a page without a bell (a sign-in
+ * page, one of another application of the origin) hears nothing.
+ *
+ * @param {CollaborateWindowClient[]} clients
+ * @param {object} message
+ * @returns {Promise<boolean>}
+ */
+function heardBy(clients, message) {
+  return new Promise((resolve) => {
+    /** @type {MessagePort[]} */
+    const ports = [];
+    /** @param {boolean} heard */
+    const settle = (heard) => {
+      clearTimeout(timer);
+      for (const port of ports) port.close();
+      resolve(heard);
+    };
+    const timer = setTimeout(() => settle(false), ANSWER_TIMEOUT);
+    for (const client of clients) {
+      const { port1, port2 } = new MessageChannel();
+      ports.push(port1);
+      port1.onmessage = () => settle(true);
+      client.postMessage(message, [port2]);
+    }
+  });
+}
+
 /** @param {CollaboratePushEvent} event */
 async function received(event) {
   const notification = payloadOf(event);
   const open = await windows();
   const focused = open.filter((client) => client.focused);
-  for (const client of open)
-    client.postMessage(
-      client.focused
-        ? { type: 'collaborate:notification', id: notification.id, body: notification.body, url: notification.url }
-        : { type: 'collaborate:notifications-changed' }
-    );
-  if (focused.length > 0) return;
+  for (const client of open) if (!client.focused) client.postMessage({ type: 'collaborate:notifications-changed' });
+  const { id, body, url } = notification;
+  if (focused.length > 0 && (await heardBy(focused, { type: 'collaborate:notification', id, body, url }))) return;
   await worker.registration.showNotification(notification.title, {
     body: notification.body,
     icon: notification.icon,
     tag: notification.tag,
     data: { id: notification.id, url: notification.url },
   });
+}
+
+/**
+ * The page a notification leads to, the home page for one that leads to none (or to what is no page: a script).
+ *
+ * @param {string | null | undefined} url
+ */
+function targetOf(url) {
+  const { origin } = worker.location;
+  try {
+    const target = new URL(url || '/', origin);
+    if (['http:', 'https:'].includes(target.protocol)) return target.href;
+  } catch {
+    // No URL at all.
+  }
+  return new URL('/', origin).href;
 }
 
 /**
@@ -100,7 +143,7 @@ async function clicked(data) {
       // Unread still: the page shows it so.
     }
   }
-  const target = new URL(data.url || '/', worker.location.origin).href;
+  const target = targetOf(data.url);
   const open = await windows();
   // The pages left open count it read at once, whatever the hub told them.
   for (const client of open) client.postMessage({ type: 'collaborate:notifications-changed' });

@@ -4,7 +4,7 @@
 interface CollaborateWindowClient {
   readonly url: string;
   readonly focused: boolean;
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
   focus(): Promise<CollaborateWindowClient>;
   navigate(url: string): Promise<CollaborateWindowClient | null>;
 }

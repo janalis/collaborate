@@ -284,6 +284,26 @@ describe('one row', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  test('never follows a link that is no page of the web, read or not', async () => {
+    const fetcher = server({ 'POST /n/read': () => counts(0) });
+    const url = 'javascript:alert(1)';
+    const { navigate } = start(
+      render([
+        { id: 2, url },
+        { id: 1, url, unread: false },
+      ]),
+      { fetcher }
+    );
+    for (const id of [1, 2]) {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      rowOf(id).querySelector('a').dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    await settle();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   test('follows nothing once the page stopped, and follows with the location of the page by default', async () => {
     const answer = later();
     const { page, navigate } = start(render([{ id: 1, url: '/one' }]), {
@@ -389,11 +409,146 @@ describe('the confirmation', () => {
 });
 
 describe('what the bell heard', () => {
+  const tell = (detail) => document.dispatchEvent(new CustomEvent('collaborate:notifications-changed', { detail }));
+  const shown = () => [...list().children].map((item) => item.dataset.id ?? `more:${item.dataset.next}`);
+
+  test('keeps the older rows the reader loaded, and the focus and the place they have', async () => {
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 7 }, { id: 5, unread: false }, { id: 4 }], '/n/all?before=4')),
+      'GET /n/all?before=4': () => html(rows([{ id: 3 }, { id: 2 }], '/n/all?before=2')),
+    });
+    start(render([{ id: 6 }, { id: 5 }, { id: 4 }, { id: 3 }, { id: 2 }], { next: '/n/all?before=2' }), { fetcher });
+    const [older, first] = [rowOf(3), rowOf(5)];
+    button(3, 'clear').focus();
+    tell({ origin: 'bell', heard: true, unread: 4 });
+    await vi.waitFor(() => expect(rowOf(7)).not.toBeNull());
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // What the first page shows is the server's, cleared row 6 included; what follows is as it was.
+    expect(shown()).toEqual(['7', '5', '4', '3', '2', 'more:/n/all?before=2']);
+    expect(rowOf(5)).not.toBe(first);
+    expect(rowOf(5).dataset.unread).toBe('false');
+    expect(rowOf(3)).toBe(older);
+    expect(rowOf(3).dataset.unread).toBe('true');
+    expect(document.activeElement).toBe(button(3, 'clear'));
+    expect(Observer.last.observed).toEqual([list().lastElementChild]);
+  });
+
+  test('shows the older rows as the server has them, one read or cleared elsewhere included', async () => {
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 9 }, { id: 8 }], '/n/all?before=8')),
+      'GET /n/all?before=8': () => html(rows([{ id: 7, unread: false }, { id: 5 }], '/n/all?before=5')),
+      'GET /n/all?before=5': () => html(rows([{ id: 4, unread: true }, { id: 3 }], '/n/all?before=3')),
+    });
+    const before = [{ id: 8 }, { id: 7 }, { id: 6 }, { id: 5 }, { id: 4, unread: false }];
+    start(render(before, { next: '/n/all?before=4' }), { fetcher });
+    const [read, kept] = [rowOf(7), rowOf(5)];
+    button(6, 'clear').focus();
+    tell({ origin: 'bell', heard: true, unread: 5 });
+    await vi.waitFor(() => expect(rowOf(9)).not.toBeNull());
+    expect(shown()).toEqual(['9', '8', '7', '5', '4', '3', 'more:/n/all?before=3']);
+    expect([...list().children].map((item) => item.dataset.unread)).toEqual([
+      ...['true', 'true', 'false', 'true', 'true', 'true'],
+      undefined,
+    ]);
+    expect(rowOf(7)).toBe(read);
+    expect(rowOf(5)).toBe(kept);
+    expect(button(7, 'read').hidden).toBe(true);
+    expect(button(4, 'read').hidden).toBe(false);
+    // The keys were on a row cleared elsewhere: they go on from the one after it, not from the top of the page.
+    expect(document.activeElement).toBe(button(5, 'clear'));
+  });
+
+  test('keeps the focus on the button of the older rows, which then asks for the ones after the last shown', async () => {
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 5 }, { id: 4 }], '/n/all?before=4')),
+      'GET /n/all?before=4': () => html(rows([{ id: 3 }, { id: 2 }], '/n/all?before=2')),
+      'GET /n/all?before=2': () => html(rows([{ id: 1 }])),
+    });
+    start(render([{ id: 4 }, { id: 3 }], { next: '/n/all?before=3' }), { fetcher });
+    const older = list().lastElementChild.querySelector('button');
+    older.focus();
+    tell({ origin: 'bell', heard: true, unread: 5 });
+    await vi.waitFor(() => expect(shown()).toEqual(['5', '4', '3', '2', 'more:/n/all?before=2']));
+    expect(document.activeElement).toBe(older);
+    older.click();
+    await vi.waitFor(() => expect(shown()).toEqual(['5', '4', '3', '2', '1']));
+  });
+
+  test('drops the older rows asked for once the reader cleared them all', async () => {
+    const pending = later();
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 3 }], '/n/all?before=3')),
+      'GET /n/all?before=3': pending.route,
+      'POST /n/clear': counts(0),
+    });
+    start(render([{ id: 3 }, { id: 2 }]), { fetcher });
+    tell({ origin: 'bell', heard: true, unread: 2 });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+    document.querySelector('[data-action="clearAll"]').click();
+    await vi.waitFor(() => expect(shown()).toEqual([]));
+    pending.resolve(html(rows([{ id: 2 }])));
+    await settle();
+    expect(shown()).toEqual([]);
+  });
+
+  test('keeps the older rows the server could not list, read once it counts none unread', async () => {
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 3, unread: false }], '/n/all?before=3')),
+      'GET /n/all?before=3': () => new Response('', { status: 500 }),
+    });
+    start(render([{ id: 3 }, { id: 2 }], { next: '/n/all?before=2' }), { fetcher });
+    tell({ origin: 'bell', heard: true, unread: 0 });
+    await vi.waitFor(() => expect(rowOf(2).dataset.unread).toBe('false'));
+    expect(button(2, 'read').hidden).toBe(true);
+    expect(button(2, 'unread').hidden).toBe(false);
+    expect(shown()).toEqual(['3', '2', 'more:/n/all?before=2']);
+  });
+
+  test('starts again from the first page when nothing tells what is between it and the rows shown', async () => {
+    let answer = rows([{ id: 9 }, { id: 8 }], '/n/all?before=8');
+    const fetcher = server({ 'GET /n/all': () => html(answer) });
+    start(render([{ id: 3 }, { id: 2 }]), { fetcher });
+    tell({ origin: 'bell', heard: true, unread: 9 });
+    await vi.waitFor(() => expect(shown()).toEqual(['9', '8', 'more:/n/all?before=8']));
+    // The first page is all there is: the others were cleared.
+    answer = rows([{ id: 9 }]);
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    await vi.waitFor(() => expect(shown()).toEqual(['9']));
+  });
+
+  test('asks once the server answered what the page was waiting for, and once for all it heard meanwhile', async () => {
+    const pending = later();
+    const fetcher = server({
+      'GET /n/all': () => html(rows([{ id: 2 }, { id: 1, unread: false }])),
+      'POST /n/read': pending.route,
+    });
+    const { page } = start(render([{ id: 1 }]), { fetcher });
+    button(1, 'read').click();
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    tell({ origin: 'bell', heard: true, unread: 1 });
+    pending.resolve(counts(1));
+    await vi.waitFor(() => expect(rowOf(2)).not.toBeNull());
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    // A page that stopped meanwhile asks nothing.
+    const other = later();
+    fetcher.mockImplementation(other.route);
+    button(2, 'read').click();
+    tell({ origin: 'bell', heard: true, unread: 0 });
+    page.stop();
+    other.resolve(counts(0));
+    await settle();
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   test('asks for the listing again, unless the page is waiting for the server', async () => {
     const pending = later();
-    const fetcher = server({ 'GET /n/all': html(rows([{ id: 2 }, { id: 1 }])), 'POST /n/read': pending.route });
+    const fetcher = server({
+      'GET /n/all': html(rows([{ id: 2 }, { id: 1, unread: false }])),
+      'POST /n/read': pending.route,
+    });
     start(render([{ id: 1 }]), { fetcher });
-    const tell = (detail) => document.dispatchEvent(new CustomEvent('collaborate:notifications-changed', { detail }));
     tell({ origin: 'page', heard: true });
     tell({ origin: 'bell', heard: false });
     tell(null);

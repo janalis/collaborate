@@ -246,6 +246,60 @@ test('resolves scroll and layout changes and hides missing anchors', async () =>
   expect(document.querySelector('.collaborate-cursor').hidden).toBe(true);
 });
 
+test('a pointer out of sight stays hidden while another peer moves, and shows again once in sight', async () => {
+  await start();
+  receive();
+  receive({ userId: 3, clientId: 'other-client-12345' });
+  await vi.advanceTimersByTimeAsync(20);
+  const cursor = document.querySelector('.collaborate-cursor[data-user-id="2"]');
+  expect(cursor.hidden).toBe(false);
+  // Alice's target is scrolled out of view: nothing of it is under the point.
+  document.elementFromPoint = vi.fn(() => null);
+  document.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(true);
+  const looked = document.elementFromPoint.mock.calls.length;
+  receive({ userId: 3, clientId: 'other-client-12345', sequence: 2, anchor: { ...anchor, x: 1 } });
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(true);
+  // Nor is it measured for that: the peer that moved alone is.
+  expect(document.elementFromPoint.mock.calls.length).toBe(looked + 1);
+  document.elementFromPoint = vi.fn(() => document.querySelector('button'));
+  document.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(40);
+  expect(cursor.hidden).toBe(false);
+});
+
+test('a hidden tab shares nothing of an edit a peer makes in it', async () => {
+  document.querySelector('main').innerHTML =
+    '<form data-collaborate><button id="target">Target</button><input name="title" value="Draft"></form>';
+  await start();
+  const input = document.querySelector('input');
+  input.focus();
+  now = 1000;
+  await vi.advanceTimersByTimeAsync(1000);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  const sent = () =>
+    fetcher.mock.calls.filter(([url]) => url === '/events').map(([, { body }]) => JSON.parse(body).kind);
+  expect(sent().at(-1)).toBe('leave');
+  const before = sent().length;
+  // The draft stays connected while the tab is hidden: a replay writes the field, and dispatches its input.
+  input.value = 'Drafted';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  now = 3000;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent()).toHaveLength(before);
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  document.dispatchEvent(new Event('visibilitychange'));
+  now = 5000;
+  await vi.advanceTimersByTimeAsync(10);
+  now = 6000;
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent().slice(before, before + 2)).toEqual(['hello', 'move']);
+});
+
 test('lays the pointers out again once the page resizes', async () => {
   let resized;
   vi.stubGlobal(

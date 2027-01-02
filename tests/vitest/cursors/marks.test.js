@@ -51,6 +51,11 @@ afterEach(() => {
 test('a sentence has its placeholders filled', () => {
   expect(format('%name% is %place%', { name: 'Ana', place: 'here' })).toBe('Ana is here');
   expect(format(undefined, { name: 'Ana' })).toBe('');
+  expect(format('%name% has %what%', { name: 'Ana' })).toBe('Ana has %what%');
+  // A name is written as it is, whatever a replacement would read in it.
+  expect(format('%name% is %place%, 100%', { name: "A$$AP $& %place% $'", place: 'here' })).toBe(
+    "A$$AP $& %place% $' is here, 100%"
+  );
 });
 
 test('the records peers are on are marked with their initials, in their colours, a row at the end of its cell', () => {
@@ -184,6 +189,18 @@ test('a popup without a placeholder gets a line of its own, removed as it closes
   expect(line.parentElement).toBe(dialog.querySelector('[data-collaborate-popup]'));
   marks.drawPopupLine(false);
   expect(line.isConnected).toBe(false);
+});
+
+test('the line goes in the popup open here, not in a closed one of its kind before it', () => {
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<dialog id="other" open><div data-key="b" data-collaborate-popup="share"></div></dialog>'
+  );
+  see(1, { popup: { kind: 'share', key: 'b' } });
+  marks.drawPopupLine(true);
+  marks.drawPopupLine(true);
+  expect(document.querySelector('#other .collaborate-popup-presence').textContent).toBe('UShared with User 1.');
+  expect(document.querySelector('#share [data-collaborate-popup-line]')).toBeNull();
 });
 
 test('a found peer is pointed out a moment', () => {

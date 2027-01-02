@@ -85,6 +85,19 @@ export async function postChange(url, id = null, fetcher = backgroundFetch, toke
 }
 
 /**
+ * Whether a link leads to a page, relative to this one or on the web: following `javascript:` would run it.
+ *
+ * @param {string} url
+ */
+export function isWebUrl(url) {
+  try {
+    return ['http:', 'https:'].includes(new URL(url, location.href).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A click that leaves the page for the link, rather than opening it in another tab or window.
  *
  * @param {MouseEvent} event

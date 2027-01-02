@@ -13,6 +13,7 @@ import {
   sameKey,
   settingsOf,
 } from '../../../assets/notifications/bell.js';
+import { isWebUrl } from '../../../assets/notifications/shared.js';
 
 const SETTINGS = {
   src: '/notifications',
@@ -114,7 +115,15 @@ function start(root, options = {}) {
   const hub = options.hub === undefined ? fakeHub() : options.hub;
   const fetcher = options.fetcher ?? server();
   const navigate = vi.fn();
-  const bell = initBell(root, { hub, fetcher, navigate, announced: new Set(), serviceWorker: null, ...options });
+  const bell = initBell(root, {
+    hub,
+    fetcher,
+    navigate,
+    announced: new Set(),
+    unsaid: new Set(),
+    serviceWorker: null,
+    ...options,
+  });
   if (bell) running.push(bell);
   return { bell, hub, fetcher, navigate };
 }
@@ -181,6 +190,13 @@ describe('helpers', () => {
     const nodes = parseFragment('<p>a</p><script>window.ran = true</script>');
     expect(nodes.map((node) => node.nodeName)).toEqual(['P', 'SCRIPT']);
     expect(window.ran).toBeUndefined();
+  });
+
+  test('tells a page of the web from any other link', () => {
+    for (const url of ['/files/7', '?a=b:c', 'https://example.com/', 'HTTP://example.com/'])
+      expect(isWebUrl(url)).toBe(true);
+    for (const url of ['javascript:alert(1)', ' java\nscript:alert(1)', 'data:text/html,x', 'http://['])
+      expect(isWebUrl(url)).toBe(false);
   });
 
   test('fetches a fragment, and nothing of an error, a redirection or a network failure', async () => {
@@ -394,6 +410,27 @@ describe('the list', () => {
     }
   });
 
+  test('lets no answer that comes late replace a newer list', async () => {
+    const answers = [];
+    const fetcher = vi.fn(() => new Promise((resolve) => answers.push(resolve)));
+    const root = render([{ id: 1 }]);
+    const { bell } = start(root, { fetcher });
+    const [first, second] = [bell.refresh(), bell.refresh()];
+    answers[1](html(list([{ id: 3 }, { id: 2 }, { id: 1 }])));
+    await second;
+    answers[0](html(list([{ id: 2 }, { id: 1 }])));
+    await first;
+    expect(badgeOf(root).textContent).toBe('3');
+    expect(menuOf(root).querySelector('[data-id="3"]')).not.toBeNull();
+    // One whose newer request failed is still the latest known.
+    const [third, fourth] = [bell.refresh(), bell.refresh()];
+    answers[3](new Response('', { status: 500 }));
+    await fourth;
+    answers[2](html(list([{ id: 4 }])));
+    await third;
+    expect(menuOf(root).querySelector('[data-id="4"]')).not.toBeNull();
+  });
+
   test('never moves its list under the pointer: an open menu is refreshed once closed', async () => {
     vi.useFakeTimers();
     const root = render([{ id: 1 }]);
@@ -496,6 +533,24 @@ describe('reading', () => {
     });
   });
 
+  test('keeps the focus in the menu when the button that marked all of them read goes', async () => {
+    const root = render([{ id: 2 }, { id: 1 }]);
+    const { bell } = start(root, { fetcher: server({ 'POST /notifications/read': () => counts(0, 2) }) });
+    const all = menuOf(root).querySelector('.collaborate-notifications__read-all');
+    all.focus();
+    all.click();
+    await vi.waitFor(() => expect(all.isConnected).toBe(false));
+    expect(document.activeElement).toBe(menuOf(root).querySelector('[data-id="2"]'));
+    bell.stop();
+    // The focus elsewhere stays there.
+    const other = render([{ id: 2 }]);
+    start(other, { fetcher: server({ 'POST /notifications/read': () => counts(0, 1) }) });
+    toggleOf(other).focus();
+    menuOf(other).querySelector('.collaborate-notifications__read-all').click();
+    await vi.waitFor(() => expect(badgeOf(other).hidden).toBe(true));
+    expect(document.activeElement).toBe(toggleOf(other));
+  });
+
   test('leaves them as they are when the server could not be told', async () => {
     const root = render([{ id: 1 }]);
     const fetcher = server({ 'POST /notifications/read': new Response('', { status: 500 }) });
@@ -543,6 +598,33 @@ describe('reading', () => {
     menuOf(root).querySelector('[data-id="1"]').dispatchEvent(click);
     expect(prevented).toBe(false);
     await vi.waitFor(() => expect(badgeOf(root).hidden).toBe(true));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  test('never follows nor hands over a link that is no page of the web', async () => {
+    vi.useFakeTimers();
+    const root = render([
+      { id: 2, url: 'javascript:alert(1)' },
+      { id: 1, url: 'javascript:alert(1)', unread: false },
+    ]);
+    const fetcher = server({
+      'POST /notifications/read': () => counts(0, 2),
+      'GET /notifications': () => html(list([{ id: 3, url: 'javascript:alert(1)' }])),
+    });
+    const told = record('collaborate:notification');
+    const { bell, navigate } = start(root, { fetcher });
+    const press = (id) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      menuOf(root).querySelector(`[data-id="${id}"]`).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(press(1)).toBe(true);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(press(2)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(badgeOf(root).hidden).toBe(true);
+    await bell.refresh();
+    expect(told).toEqual([{ id: '3', text: 'Notification 3', url: null }]);
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -678,6 +760,32 @@ describe('the hub and the service worker', () => {
     alone.bell.stop();
   });
 
+  test('follows the hub again once a page entered without loading brings another grant', async () => {
+    const root = render([{ id: 1 }]);
+    const fetcher = server({ 'GET /notifications': () => html(list([{ id: 2 }, { id: 1 }])) });
+    const { bell, hub } = start(root, { fetcher });
+    const enter = (detail) => document.dispatchEvent(new CustomEvent('collaborate:enter', { detail }));
+    // Nothing was refused: the hub itself carries the grant.
+    enter({ grant: 'second' });
+    expect(hub.join).toHaveBeenCalledOnce();
+    hub.members[0].denied();
+    enter(undefined);
+    enter({ room: 'other' });
+    expect(hub.join).toHaveBeenCalledOnce();
+    enter({ grant: 'third' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+    hub.members.at(-1).opened();
+    expect(root.dataset.connected).toBe('true');
+    // What was published while nobody listened is asked for.
+    await vi.waitFor(() => expect(badgeOf(root).textContent).toBe('2'));
+    enter({ grant: 'fourth' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+    hub.members.at(-1).denied();
+    bell.stop();
+    enter({ grant: 'fifth' });
+    expect(hub.join).toHaveBeenCalledTimes(2);
+  });
+
   test('hears the service worker: asks for its list, and tells the host of the notification once', async () => {
     vi.useFakeTimers();
     const root = render([]);
@@ -685,13 +793,17 @@ describe('the hub and the service worker', () => {
     const serviceWorker = new EventTarget();
     const told = record('collaborate:notification');
     start(root, { fetcher, serviceWorker });
-    const message = (data) => serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data }));
+    const message = (data, ports = []) =>
+      serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data, ports }));
     message({ type: 'other' });
     message(null);
     // Counted while another page or the system says it: the list again, without a word.
     message({ type: 'collaborate:notifications-changed' });
     message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' });
-    message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' });
+    // The worker is told the page says it: the system need not.
+    const port = { postMessage: vi.fn() };
+    message({ type: 'collaborate:notification', id: 7, body: 'Seven', url: '/seven' }, [port]);
+    expect(port.postMessage).toHaveBeenCalledOnce();
     message({ type: 'collaborate:notification', id: 8, body: { html: true } });
     message({ type: 'collaborate:notification', id: null });
     message({ type: 'collaborate:notification' });
@@ -805,14 +917,43 @@ describe('web push', () => {
     expect(button().getAttribute('aria-checked')).toBe('true');
     const told = record('collaborate:notification');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-    const message = (data) => env.serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data }));
+    const port = { postMessage: vi.fn() };
+    const message = (data) =>
+      env.serviceWorker.dispatchEvent(Object.assign(new Event('message'), { data, ports: [port] }));
     message({ type: 'collaborate:notification', id: 21, body: 'Behind', url: null });
     expect(told).toEqual([]);
+    // Nor does it answer the worker, which has the system show it.
+    expect(port.postMessage).not.toHaveBeenCalled();
     // Announced once all the same: it is not said when the page gets the focus back.
     focus.mockReturnValue(true);
     message({ type: 'collaborate:notification', id: 21, body: 'Behind', url: null });
     message({ type: 'collaborate:notification', id: 22, body: 'Looked at', url: null });
     expect(told).toEqual([{ id: '22', text: 'Looked at', url: null }]);
+  });
+
+  test('leaves to the system what the list brought while the page had not the focus, pushed once it has it back', async () => {
+    const env = browser({ permission: 'granted', existing: [1, 2, 3] });
+    const routes = pushRoutes({ 'GET /notifications': () => html(list([{ id: 30, text: 'Thirty' }])) });
+    const { bell } = await pushStart(env, routes);
+    const told = record('collaborate:notification');
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    await bell.refresh();
+    focus.mockReturnValue(true);
+    const port = { postMessage: vi.fn() };
+    const message = (id) =>
+      env.serviceWorker.dispatchEvent(
+        Object.assign(new Event('message'), {
+          data: { type: 'collaborate:notification', id, body: 'Body', url: null },
+          ports: [port],
+        })
+      );
+    message(30);
+    // The page said nothing of it, and does not say it does: the worker has the system show it.
+    expect(told).toEqual([]);
+    expect(port.postMessage).not.toHaveBeenCalled();
+    message(31);
+    expect(told).toEqual([{ id: '31', text: 'Body', url: null }]);
+    expect(port.postMessage).toHaveBeenCalledOnce();
   });
 
   test('stays hidden where web push is off', () => {

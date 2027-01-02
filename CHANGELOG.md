@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-02
+
 ### Security
 
 - In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer
@@ -1078,7 +1080,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `FormContextInterface` (which record a page edits).
 - English and French translations.
 
-[Unreleased]: https://github.com/janalis/collaborate/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/janalis/collaborate/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/janalis/collaborate/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/janalis/collaborate/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/janalis/collaborate/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/janalis/collaborate/compare/v0.7.1...v0.7.2

@@ -510,7 +510,7 @@ final class WatcherTest extends TestCase
 
                 return ['mrs'];
             },
-            'drupalorg: git fetch',
+            'drupalorg: !7: git fetch',
         ];
         yield 'a refused note' => [
             static function (self $test): array {
@@ -769,6 +769,40 @@ final class WatcherTest extends TestCase
         );
     }
 
+    public function testGoesOnAfterAMergeRequestWhoseForkCannotBeFetched(): void
+    {
+        $this->mergeRequests([$this->mergeRequestOf(7), $this->mergeRequestOf(8, sha: 'def456')]);
+        $this->ghJson(['pr', 'list'], []);
+        $this->command(['gh', 'pr', 'create'], "u\n");
+        $this->command(
+            ['git', 'fetch'],
+            '',
+            128,
+            static fn(array $command): bool => \in_array('+feature-7:refs/drupalorg/mr-7', $command, true),
+            'repository not found',
+        );
+
+        [$status, $output, $error] = $this->watch(['mrs']);
+
+        // The run still fails: a maintainer looks at the merge request that could not be mirrored.
+        self::assertSame(1, $status);
+        self::assertSame("Could not mirror !7.\nPushed drupalorg/mr-8.\nOpen a pull request for !8.\n", $output);
+        self::assertStringStartsWith('drupalorg: !7: git fetch ', $error);
+        self::assertStringEndsWith(": repository not found\n", $error);
+    }
+
+    public function testNamesEveryMergeRequestItCouldNotMirror(): void
+    {
+        $this->mergeRequests([$this->mergeRequestOf(7), $this->mergeRequestOf(8)]);
+        $this->command(['gh', 'pr', 'list'], '', 1, error: 'no answer');
+
+        [$status, $output, $error] = $this->watch(['mrs']);
+
+        self::assertSame([1, "Could not mirror !7.\nCould not mirror !8.\n"], [$status, $output]);
+        self::assertStringContainsString('drupalorg: !7: gh pr list', $error);
+        self::assertStringContainsString("no answer\n!8: gh pr list", $error);
+    }
+
     public function testGoesOnAfterAMergeRequestWhosePullRequestIsCurrent(): void
     {
         $this->mergeRequests([$this->mergeRequestOf(7), $this->mergeRequestOf(8, sha: 'def456')]);
@@ -989,7 +1023,7 @@ final class WatcherTest extends TestCase
         );
     }
 
-    /** @return iterable<string, array{\Closure(self): list<string>, string}> */
+    /** @return iterable<string, array{0: \Closure(self): list<string>, 1: string, 2?: string}> */
     public static function exactFailures(): iterable
     {
         yield 'a failing gh' => [
@@ -1008,7 +1042,8 @@ final class WatcherTest extends TestCase
 
                 return ['mrs'];
             },
-            "drupalorg: git fetch --quiet --no-tags origin main: denied\n",
+            "drupalorg: !7: git fetch --quiet --no-tags origin main: denied\n",
+            "Could not mirror !7.\n",
         ];
         yield 'a redirected note' => [
             static function (self $test): array {
@@ -1031,9 +1066,9 @@ final class WatcherTest extends TestCase
 
     /** @param \Closure(self): list<string> $setUp */
     #[DataProvider('exactFailures')]
-    public function testReportsWhatFailedExactly(\Closure $setUp, string $message): void
+    public function testReportsWhatFailedExactly(\Closure $setUp, string $message, string $output = ''): void
     {
-        self::assertSame([1, '', $message], $this->watch($setUp($this), token: 'secret'));
+        self::assertSame([1, $output, $message], $this->watch($setUp($this), token: 'secret'));
     }
 
     public function testRunsItsCommandsInTheWorkingDirectory(): void

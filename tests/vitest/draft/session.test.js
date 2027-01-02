@@ -2816,6 +2816,16 @@ describe('a select whose grant names its options', () => {
   const appended = (fetcher) =>
     fetcher.mock.calls.filter(([url]) => url === '/append').map(([, options]) => JSON.parse(options.body).value);
 
+  const peer = (state, value, more = {}) => ({
+    id: `peer-${state.revision + 1}`,
+    field: 'Record[type]',
+    kind: 'value',
+    version: state.events.length,
+    revision: ++state.revision,
+    value,
+    ...more,
+  });
+
   /** A page whose pick is not sent yet when its grant is renewed without it. */
   const renewed = async () => {
     const page = fixture(html('a', 'b', 'c'), fields('a', 'b', 'c'));
@@ -2865,15 +2875,7 @@ describe('a select whose grant names its options', () => {
     // Neither saved nor given up: a page reloaded on its own would lose it.
     expect(form.dataset.collaborateState).toBe('draft');
     expect(session.clean()).toBe(false);
-    const peer = (value) => ({
-      id: `peer-${state.revision + 1}`,
-      field: 'Record[type]',
-      kind: 'value',
-      version: state.revision,
-      revision: ++state.revision,
-      value,
-    });
-    state.events.push(peer('b'));
+    state.events.push(peer(state, 'b'));
     await session.pull();
     expect(select.value).toBe('added');
     // Nor replaced by the record's as its user keeps the draft.
@@ -2881,11 +2883,30 @@ describe('a select whose grant names its options', () => {
     await session.reconcile(true);
     expect(select.value).toBe('added');
     // The record saved with it, by this page's form.
-    state.events.push(peer('added'));
+    state.events.push(peer(state, 'added'));
     state.savedRevision = state.revision;
     await session.pull();
     expect(session.clean()).toBe(true);
     expect(form.dataset.collaborateState).toBe('saved');
+  });
+
+  test('keeps an option of the page’s own when its host renders the control again with it', async () => {
+    const { session, form, state, fetcher } = fixture(html('a', 'b', 'added'), fields('a', 'b'));
+    await session.ready;
+    state.events.push(peer(state, 'b'));
+    await session.pull();
+    pick(form.querySelector('select'), 'added');
+    form.querySelector('select').outerHTML = html('a', 'b', 'added').replace('<option>added', '<option selected>added');
+    await new Promise((resolve) => setTimeout(resolve));
+    await session.flush();
+    expect(form.querySelector('select').value).toBe('added');
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.local()).toBe(true);
+    expect(form.dataset.collaborateState).toBe('draft');
+    pick(form.querySelector('select'), 'a');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['a']);
+    expect(session.local()).toBe(false);
   });
 
   test('keeps that option when the pick before it was under way', async () => {

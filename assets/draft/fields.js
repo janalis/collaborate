@@ -49,6 +49,7 @@ function escapedText(label, id) {
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
  * @property {() => boolean} withheld whether it holds a value its grant does not let the field have
+ * @property {() => PendingValue | null | undefined} unsent its user's value, the draft given it or not
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
@@ -148,6 +149,7 @@ export function valueAdapter(session, show, drops = () => false, offered = () =>
   return {
     next: () => (pending && !withheld() ? { ...pending, version } : null),
     withheld,
+    unsent: () => pending,
     receive(event) {
       if (event.version < version) return;
       version = event.version + 1;
@@ -257,12 +259,16 @@ export function initializeValue(session, control, name, state) {
     undefined,
     offered
   );
+  const rendered = JSON.stringify(read());
   // What a draft started with may be another's to choose: the control stays as the server built it.
   if (offered(state.initial)) render(state.initial);
   else observed = JSON.stringify(read());
-  // A control a host rendered again: what was picked in the one before and not sent yet.
+  // A control a host rendered again: what was picked in the one before and not sent yet. One the grant does not name
+  // stays the page's while the host renders it chosen.
+  const prior = /** @type {ValueAdapter | undefined} */ (session.adapters.get(name));
+  const held = prior?.withheld?.() ? prior.unsent() : null;
   const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
-    session.adapters.get(name)?.next()
+    JSON.stringify(held?.value) === rendered ? held : prior?.next()
   );
   session.adapters.get(name)?.destroy?.();
   session.register(name, adapter);

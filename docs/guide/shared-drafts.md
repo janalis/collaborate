@@ -115,10 +115,11 @@ server refuses a value an editor is not offered.
   kept on that page, and shared once saved. To share it as it is picked, set the
   field's `collaborate_open_choices` form option to `true`: the field then takes
   any value from the draft.
-- When the record was saved elsewhere with a choice an editor is not offered,
-  **Keep shared draft** leaves the conflict as it is until they pick one of
-  theirs in that field: keeping the draft would otherwise undo a choice they
-  cannot see.
+- A choice an editor is not offered holds their save when a colleague picked it
+  since their page opened, or the record was saved elsewhere with it: the page
+  shows the conflict, which **Keep shared draft** leaves as it is until they pick
+  one of theirs in that field. Saved, their form would otherwise undo a choice
+  they cannot see.
 - A form names 256 KiB of choices at most, its shortest lists first, and fewer
   when its grant would not fit
   [`drafts.max_request_bytes`](./configuration#drafts). The fields left take any

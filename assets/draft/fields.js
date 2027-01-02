@@ -50,6 +50,8 @@ function escapedText(label, id) {
  * @property {(value: unknown, extra?: object) => void} send
  * @property {() => boolean} withheld whether it holds a value its grant does not let the field have
  * @property {() => PendingValue | null | undefined} unsent its user's value, the draft given it or not
+ * @property {() => boolean} [skipped] whether the draft's value is not shown, its user not offered it
+ * @property {() => void} [reshow] shows it once a renewed grant offers it
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
@@ -239,22 +241,34 @@ export function initializeValue(session, control, name, state) {
   };
   /**
    * Whether the grant lets this field hold a value: one of the options its control was built with, when it names
-   * them. Another is refused by the server, and is not this user's to choose, nor to show as theirs.
+   * them. A field a renewed grant leaves out holds none. Another is refused by the server, and is not this user's to choose, nor to show as theirs.
    *
    * @param {any} value
    */
   const offered = (value) => {
-    const options = session.definition(name)?.options;
+    const definition = session.definition(name);
+    if (!definition) return false;
+    const { options } = definition;
     return !options || [value ?? []].flat().every((choice) => options.includes(String(choice)));
   };
-  // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code
-  // that derives one field from others listens for `collaborate:applied` instead.
+  /** @type {Pick<DraftEvent, 'value' | 'labels'> | null} the draft's value, its user not offered it */
+  let skipped = null;
+  /**
+   * A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code that
+   * derives one field from others listens for `collaborate:applied` instead.
+   *
+   * @param {Pick<DraftEvent, 'value' | 'labels'>} event
+   */
+  const receive = (event) => {
+    render(event.value, event.labels);
+    controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
+  };
   const adapter = valueAdapter(
     session,
     (event, pending) => {
-      if (pending || !offered(event.value)) return;
-      render(event.value, event.labels);
-      controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
+      skipped = offered(event.value) || JSON.stringify(event.value) === JSON.stringify(read()) ? null : event;
+      if (pending || skipped) return;
+      receive(event);
     },
     undefined,
     offered
@@ -262,7 +276,10 @@ export function initializeValue(session, control, name, state) {
   const rendered = JSON.stringify(read());
   // What a draft started with may be another's to choose: the control stays as the server built it.
   if (offered(state.initial)) render(state.initial);
-  else observed = JSON.stringify(read());
+  else {
+    observed = rendered;
+    if (JSON.stringify(state.initial) !== rendered) skipped = { value: state.initial };
+  }
   // A control a host rendered again: what was picked in the one before and not sent yet. One the grant does not name
   // stays the page's while the host renders it chosen.
   const prior = /** @type {ValueAdapter | undefined} */ (session.adapters.get(name));
@@ -278,6 +295,12 @@ export function initializeValue(session, control, name, state) {
     // Under its own id: the batch may be under way.
     adapter.send(value, { id, ...(names && { labels: names }) });
   }
+  adapter.skipped = () => Boolean(skipped) && !adapter.unsent();
+  adapter.reshow = () => {
+    if (!skipped || !offered(skipped.value)) return;
+    if (!adapter.unsent()) receive(skipped);
+    skipped = null;
+  };
   /** @param {unknown} value */
   adapter.adopt = (value) => {
     if (!offered(value)) return false;

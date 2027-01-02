@@ -2909,6 +2909,122 @@ describe('a select whose grant names its options', () => {
     expect(session.local()).toBe(false);
   });
 
+  /** A page whose colleague picked what its user is not offered. */
+  const skipping = async () => {
+    const page = fixture(html('a', 'c'), fields('a', 'c'));
+    const { session, form, state, fetcher, configuration } = page;
+    await session.ready;
+    const transport = fetcher.getMockImplementation();
+    const offer = { options: ['a', 'c'] };
+    const renewed = () => ({
+      ...configuration,
+      grant: `${btoa(JSON.stringify({ fields: fields(...offer.options) }))}.renewed`,
+    });
+    fetcher.mockImplementation(async (url, options) =>
+      options.method ? transport(url, options) : Response.json({ configuration: renewed(), tokens: {} })
+    );
+    state.events.push(peer(state, 'b', { labels: { b: 'Bee' } }));
+    Object.assign(state.fields['Record[type]'], { value: 'b', version: 1 });
+    await session.pull();
+    expect(form.querySelector('select').value).toBe('a');
+    const posted = vi.fn((event) => event.preventDefault());
+    form.addEventListener('submit', posted);
+    const save = async () => {
+      form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(session.saving).toBe(false));
+    };
+    return { ...page, offer, renewed, posted, save };
+  };
+
+  test('shows what a colleague picked once a renewed grant offers it, before a Save posts the form', async () => {
+    const { form, offer, posted, save } = await skipping();
+    offer.options = ['a', 'b', 'c'];
+    await save();
+    expect(posted).toHaveBeenCalledOnce();
+    expect(form.querySelector('select').value).toBe('b');
+    expect(form.querySelector('select').selectedOptions[0].textContent).toBe('Bee');
+  });
+
+  test('keeps its user’s unsent pick when a renewed grant offers the colleague’s', async () => {
+    const { session, form, fetcher, offer, renewed } = await skipping();
+    pick(form.querySelector('select'), 'c');
+    offer.options = ['a', 'b', 'c'];
+    await session.refreshConfiguration(renewed(), false);
+    expect(form.querySelector('select').value).toBe('c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual(['c']);
+  });
+
+  test('saves nothing over a colleague’s pick its user is not offered until they pick one', async () => {
+    const { session, form, state, fetcher, posted, save } = await skipping();
+    await save();
+    expect(posted).not.toHaveBeenCalled();
+    expect(form.dataset.collaborateState).toBe('conflict');
+    expect(session.conflictPanel.hidden).toBe(false);
+    const side = (name) => session.conflictPanel.querySelector(`[data-${name}-field]`).textContent;
+    expect([side('saved'), side('draft')]).toEqual(['a', 'Bee']);
+    // What the draft answers meanwhile names no conflict.
+    await session.pull();
+    expect(session.conflictPanel.hidden).toBe(false);
+    expect(form.dataset.collaborateState).toBe('conflict');
+    // Keeping the draft is not in this form's power: it holds another value.
+    await session.reconcile(true);
+    expect(fetcher.mock.calls.filter(([url]) => url === '/reconcile')).toEqual([]);
+    expect(form.dataset.collaborateState).toBe('conflict');
+
+    pick(form.querySelector('select'), 'c');
+    await save();
+    expect(appended(fetcher)).toEqual(['c']);
+    expect(state.events.at(-1).value).toBe('c');
+    expect(posted).toHaveBeenCalledOnce();
+    expect(session.conflictPanel.hidden).toBe(true);
+  });
+
+  // Drupal: a select holding what its user is not offered is out of their grant.
+  test('shows no pick of a colleague once a renewed grant leaves the field out', async () => {
+    const { session, form, fetcher, configuration } = await skipping();
+    const grant = `${btoa(JSON.stringify({ fields: {} }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    expect(form.querySelector('select').value).toBe('a');
+    expect(session.overtaken()).toEqual(['Record[type]']);
+    pick(form.querySelector('select'), 'c');
+    await session.flush();
+    expect(appended(fetcher)).toEqual([]);
+    expect(session.local()).toBe(true);
+  });
+
+  test('saves over no pick saved since the page opened, and minds none saved before', async () => {
+    const { state, posted, save } = await skipping();
+    Object.assign(state.fields['Record[type]'], { saved: 'b', savedVersion: 1 });
+    state.savedRevision = state.revision;
+    await save();
+    expect(posted).not.toHaveBeenCalled();
+
+    const before = { type: 'value', initial: 'a', value: 'b', saved: 'b', version: 1, savedVersion: 1 };
+    const event = { id: 'peer-1', field: 'Record[type]', kind: 'value', version: 0, revision: 1, value: 'b' };
+    const opened = fixture(html('a', 'c'), fields('a', 'c'), {
+      state: { revision: 1, savedRevision: 1, events: [event] },
+    });
+    opened.state.fields['Record[type]'] = before;
+    await opened.session.ready;
+    const submitted = vi.fn((submission) => submission.preventDefault());
+    opened.form.addEventListener('submit', submitted);
+    opened.session.submit();
+    expect(submitted).toHaveBeenCalledOnce();
+  });
+
+  test('shows the value the draft started with once a renewed grant offers it', async () => {
+    const { session, form, configuration } = fixture(html('a', 'c'), {
+      'Record[type]': { type: 'value', initial: 'b', options: ['a', 'c'] },
+    });
+    await session.ready;
+    expect(form.querySelector('select').value).toBe('a');
+    expect(session.overtaken()).toEqual([]);
+    const grant = `${btoa(JSON.stringify({ fields: fields('a', 'b', 'c') }))}.renewed`;
+    await session.refreshConfiguration({ ...configuration, grant }, false);
+    expect(form.querySelector('select').value).toBe('b');
+  });
+
   test('keeps that option when the pick before it was under way', async () => {
     const { session, form, fetcher } = fixture(html('a', 'b', 'added', 'other'), fields('a', 'b'));
     await session.ready;
@@ -4661,6 +4777,19 @@ describe('a control holding what its field does not', () => {
       await session.pull().catch(() => {});
       expect(name.value).toBe('Own');
       expect(form.dataset.collaborateState).toBe('unavailable');
+    });
+
+    test('shows nothing a renewed grant offers', async () => {
+      const offering = (...options) => ({ 'a:Record[name]': { ...choice['a:Record[name]'], options } });
+      const { session, form, state, configuration } = fixture(input, offering('Own'));
+      await session.ready;
+      state.events.push(event(state, { field: 'a:Record[name]', value: 'Peer' }));
+      await session.pull();
+      const name = form.elements.namedItem('Record[name]');
+      name.setAttribute('data-other', '');
+      await session.refreshConfiguration({ ...configuration, grant: grant(offering('Own', 'Peer')) }, false);
+      expect(name.value).toBe('Own');
+      expect(session.left.has('a:Record[name]')).toBe(true);
     });
 
     test('posts nothing of its own', async () => {

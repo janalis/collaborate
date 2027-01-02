@@ -219,6 +219,11 @@ export class DraftSession {
     /** @type {Map<string, () => void>} */
     this.sources = new Map();
     this.revision = 0;
+    // The draft's as this page joined it.
+    this.joined = 0;
+    // The fields a Save was held for: others' choices its user is not offered.
+    /** @type {string[]} */
+    this.undoing = [];
     this.generation = 0;
     // How many flushes failed in a row: each waits longer than the one before to be tried again.
     this.failures = 0;
@@ -445,6 +450,7 @@ export class DraftSession {
       }
       this.generation = this.state.generation;
       this.revision = this.state.revision;
+      this.joined = this.revision;
       this.digest = this.state.digest;
       this.stamp = this.state.stamp;
       for (const event of this.state.events) this.remember(event);
@@ -520,6 +526,9 @@ export class DraftSession {
    */
   submit(submitter) {
     if (this.stopped || this.suspended || this.resuming || this.composing) return;
+    // Posted, another's choice this page could not show would be undone by the one its form holds.
+    this.undoing = this.overtaken();
+    if (this.undoing.length) this.renderConflicts(/** @type {Record<string, unknown>} */ (this.conflicts));
     // A form that can save has joined: its conflicts are known.
     if (Object.keys(/** @type {Record<string, unknown>} */ (this.conflicts)).length) {
       this.setStatus('conflict');
@@ -1313,6 +1322,7 @@ export class DraftSession {
     }
     this.configuration = configuration;
     this.schema = after.fields;
+    for (const [name, adapter] of this.adapters) if (adapter.reshow && this.holds(name)) adapter.reshow();
     // The conflicts compare the draft with this grant's record: the next replay reads them again.
     this.stamp = null;
     if (!pull) return;
@@ -1402,6 +1412,20 @@ export class DraftSession {
   /** Whether the page holds what its draft is not given: a field it keeps, a value its grant does not name. */
   local() {
     return this.left.size > 0 || Array.from(this.adapters.values()).some((adapter) => adapter.withheld?.());
+  }
+
+  /**
+   * The fields whose draft holds a choice this page's user is not offered, and did not choose over: unsaved, or made
+   * since the page opened. One the record held then is the form's, as the server built it.
+   */
+  overtaken() {
+    return Array.from(this.adapters.keys()).filter((name) => {
+      const { version = null, savedVersion = null } = this.state.fields[name];
+      return (
+        this.adapters.get(name)?.skipped?.() &&
+        ((this.history.events(name).at(-1)?.revision ?? 0) > this.joined || version !== savedVersion)
+      );
+    });
   }
 
   /** Whether this page shows exactly the saved draft: nothing unsaved, nothing unsent. */
@@ -1593,7 +1617,10 @@ export class DraftSession {
 
   /** @param {Record<string, unknown>} conflicts */
   renderConflicts(conflicts) {
-    renderConflicts(this, conflicts);
+    // Of these the draft tells no conflict: the form is what would undo them, until its user picks.
+    const undone = this.undoing.length ? this.overtaken().filter((name) => this.undoing.includes(name)) : [];
+    const saved = undone.map((name) => [name, this.state.fields[name].saved]);
+    renderConflicts(this, { ...Object.fromEntries(saved), ...conflicts });
   }
 
   /**
@@ -1619,7 +1646,8 @@ export class DraftSession {
       if (keep) {
         // A field without draft edits has nothing to keep: it takes the saved record value,
         // as an ordinary edit, so peers converge and Save does not revert the external change.
-        let refused = false;
+        const overtaken = this.overtaken();
+        let refused = overtaken.some((name) => name in /** @type {object} */ (this.conflicts));
         for (const [name, value] of Object.entries(/** @type {Record<string, unknown>} */ (this.conflicts))) {
           const state = this.state.fields[name];
           const adapter = this.adapters.get(name);
@@ -1634,7 +1662,8 @@ export class DraftSession {
           )
             refused = adapter?.adopt?.(value) === false || refused;
         }
-        // A saved value its user is not offered: kept, the draft's would undo it. The conflict stays.
+        // A saved value its user is not offered: kept, the draft's would undo it. The draft's own, the form would. The
+        // conflict stays until they pick one.
         if (refused) {
           this.setStatus('conflict');
           return;

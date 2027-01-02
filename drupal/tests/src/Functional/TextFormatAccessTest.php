@@ -458,6 +458,66 @@ final class TextFormatAccessTest extends SharedFormTestBase
         self::assertCount(45, $shared);
     }
 
+    /**
+     * A list in a paragraph: whichever of its items a control is withheld in, and under whatever key the page names
+     * it, the list around it is no one's to share who may not edit it all.
+     */
+    public function testAControlWithheldInAListWithinAnItemKeepsTheFieldOutOfTheDraft(): void
+    {
+        $this->paragraphs();
+        ParagraphsType::create(['id' => 'group', 'label' => 'group'])->save();
+        $this->addField(
+            'field_sub',
+            'entity_reference_revisions',
+            'paragraphs',
+            ['cardinality' => -1, 'settings' => ['target_type' => 'paragraph']],
+            ['group'],
+        );
+        $this
+            ->config('field.field.paragraph.group.field_sub')
+            ->set('settings', [
+                'handler' => 'default:paragraph',
+                'handler_settings' => ['negate' => 0, 'target_bundles' => ['rich' => 'rich']],
+            ])
+            ->save();
+        $this
+            ->config('field.field.node.article.field_parts')
+            ->set('settings', [
+                'handler' => 'default:paragraph',
+                'handler_settings' => ['negate' => 0, 'target_bundles' => ['group' => 'group']],
+            ])
+            ->save();
+        $this->rebuildAll();
+        $group = static fn(string ...$texts): Paragraph => Paragraph::create([
+            'type' => 'group',
+            'field_sub' => array_map(static fn(string $text): Paragraph => Paragraph::create([
+                'type' => 'rich',
+                'field_rich' => ['value' => $text, 'format' => 'basic'],
+            ]), $texts),
+        ]);
+        $nodes = [
+            'first and last' => [$group('Marked', 'Open'), $group('Open', 'Marked')],
+            'one alone' => [$group('Open', 'Open'), $group('Open', 'Open', 'Marked')],
+        ];
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        foreach ($nodes as $where => $parts) {
+            $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Shared', 'field_parts' => $parts]);
+            \Drupal::state()->delete('collaborate_test_access.withheld');
+            self::assertTrue($this->sharesParts($node), $where);
+            foreach (['#access', '#disabled'] as $property) {
+                \Drupal::state()->set('collaborate_test_access.withheld', [
+                    'widget' => 'field_rich',
+                    'property' => $property,
+                    'new' => false,
+                ]);
+                self::assertFalse($this->sharesParts($node), $where . ', ' . $property);
+                // The items a page adds have keys of its own ("n…").
+                $this->submitForm([], 'field_parts_0_subform_field_sub_rich_add_more');
+                self::assertSame([], $this->named('field_parts', $this->grantScope()['fields']), $where . ', added');
+            }
+        }
+    }
+
     private function sharesParts(NodeInterface $node): bool
     {
         $this->open($node);

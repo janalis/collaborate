@@ -19,7 +19,6 @@ use Drupal\filter\Entity\FilterFormat;
 use Drupal\filter\FilterFormatInterface;
 use Drupal\inline_entity_form\Plugin\Field\FieldWidget\InlineEntityFormSimple;
 use Drupal\paragraphs\Plugin\Field\FieldWidget\ParagraphsWidget;
-use Janalis\Collaborate\Draft\FieldNames;
 
 /**
  * Which lists a user's draft holds: a multi-value field is shared whole or not at all, as a draft takes any key for an
@@ -69,8 +68,9 @@ final class ItemAccess
     }
 
     /**
-     * The controls a form withholds from its user in a list's items, each named below its item whichever that is; null
-     * when the form holds what closes the list: a list of another's, or texts of formats not all the user's.
+     * The controls a form withholds from its user in a list's items, each named below its item; null when the form
+     * holds what closes the list: a list of another's, texts of formats not all the user's, or a list within an item
+     * that withholds any control. Of the latter's own items no name is compared, as each page keys them.
      *
      * @param int $depth the segments of the items' names, their key included
      *
@@ -97,7 +97,7 @@ final class ItemAccess
             }
             $own = $given && self::given($child);
             $below = $closed ? null : self::withheld($child, $depth, $own);
-            if (null === $below) {
+            if (null === $below || [] !== $below && true === ($child[ItemKeys::WIDGET] ?? false)) {
                 return null;
             }
             $withheld = [...$withheld, ...$below];
@@ -164,18 +164,14 @@ final class ItemAccess
     }
 
     /**
-     * A control's name below its item, the items within it alike.
+     * A control's name below its item, a value of any place alike.
      *
      * @param list<int|string> $segments
      */
     private static function below(array $segments, int $depth): string
     {
         return ItemKeys::name(array_map(
-            static fn(int|string $segment): string => \is_int($segment)
-                || ctype_digit($segment)
-                || FieldNames::PLACEHOLDER === $segment
-                    ? '*'
-                    : $segment,
+            static fn(int|string $segment): string => ctype_digit((string) $segment) ? '*' : (string) $segment,
             \array_slice($segments, $depth),
         ));
     }

@@ -232,6 +232,27 @@ test.each([
   stop();
 });
 
+test.each([
+  ['adds no row', () => null],
+  [
+    'fails',
+    () => {
+      throw new Error('rebuild failed');
+    },
+  ],
+])('follows the collection when the host %s for an entry removed meanwhile', async (_, answer) => {
+  const { session, form, stop } = fixture([row('p0', 'First')]);
+  let resolve;
+  hooks.create.mockImplementation(() => new Promise((done) => (resolve = done)).then(answer));
+  peerAdds(session, 'nPeer');
+  session.adapters.get('notes[@nPeer]').receive({ id: 'peer', version: 0, value: { alive: false, order: 2 } });
+  resolve();
+  await flush();
+  expect(session.incompatible).not.toHaveBeenCalled();
+  expect(form.querySelectorAll('tr')).toHaveLength(1);
+  stop();
+});
+
 test('renders nothing more once the session stopped while the host was adding a row', async () => {
   const { session, stop } = fixture([row('p0', 'First')]);
   let resolve;

@@ -187,6 +187,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   was typed in it was not sent, and was lost when the page reloaded on its own.
 - A name holding `$&` or `$$` is written as it is where the bar says who saved, created or
   discarded a draft.
+- On Drupal, an item or a paragraph a colleague adds while the page waits for an
+  answer of Drupal's own ("Add another item" just pressed, say) is added once that
+  answer is there, and so is a removal. The page stopped following the draft.
 
 ### Removed
 

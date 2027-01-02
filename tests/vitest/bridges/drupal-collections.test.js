@@ -97,13 +97,47 @@ test.each([
   expect(await create(container, 'nPeer', vi.fn())).toBeNull();
 });
 
-test('adds no row outside a form, or while the button is busy', async () => {
+test("waits for the request of the user's own click, and adds the row to the form it leaves", async () => {
+  const container = page([item('p0')]);
+  const own = drupal({}).find(({ element }) => element.name === 'notes_add_more');
+  own.ajaxing = true;
+  const created = create(container, 'nPeer', vi.fn());
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  // It answers: Drupal binds the buttons of the markup it brought.
+  container.outerHTML = widget([item('p0'), item('nOwn')]);
+  drupal({ notes_add_more: [item('p0'), item('nOwn'), item('nPeer')] });
+  own.ajaxing = false;
+  expect((await created).querySelector('input').name).toBe('notes[nPeer][value]');
+  expect(document.querySelectorAll('tr')).toHaveLength(3);
+});
+
+test('waits for the request of another button of the form, and for none outside it', async () => {
+  const container = page([item('p0')]);
+  const instances = drupal({ notes_add_more: [item('p0'), item('nPeer')] });
+  const elsewhere = { element: document.createElement('input'), event: 'mousedown', ajaxing: true };
+  globalThis.Drupal.ajax.instances.push(elsewhere);
+  const pressed = vi.fn();
+  container.querySelector('.field-add-more-submit').addEventListener('mousedown', pressed);
+  const remove = instances.find(({ element }) => element.name === 'notes_p0_remove_button');
+  remove.ajaxing = true;
+  const created = create(container, 'nPeer', vi.fn());
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(pressed).not.toHaveBeenCalled();
+  remove.ajaxing = false;
+  expect((await created).querySelector('input').name).toBe('notes[nPeer][value]');
+});
+
+test('adds no row outside a form, or while a request never ends', async () => {
   document.body.innerHTML = widget([item('p0')]);
   expect(await create(document.querySelector('[data-collaborate-collection]'), 'nPeer', vi.fn())).toBeNull();
   const container = page([item('p0')]);
   const [busy] = drupal({});
   busy.ajaxing = true;
-  expect(await create(container, 'nPeer', vi.fn())).toBeNull();
+  vi.useFakeTimers();
+  const created = create(container, 'nPeer', vi.fn());
+  await vi.advanceTimersByTimeAsync(61000);
+  expect(await created).toBeNull();
+  vi.useRealTimers();
   // A page without core/drupal.ajax has no instances.
   globalThis.Drupal = {};
   expect(await create(container, 'nPeer', vi.fn())).toBeNull();
@@ -117,7 +151,7 @@ test('gives up on a rebuild that takes too long, and without jQuery', async () =
   // The rebuild never ends.
   globalThis.jQuery = () => ({ trigger: () => (instance.ajaxing = true) });
   const result = create(container, 'nPeer', vi.fn());
-  await vi.advanceTimersByTimeAsync(16000);
+  await vi.advanceTimersByTimeAsync(61000);
   expect(await result).toBeNull();
   instance.ajaxing = false;
   delete globalThis.jQuery;

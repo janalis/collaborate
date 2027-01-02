@@ -203,18 +203,22 @@ export function initializeCollections(session) {
         if (!made) unrenderable(key);
         return made;
       }
+      // One removed while the host tried to add it is missed by no one.
+      const missing = () => {
+        if (members.get(key)?.value.alive) unrenderable(key);
+      };
       creating.add(key);
       made
         .then((node) => {
           if (!node) {
-            unrenderable(key);
+            missing();
             return;
           }
           node.dataset.collaborateItem = key;
           nodes.set(key, node);
           arrived.push(node);
         })
-        .catch(() => unrenderable(key))
+        .catch(missing)
         .finally(() => {
           creating.delete(key);
           if (!session.stopped) render();

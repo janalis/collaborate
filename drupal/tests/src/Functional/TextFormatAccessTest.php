@@ -14,7 +14,6 @@ use Drupal\editor\Entity\Editor;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\filter\Entity\FilterFormat;
-use Drupal\language\Entity\ConfigurableLanguage;
 use Drupal\node\NodeInterface;
 use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
@@ -40,7 +39,6 @@ final class TextFormatAccessTest extends SharedFormTestBase
         'editor',
         'ckeditor5',
         'inline_entity_form',
-        'language',
         'options',
         'paragraphs',
         'collaborate',
@@ -571,8 +569,8 @@ final class TextFormatAccessTest extends SharedFormTestBase
         }
     }
 
-    /** A new item's fields match any item's: a page would take a blank one's choice for the one it is not shown. */
-    public function testAListWithAChoiceItsUserIsNotOfferedIsLeftOutWhole(): void
+    /** Core's widgets show none for a choice their user is not offered: the grant tells it, or a page takes none for it. */
+    public function testAGrantTellsTheChoicesItsUserIsNotOffered(): void
     {
         $this->paragraphs();
         $choices = ['settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B', 'c' => 'C']]];
@@ -591,88 +589,144 @@ final class TextFormatAccessTest extends SharedFormTestBase
         ];
         $this->config('field.field.paragraph.group.field_sub')->set('settings', $takes('rich'))->save();
         $this->config('field.field.node.article.field_parts')->set('settings', $takes('rich', 'group'))->save();
-        ConfigurableLanguage::createFromLangcode('fr')->save();
         $this->rebuildAll();
         $this->drupalLogin($this->drupalCreateUser(self::WRITER));
-        $part = static fn(?string $choice): Paragraph => Paragraph::create([
+        $part = static fn(string $choice): Paragraph => Paragraph::create([
             'type' => 'rich',
             'field_rich' => ['value' => 'Open', 'format' => 'basic'],
             'field_choice' => $choice,
         ]);
-        $nodeOf = fn(Paragraph ...$parts): NodeInterface => $this->drupalCreateNode([
+        $node = $this->drupalCreateNode([
             'type' => 'article',
             'title' => 'Shared',
-            'field_parts' => $parts,
+            'field_parts' => [
+                $part('a'),
+                $part('c'),
+                Paragraph::create(['type' => 'group', 'field_sub' => [$part('c')]]),
+            ],
         ]);
-        $translated = $part('a');
-        $translated->addTranslation('fr', ['field_choice' => 'c'] + $translated->toArray());
-        $nodes = [
-            'offered' => $nodeOf($part('a'), $part('b')),
-            'none' => $nodeOf($part(null), $part('b')),
-            'first' => $nodeOf($part('c'), $part('a')),
-            'last' => $nodeOf($part('a'), $part('c')),
-            'in another language' => $nodeOf($part('a'), $translated),
-            'in a list within' => $nodeOf(Paragraph::create(['type' => 'group', 'field_sub' => [$part('c')]])),
-        ];
-        $all = array_fill_keys(array_keys($nodes), true);
+        $initial = fn(): array => array_filter(
+            array_map(
+                static fn(array $field): mixed => $field['initial'],
+                $this->named('[field_choice]', $this->grantScope()['fields']),
+            ),
+            static fn(string $name): bool => !str_contains($name, FieldNames::PLACEHOLDER),
+            \ARRAY_FILTER_USE_KEY,
+        );
         $display = \Drupal::service('entity_display.repository');
         self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $display);
         foreach (['options_select', 'options_buttons'] as $widget) {
             $display->getFormDisplay('paragraph', 'rich')->setComponent('field_choice', ['type' => $widget])->save();
-            self::assertSame($all, array_map($this->sharesParts(...), $nodes), $widget);
-            // Core's widgets leave such a choice out of what they show.
-            \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
-            self::assertSame(
-                ['offered' => true, 'none' => true] + array_fill_keys(array_keys($nodes), false),
-                array_map($this->sharesParts(...), $nodes),
-                $widget,
-            );
-            \Drupal::state()->delete('collaborate_test_access.options');
-            // A site may take an option out of a built control, which holds it still.
-            \Drupal::state()->set('collaborate_test_access.unoffered', 'c');
-            self::assertSame(
-                array_replace($all, ['first' => false, 'last' => false, 'in a list within' => false]),
-                array_map($this->sharesParts(...), $nodes),
-                $widget,
-            );
-            \Drupal::state()->delete('collaborate_test_access.unoffered');
+            // Left out of what the widget is given, or taken out of its control once built.
+            foreach (['options' => ['c' => false], 'unoffered' => 'c'] as $how => $state) {
+                \Drupal::state()->set('collaborate_test_access.' . $how, $state);
+                $this->open($node);
+                $told = $initial();
+                self::assertSame(['a', 'c', 'c'], array_values($told), $widget . ', ' . $how);
+                $this->submitForm([], 'field_parts_rich_add_more');
+                self::assertEquals($told, array_intersect_key($initial(), $told), $widget . ', rebuilt');
+                $this->submitForm([], 'field_parts_rich_add_more');
+                self::assertEquals($told, array_intersect_key($initial(), $told), $widget . ', again');
+                \Drupal::state()->delete('collaborate_test_access.' . $how);
+            }
         }
     }
 
-    /** Its page shows another choice than the one stored, or none: the draft would take it for theirs. */
-    public function testAFieldWithAChoiceItsUserIsNotOfferedIsLeftOut(): void
+    /** A rebuild's items are what the page sent, which is not the choice it was not shown, stored or not. */
+    public function testAGrantTellsThemOnceItsFormIsRebuilt(): void
     {
-        $choices = ['settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B', 'c' => 'C']]];
-        $this->articleField('field_choice', 'list_string', 'options_select', $choices);
-        $this->articleField('field_choices', 'list_string', 'options_select', ['cardinality' => -1] + $choices);
+        $this->choices();
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $field = FieldConfig::loadByName('node', 'article', 'field_choice');
+        self::assertInstanceOf(FieldConfig::class, $field);
+        $field->setDefaultValue('c')->save();
+        $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Shared', 'field_choice' => 'c']);
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
+        foreach ([$node->toUrl('edit-form'), 'node/add/article'] as $page) {
+            $this->drupalGet($page);
+            self::assertSame('c', $this->initial('field_choice'));
+            $this->submitForm([], 'field_texts_add_more');
+            self::assertSame('c', $this->initial('field_choice'));
+        }
+    }
+
+    /** A colleague saved a choice this page's user is not offered: their own pick is saved over it, which they saw. */
+    public function testAPickIsSavedOverAColleaguesChoiceNotOffered(): void
+    {
+        $this->choices();
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Before',
+            'field_choice' => 'a',
+            'field_choices' => ['b'],
+            'changed' => time() - 1000,
+        ]);
+        $offered = static fn(bool $is) => \Drupal::state()->set('collaborate_test_access.options', ['c' => $is]);
+        $offered(false);
+        $this->open($node);
+        $ours = $this->openedPage();
+        $offered(true);
+        $this->open($node);
+        $this->saveShared(['field_choice' => 'c']);
+        self::assertSame('c', $this->stored($node)->get('field_choice')->getString());
+
+        $offered(false);
+        $this->saveOpened($ours, ['title[0][value]' => 'Ours', 'field_choice' => 'b']);
+        $this->assertSession()->pageTextNotContains('modified by another user');
+        self::assertSame('Ours', $this->stored($node)->label());
+        self::assertSame('b', $this->stored($node)->get('field_choice')->getString());
+    }
+
+    /** Each checkbox is a field of its own, and one not offered is no field of the page: it cannot follow it. */
+    public function testAPageSavesOverNoColleaguesCheckboxNotOffered(): void
+    {
+        $this->choices('options_buttons');
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Before',
+            'field_choices' => ['b'],
+            'changed' => time() - 1000,
+        ]);
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
+        $this->open($node);
+        $ours = $this->openedPage();
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => true]);
+        $this->open($node);
+        $this->saveShared(['field_choices[c]' => true]);
+        self::assertSame('b, c', $this->stored($node)->get('field_choices')->getString());
+
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
+        $this->saveOpened($ours, ['title[0][value]' => 'Ours']);
+        $this->assertSession()->pageTextContains('modified by another user');
+        self::assertSame('b, c', $this->stored($node)->get('field_choices')->getString());
+
+        // One it does not show from the start holds no page for what a colleague picks of the others.
+        $this->open($node);
+        $ours = $this->openedPage();
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => true]);
+        $this->open($node);
+        $this->saveShared(['field_choices[a]' => true]);
+        \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
+        $changed = $this->stored($node)->getChangedTime();
+        $this
+            ->stored($node)
+            ->setChangedTime($changed + 10)
+            ->save();
+        $this->saveOpened($ours, ['title[0][value]' => 'Ours', 'field_choices[a]' => true]);
+        $this->assertSession()->pageTextNotContains('modified by another user');
+        self::assertSame('Ours', $this->stored($node)->label());
+    }
+
+    /** Articles with one choice, several, and a list whose rows rebuild the form. */
+    private function choices(string $widget = 'options_select'): void
+    {
+        $choices = ['settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B', 'c' => 'Option']]];
+        $this->articleField('field_choice', 'list_string', $widget, $choices);
+        $this->articleField('field_choices', 'list_string', $widget, ['cardinality' => -1] + $choices);
         $this->articleField('field_texts', 'string', 'string_textfield', ['cardinality' => -1]);
         $this->rebuildAll();
-        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
-        $display = \Drupal::service('entity_display.repository');
-        self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $display);
-        $shared = fn(): array => array_map(
-            fn(string $field): bool => [] !== $this->named($field, $this->grantScope()['fields']),
-            ['one' => 'field_choice', 'many' => 'field_choices'],
-        );
-        foreach (['options_select', 'options_buttons'] as $widget) {
-            $form = $display->getFormDisplay('node', 'article');
-            $form->setComponent('field_choice', ['type' => $widget]);
-            $form->setComponent('field_choices', ['type' => $widget])->save();
-            foreach (['a' => true, 'c' => false] as $choice => $is) {
-                \Drupal::state()->set('collaborate_test_access.options', ['c' => false]);
-                $node = $this->drupalCreateNode([
-                    'type' => 'article',
-                    'title' => 'Shared',
-                    'field_choice' => $choice,
-                    'field_choices' => ['b', $choice],
-                ]);
-                $this->open($node);
-                self::assertSame(['one' => $is, 'many' => $is], $shared(), $widget . ' ' . $choice);
-                // A rebuild's items are what the page sent, which is not the choice it was not shown.
-                $this->submitForm([], 'field_texts_add_more');
-                self::assertSame(['one' => $is, 'many' => $is], $shared(), $widget . ' ' . $choice . ', rebuilt');
-            }
-        }
     }
 
     /** What Drupal shows and saves: a control's access is TRUE alone, what is around it is withheld by FALSE alone. */

@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Drupal\collaborate\Bridge;
 
 use Drupal\Core\Field\FieldItemListInterface;
-use Drupal\Core\Field\Plugin\Field\FieldWidget\OptionsWidgetBase;
-use Drupal\Core\Field\WidgetInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Form\OptGroup;
 use Janalis\Collaborate\Draft\FieldNames;
@@ -24,11 +22,8 @@ final class Choices
     /** The option core's widgets add for no choice. */
     private const string NONE = '_none';
 
-    /** The controls that offer choices. */
-    private const array TYPES = ['select', 'radios', 'checkboxes', 'language_select'];
-
-    /** The property holding what an options field stores, beside its control. */
-    private const string STORED = '#collaborate_stored';
+    /** The property, and the form's state, holding what an options field does, beside its control. */
+    private const string HELD = '#collaborate_held';
 
     /** The bytes a grant holds of its controls' options, of the 2 MiB a request may have. */
     private const int MAX_OPTIONS = 262_144;
@@ -72,9 +67,6 @@ final class Choices
         );
         $multiple = true === ($control['#multiple'] ?? false);
         $options = self::of($control);
-        if ([''] === $chosen && !\in_array('', $options, true)) {
-            $chosen = [];
-        }
 
         return self::field(
             $multiple ? $name . '[]' : $name,
@@ -84,31 +76,26 @@ final class Choices
     }
 
     /**
-     * None for a control that holds a value it does not offer: its user's page would show another.
-     *
-     * @param string|list<string>|null $chosen
+     * @param string|list<string>|null $chosen  not always one of the options: the page tells what it does not show
      * @param list<string>             $options
      *
      * @return array<string, SchemaField>
      */
     private static function field(string $name, string|array|null $chosen, array $options): array
     {
-        return (
-            [] === array_diff(\is_array($chosen) ? $chosen : [$chosen ?? $options[0] ?? ''], $options)
-                ? [$name => [
-                    'type' => 'value',
-                    'initial' => $chosen,
-                    'formName' => $name,
-                    'schema' => self::CHOICE_SCHEMA,
-                    'options' => $options,
-                ]]
-                : []
-        );
+        return [$name => [
+            'type' => 'value',
+            'initial' => $chosen,
+            'formName' => $name,
+            'schema' => self::CHOICE_SCHEMA,
+            'options' => $options,
+        ]];
     }
 
     /**
-     * `hook_field_widget_complete_form_alter`: keeps beside an options field's control what the field stores. Core's
-     * widgets leave out of it a choice their user is not offered, and a rebuilt form's items are what was sent.
+     * `hook_field_widget_complete_form_alter`: keeps beside an options field's control what the field holds, as core's
+     * widgets leave out of it a choice their user is not offered. A rebuilt form's items are what was sent: one that
+     * shows what the form first did holds what it first did.
      *
      * @param array<array-key, mixed> $form
      * @param array<string, mixed>    $context
@@ -121,63 +108,54 @@ final class Choices
         if (null === $items || null === $column) {
             return;
         }
-        $stored = $state->isRebuilding()
-            ? array_find(
-                ItemAccess::stored($items) ?? [],
-                static fn(FieldItemListInterface $list): bool => $list->getLangcode() === $items->getLangcode(),
-            )
-            : $items;
-        $form['widget'] = [self::STORED => null === $stored ? [] : self::stored($stored, $column)] + $widget;
-    }
-
-    /** Whether a control offers the choices it starts with, and those its field stores. */
-    public static function offered(array $control): bool
-    {
-        $type = \is_string($control['#type'] ?? null) ? $control['#type'] : null;
-        // Without the Language module, core neither fills a language's select in nor shows it.
-        if (!\in_array($type, self::TYPES, true) || !isset($control['#options'])) {
-            return true;
-        }
-        // @mago-expect analysis:mixed-assignment a render array's value, which chosen() checks
-        $shown = $control['#default_value'] ?? null;
-        if ('checkboxes' === $type && \is_array($shown)) {
-            // One not checked may be given as 0.
-            $shown = array_filter($shown, static fn(mixed $value): bool => 0 !== $value);
-        }
-
-        return (
-            [] === array_diff([
-                ...self::chosen($shown),
-                ...self::chosen($control[self::STORED] ?? null),
-            ], self::of($control))
-        );
+        $place = [self::HELD, (string) $items->getEntity()->uuid(), $items->getLangcode(), (string) $items->getName()];
+        /** @var array{default: list<string>, held: list<string>}|null $first */
+        $first = $state->get($place);
+        $first ??= [
+            'default' => self::chosen($widget['#default_value'] ?? null),
+            'held' => self::held($items, $column),
+        ];
+        $state->set($place, $first);
+        $form['widget'] = [self::HELD => $first] + $widget;
     }
 
     /**
-     * Whether an options widget offers its user all that a field stores: asked as the widget asks, whose own answer
-     * is for the entity it asked of first.
+     * The choices a control's field holds that its user is not offered, which the page does not show; none once another
+     * is chosen.
+     *
+     * @return list<string>
      */
-    public static function gives(FieldItemListInterface $items, ?WidgetInterface $widget): bool
+    public static function hidden(array $control): array
     {
-        if (!$widget instanceof OptionsWidgetBase || $items->isEmpty()) {
-            return true;
+        /** @var array{default: list<string>, held: list<string>}|null $first */
+        $first = $control[self::HELD] ?? null;
+        if (null === $first) {
+            return [];
         }
-        $field = $items->getFieldDefinition();
-        $storage = $field->getFieldStorageDefinition();
-        $column = $storage->getPropertyNames()[0] ?? '';
-        $entity = $items->getEntity();
-        $options = $storage->getOptionsProvider($column, $entity)?->getSettableOptions(\Drupal::currentUser());
-        if (null === $options) {
-            return true;
-        }
-        $context = ['fieldDefinition' => $field, 'entity' => $entity, 'widget' => $widget];
-        \Drupal::moduleHandler()->alter('options_list', $options, $context);
+        $options = self::of($control);
+        $shown = static fn(array $choices): array => array_values(array_intersect($choices, $options));
 
-        return [] === array_diff(self::stored($items, $column), self::of(['#options' => $options]));
+        return (
+            $shown($first['default']) === $shown(self::chosen($control['#default_value'] ?? null))
+                ? array_values(array_diff($first['held'], $options))
+                : []
+        );
     }
 
-    /** @return list<string> the choices a field stores */
-    private static function stored(FieldItemListInterface $items, string $column): array
+    /** What a control starts from, and what its field holds where that hides a choice. */
+    public static function told(array $control): mixed
+    {
+        if ([] === self::hidden($control)) {
+            return $control['#default_value'] ?? null;
+        }
+        /** @var array{default: list<string>, held: list<string>} $first */
+        $first = $control[self::HELD];
+
+        return true === ($control['#multiple'] ?? false) ? $first['held'] : $first['held'][0];
+    }
+
+    /** @return list<string> the choices a field's items are */
+    private static function held(FieldItemListInterface $items, string $column): array
     {
         $values = [];
         foreach ($items as $item) {

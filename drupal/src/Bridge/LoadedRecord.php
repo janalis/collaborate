@@ -216,6 +216,11 @@ final readonly class LoadedRecord
             if (\is_string($key) && str_starts_with($key, '_collaborate_')) {
                 continue;
             }
+            // Each checkbox is a field of the draft, and the page has none for one its user is not offered.
+            $hidden = 'checkboxes' === ($child['#type'] ?? null) ? Choices::hidden($child) : [];
+            if ([] !== $hidden) {
+                $controls->left[$name] = $hidden;
+            }
             if ([] !== array_filter(Element::children($child), static fn(int|string $part): bool => \is_array(
                 $child[$part],
             ))) {

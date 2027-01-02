@@ -35,38 +35,4 @@ final class ChoicesTest extends UnitTestCase
 
         self::assertSame(['small', 'large'], array_keys(Choices::bounded($fields)));
     }
-
-    /** Nothing to choose, and nothing chosen, is a choice no one misses. */
-    public function testAControlOffersWhatItStartsWith(): void
-    {
-        $offered = static fn(
-            string $type,
-            mixed $value,
-            array $options,
-            bool $multiple = false,
-        ): bool => Choices::offered([
-            '#type' => $type,
-            '#default_value' => $value,
-            '#options' => $options,
-            '#multiple' => $multiple,
-        ]);
-        foreach (['radios', 'select'] as $type) {
-            self::assertTrue($offered($type, 'a', ['a' => 'A']));
-            self::assertTrue($offered($type, null, ['a' => 'A']));
-            self::assertTrue($offered($type, null, []));
-            self::assertFalse($offered($type, 'b', ['a' => 'A']));
-            self::assertFalse($offered($type, 'b', []));
-        }
-        self::assertTrue($offered('select', [], [], true));
-        self::assertFalse($offered('select', ['a', 'b'], ['a' => 'A'], true));
-        self::assertTrue($offered('checkboxes', ['a'], ['a' => 'A']));
-        // None is checked.
-        self::assertTrue($offered('checkboxes', ['a' => 0], ['a' => 'A']));
-        self::assertFalse($offered('checkboxes', ['a', 'b'], ['a' => 'A']));
-        self::assertTrue($offered('language_select', 'en', ['en' => 'English']));
-        self::assertFalse($offered('language_select', 'fr', ['en' => 'English']));
-        // Without the Language module, core neither fills this control in nor shows it.
-        self::assertTrue(Choices::offered(['#type' => 'language_select', '#default_value' => 'en']));
-        self::assertTrue($offered('textfield', 'b', []));
-    }
 }

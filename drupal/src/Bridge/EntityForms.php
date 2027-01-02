@@ -713,7 +713,6 @@ final class EntityForms
             if (
                 !\is_array($child)
                 || !ItemAccess::given($child)
-                || !Choices::offered($child)
                 || \is_string($key) && str_starts_with($key, '_collaborate_')
                 // A paragraph's or an inline entity's field too, with all it holds. An option's key is a value.
                 || !$options && $this->sensitive((string) $key)
@@ -1011,7 +1010,7 @@ final class EntityForms
     /** @return array<string, SchemaField> */
     private function describe(array $control, string $type, string $name, bool $rich, bool $fresh = false): array
     {
-        $value = $fresh ? $control['#value'] ?? null : $control['#default_value'] ?? null;
+        $value = $fresh ? $control['#value'] ?? null : Choices::told($control);
         if ('checkbox' === $type) {
             $value = (bool) $value;
         }

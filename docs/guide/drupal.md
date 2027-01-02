@@ -289,8 +289,10 @@ they hold unsaved are not taken over.
   colleague chose and this editor is not offered is not shown, and
   [holds their Save](./shared-drafts#choices) until they pick one of theirs. One
   whose options a script changed in the page shares those its form was built
-  with. One whose record holds a choice this editor is not offered stays out of
-  their draft, and so does a list with an item that does.
+  with.
+- Each of a field's checkboxes is shared on its own, and one an editor is not
+  offered is not on their page: a colleague who saved it has the page refused as
+  older than its record, until it is opened again.
 - A form whose selects hold more than 256 KiB of options keeps those past it out
   of its draft, and the whole list of one that is in a list.
 - A list of paragraphs whose types hold nothing the draft shares (an image alone)

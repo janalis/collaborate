@@ -986,6 +986,44 @@ final class TextFormatAccessTest extends SharedFormTestBase
         self::assertSame(-1, $former['savedRevision']);
     }
 
+    /** Nor does one whose select had too many options for its grant, which it did not follow. */
+    public function testASaveSettlesNothingOfAFieldItsGrantHadNoRoomFor(): void
+    {
+        $this->articleField('field_choice', 'list_string', 'options_select', [
+            'settings' => ['allowed_values' => ['a' => 'A', 'b' => 'B']],
+        ]);
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Shared', 'field_choice' => 'a']);
+        $this->open($node);
+        $joined = $this->joinDraft();
+        $scope = $this->grantScope();
+        $this->journal()->append(
+            $scope['id'],
+            $scope['fields'],
+            [
+                'id' => bin2hex(random_bytes(16)),
+                'field' => 'field_choice',
+                'kind' => 'value',
+                'generation' => $joined['generation'],
+                'seen' => $joined['revision'],
+                'version' => 0,
+                'value' => 'b',
+            ],
+            1,
+            'Colleague',
+        );
+
+        \Drupal::state()->set('collaborate_test_access.options', [str_repeat('x', 300_000) => true]);
+        $this->open($node);
+        self::assertArrayNotHasKey('field_choice', $this->grantScope()['fields']);
+        $this->saveShared(['title[0][value]' => 'Renamed']);
+        self::assertSame('Renamed', $this->stored($node)->label());
+        self::assertSame(
+            'b',
+            $this->journal()->replay($scope['id'], $scope['fields'], 0)['fields']['field_choice']['value'],
+        );
+    }
+
     /** A page that opened a text in one format, and submits it in the one it was saved in since, followed nothing of it. */
     public function testASaveInAFormatItsPageDidNotOpenSettlesNothingOfIt(): void
     {

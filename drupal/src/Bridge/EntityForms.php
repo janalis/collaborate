@@ -470,14 +470,15 @@ final class EntityForms
             if (FieldDefinitions::prototype($key)) {
                 continue;
             }
-            // A text saved in another format than the record's, or than the page opened it in: what the draft holds of
-            // the former stays unsaved, and the page followed nothing of the other, which the pages opened next start
-            // from the record.
+            // A text saved in another format than the record's: what the draft holds of the former stays unsaved. Nor does
+            // the save settle what the page's grant does not name, which it followed nothing of: a text in another format
+            // than it opened it in, which the pages opened next start from the record, a select or a list its grant had
+            // no room for.
             $control = $field['formName'] ?? $key;
             if (
                 ($stored[$control] ?? $key) !== $key
                 || ($shown[$control] ?? $key) !== $key
-                || $control !== $key && null === $given->definition($key)
+                || null === $given->definition($key)
             ) {
                 continue;
             }

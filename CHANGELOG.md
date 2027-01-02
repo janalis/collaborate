@@ -225,6 +225,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Drupal: the formatted texts of a multi-value field are shared as rich text when
   CKEditor 5 edits them, as a single one is. They were shared as plain text, and
   the draft stopped as the page opened.
+- On Drupal, saving a page whose select, or list, has too many options for it to
+  share leaves a colleague's unsaved choice in the draft: it was replaced by what
+  the page showed.
 
 ### Removed
 

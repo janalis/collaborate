@@ -103,7 +103,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   keys) is not retried. A `PushSenderInterface` of your own that answers `Failed`
   for such a refusal is retried too: answer `Refused`.
   This takes a `SendWebPush` routed to a transport: unrouted, a push that fails
-  is logged and dropped, as before. On Drupal, cron tries it again.
+  is logged and dropped, as before. On Drupal, cron tries it again for a day, less
+  and less often.
 - Through a bus with the `doctrine_transaction` middleware, a push is sent to its
   transport once its notification is committed: another worker could take it
   before, find no notification and drop it.

@@ -6,12 +6,14 @@ namespace Drupal\collaborate\Plugin\QueueWorker;
 
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Drupal\Core\Queue\Attribute\QueueWorker;
+use Drupal\Core\Queue\DelayedRequeueException;
 use Drupal\Core\Queue\QueueWorkerBase;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Janalis\Collaborate\Notification\Messenger\SendNotification;
 use Janalis\Collaborate\Notification\Messenger\SendNotificationHandler;
 use Janalis\Collaborate\Notification\Messenger\SendWebPush;
 use Janalis\Collaborate\Notification\Messenger\SendWebPushHandler;
+use Janalis\Collaborate\Notification\NotificationRepository;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 
@@ -21,6 +23,9 @@ use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 ])]
 final class MessageWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface
 {
+    /** How old a notification may be for its push to be tried again, in seconds. */
+    private const int LAST_RETRY = 86_400;
+
     /** @param array<string, mixed> $configuration */
     public function __construct(
         array $configuration,
@@ -55,7 +60,25 @@ final class MessageWorker extends QueueWorkerBase implements ContainerFactoryPlu
                 $handler($data);
             } catch (UnrecoverableMessageHandlingException) {
                 // Refused for good, which the sender logged: the queue would try the item again at every cron.
+            } catch (\RuntimeException $failure) {
+                $this->retry($data, $failure);
             }
+        }
+    }
+
+    /**
+     * Has the queue try a push again once as long has passed as since its notification, which makes a few tries of
+     * a day; after that day it is let go. Drupal counts no tries, and would take the push before newer items at
+     * every cron, each waiting for a push service that is down.
+     */
+    private function retry(SendWebPush $push, \RuntimeException $failure): void
+    {
+        $notifications = $this->container->get(NotificationRepository::class);
+        \assert($notifications instanceof NotificationRepository);
+        $at = $notifications->find($push->notification)?->createdAt;
+        $age = null === $at ? self::LAST_RETRY : \Drupal::time()->getCurrentTime() - $at->getTimestamp();
+        if ($age < self::LAST_RETRY) {
+            throw new DelayedRequeueException(max(60, $age), $failure->getMessage(), 0, $failure);
         }
     }
 }

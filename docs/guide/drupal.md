@@ -146,7 +146,7 @@ rebuilds the container, which the services read their options from.
 | Entity hooks | Tell the bundle what an insert, update or delete changed: the entity type for the listings, the entity's draft for its editors. |
 | Page | Attaches the module's script and an import map (the bundle's modules, served by the module; Drupal's CKEditor 5 build as `ckeditor5`), renders the layer at the bottom of the page, and marks the page (`data-collaborate-page`). |
 | Navigation top bar item, blocks | Who else is here, and the bell. Without Navigation, place the *Collaborate: who else is here* and *Collaborate: notifications* blocks in the administration theme's header. |
-| Queue worker `collaborate` | Writes the notifications and sends the web pushes, on cron or `drush queue:run collaborate`. |
+| Queue worker `collaborate` | Writes the notifications and sends the web pushes, on cron or `drush queue:run collaborate`. A push the push service could not take is tried again for a day, less and less often. |
 | Cron | Purges the drafts saved or abandoned long enough ago, and the expired form grants from their cache table. |
 | Translations | The bundle's sentences go through `t()` in the `collaborate` context; one the site has not translated is read in the bundle's catalogue of the language (English and French ship), so a French site needs no import. A translation entered in Drupal wins. |
 | Drush | `collaborate:hub:serve`, `collaborate:purge`, `collaborate:push:setup`. |

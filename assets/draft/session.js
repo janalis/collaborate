@@ -7,9 +7,27 @@ import { hubFor } from '../hub.js';
 import { CollaborateBar, confirmAction, STATES } from './bar.js';
 import { initializeCollections } from './collections.js';
 import { renderConflicts } from './conflicts.js';
-import { initializeText, initializeValue, valueAdapter } from './fields.js';
+import { controlAdapters, initializeText, initializeValue, valueAdapter } from './fields.js';
 import { DraftHistory } from './history.js';
 import { grantScope, refreshRecord, renewGrant, request, wireGrant } from './transport.js';
+
+// How long a page whose form was posted may take to be left, in milliseconds: an edit sent while its Save is under
+// way would fail it, so longer than any answer should take.
+const POSTED_LIMIT = 60_000;
+
+/**
+ * Whether a submission's answer replaces this page, rather than showing in another window or a frame.
+ *
+ * @param {SubmitEvent} submission
+ */
+function navigates({ submitter, target: form }) {
+  const target =
+    submitter?.getAttribute('formtarget') ||
+    /** @type {HTMLFormElement} */ (form).getAttribute('target') ||
+    document.querySelector('base[target]')?.getAttribute('target') ||
+    '';
+  return ['', '_self', '_top', '_parent'].includes(target.toLowerCase()) || target === window.name;
+}
 
 /**
  * What a form's `data-collaborate` attribute holds (FormDraft's Configuration).
@@ -177,6 +195,12 @@ export class DraftSession {
     this.sources = new Map();
     this.revision = 0;
     this.generation = 0;
+    // How many flushes failed in a row: each waits longer than the one before to be tried again.
+    this.failures = 0;
+    // The form was posted, and this page is being left.
+    this.posted = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this.postedTimer = null;
     // The highest revision a notice announced while a replay was under way (Infinity: unknown).
     this.awaited = 0;
     this.abort = new AbortController();
@@ -200,8 +224,9 @@ export class DraftSession {
     });
     this.stopping.catch(() => {});
     this.ended = () => end(undefined);
-    /** @type {WeakSet<Element>} */
-    this.bound = new WeakSet();
+    // The adapter each control of the form feeds, and of which field.
+    /** @type {WeakMap<Element, { name: string, adapter: unknown }>} */
+    this.bound = new WeakMap();
     // Set by the modules sharing the session: a received value being written to a control (fields.js and the
     // CKEditor plugin), the scan of the form's collection rows (collections.js), the conflicts the review shows
     // (conflicts.js, once the join answered).
@@ -303,7 +328,7 @@ export class DraftSession {
    */
   message(key, name = null) {
     const messages = this.configuration.messages;
-    if (name && messages[`${key}By`]) return messages[`${key}By`].replace('%name%', name);
+    if (name && messages[`${key}By`]) return messages[`${key}By`].replace('%name%', () => name);
     // A state may say another's message (a Save the stopped draft could not post says any such Save's).
     const text = STATES[key]?.message ?? key;
     return messages[text] || text;
@@ -410,6 +435,10 @@ export class DraftSession {
         // This handler stops EasyAdmin's own double-submit guard: a second Save meanwhile would post the form twice.
         if (this.composing || this.suspended || this.resuming || this.saving) return;
         this.saving = true;
+        // Saved again, the page was not left by the Save before: what was typed since goes to the draft first. Posted
+        // without it, the server would journal the difference, and the page send its edit on top.
+        this.forgetPosted();
+        this.posted = false;
         try {
           // The server's part: what fails there (the network, the server, the draft) is said as always.
           /** @type {unknown} */
@@ -436,7 +465,8 @@ export class DraftSession {
       this.form.removeEventListener('submit', this.earlySubmit, true);
       if (this.configuration.invitation) this.bar.invitation(this.configuration.invitation);
       this.startTimers();
-      this.settled();
+      // An entry this page cannot show stopped it already, and its state says so.
+      if (!this.stopped) this.settled();
       this.showNotice();
       // Every Save and replay comes after this: `this.conflicts` holds a set of conflicts from here on.
       this.renderConflicts(this.state.conflicts || {});
@@ -481,10 +511,19 @@ export class DraftSession {
     }
     this.submitting = true;
     // The form posts the revision above: an edit sent after it would read as a peer's and fail the save.
-    // A submission that no handler cancelled leaves the page; one blocked by validation dispatches nothing.
+    // A submission that no handler cancelled leaves the page, unless another window shows its answer; one blocked by
+    // validation dispatches nothing.
     /** @param {SubmitEvent} submission */
     const posted = (submission) => {
-      if (!submission.defaultPrevented) this.posted = true;
+      if (submission.defaultPrevented || !navigates(submission)) return;
+      this.posted = true;
+      this.forgetPosted();
+      // A page still there that long after (a download, an empty answer, a prompt answered by staying) goes on.
+      this.postedTimer = setTimeout(() => {
+        this.postedTimer = null;
+        this.posted = false;
+        this.schedule();
+      }, POSTED_LIMIT);
     };
     window.addEventListener('submit', posted);
     try {
@@ -786,7 +825,13 @@ export class DraftSession {
     const removals = this.removals.get(name) ?? 0;
     const prior = this.adapters.get(name);
     // An editor (one that can hold edits) replaced, not gone yet: a field's value control has no going to wait for.
-    if (prior && prior !== buffer && prior.held) this.replaced.push({ field: name, adapter: prior });
+    // A text control rendered again is gone already: this one takes over what it held.
+    if (prior && prior !== buffer && prior.held) {
+      if (controlAdapters.has(prior)) {
+        if (prior.hasPending?.()) this.retiring.push({ field: name, held: prior.held() });
+        prior.destroy?.();
+      } else this.replaced.push({ field: name, adapter: prior });
+    }
     this.adapters.set(name, buffer);
     // What editors of the field gone held unsent (one replaced going after the one that replaced it: two), less what
     // the draft acknowledged since: taken over once the replay is done, each rebased over what the editor applied
@@ -960,8 +1005,15 @@ export class DraftSession {
     clearInterval(this.poll);
     clearTimeout(this.timer);
     clearTimeout(this.recordTimer);
+    this.forgetPosted();
     this.timer = null;
     this.recordTimer = null;
+  }
+
+  /** Nothing waits any more to see whether the page a Save posted from is left. */
+  forgetPosted() {
+    clearTimeout(this.postedTimer ?? undefined);
+    this.postedTimer = null;
   }
 
   /**
@@ -1061,10 +1113,11 @@ export class DraftSession {
     for (const [name, state] of Object.entries(this.state.fields)) {
       const control = this.form.elements.namedItem(this.formName(name));
       const element = control instanceof RadioNodeList ? control[0] : control;
-      if (!element || !['text', 'value'].includes(state.type) || this.bound.has(element) || outside(element)) continue;
-      this.bound.add(element);
-      if (state.type === 'text' && control instanceof HTMLElement) {
-        initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (control), name, state);
+      if (!element || !['text', 'value'].includes(state.type) || this.followsControl(element) || outside(element))
+        continue;
+      // The first of two a host shows at once, as it puts one in the place of the other.
+      if (state.type === 'text') {
+        initializeText(this, /** @type {HTMLInputElement | HTMLTextAreaElement} */ (element), name, state);
       } else {
         initializeValue(
           this,
@@ -1073,7 +1126,19 @@ export class DraftSession {
           state
         );
       }
+      this.bound.set(element, { name, adapter: this.adapters.get(name) });
     }
+  }
+
+  /**
+   * Whether a control feeds its field: one taken out of the page, and put back once another took its place (or its
+   * entry was removed), feeds nothing any more.
+   *
+   * @param {Element} element
+   */
+  followsControl(element) {
+    const bound = this.bound.get(element);
+    return bound !== undefined && this.adapters.get(bound.name) === bound.adapter;
   }
 
   /**
@@ -1184,10 +1249,20 @@ export class DraftSession {
         }
         // A save holds the draft: the server answers at once, and the edits wait here a moment.
         const busy = [429, 503].includes(error?.status);
-        if (!busy) this.setStatus('offline');
-        this.schedule(busy ? 1000 : 150);
+        if (!busy) this.setStatus(error?.status === 409 ? 'changed' : 'offline');
+        this.schedule(busy ? 1000 : this.retryDelay());
       });
     }, delay);
+  }
+
+  /**
+   * How long to wait after a failure: 150 ms, twice as long after each other one in a row, up to the time between two
+   * replays without the hub. Somewhere in the upper half of it, so that the pages a server failed together do not
+   * all come back together.
+   */
+  retryDelay() {
+    const delay = Math.min(150 * 2 ** this.failures++, this.setting('replayDisconnected', 5000));
+    return delay * (0.5 + Math.random() / 2);
   }
 
   /** The record was saved outside this draft: compare the form with it again, once a second at most. */
@@ -1381,6 +1456,8 @@ export class DraftSession {
     this.state.savedRevision = state.savedRevision;
     this.state.savedBy = state.savedBy;
     if (Object.keys(state.fields).length) this.scanCollections?.();
+    // An entry the page cannot show stopped the draft.
+    if (this.stopped) throw new Error('Collaborate session stopped.');
     if (state.recordId && this.configuration.isNew && !this.submitting) {
       this.recordCreated(state.recordId);
       throw new Error('Collaborate record created.');
@@ -1482,18 +1559,27 @@ export class DraftSession {
           continue;
         }
         this.setStatus('pending');
+        let conflict = null;
         try {
           await this.request('append', outgoing);
         } catch (error) {
           // A refusal names its field to the report it may end in.
           if (error instanceof HttpError) error.field = outgoing.field;
           if (statusOf(error) !== 409) throw error;
+          conflict = error;
+          // A replay under way may have read the draft before what this batch conflicts with: one asked from here
+          // on tells.
+          await this.pulling;
         }
         await this.pull();
+        // Refused on what this page has read, with nothing newer to rebase it on: sent again at once, it would be
+        // refused again, without end.
+        if (conflict && !this.composing && this.revision === outgoing.seen) throw conflict;
       }
     })();
     try {
       await this.running;
+      this.failures = 0;
     } finally {
       this.running = null;
     }
@@ -1624,6 +1710,7 @@ export class DraftSession {
     clearInterval(this.poll);
     clearTimeout(this.timer);
     clearTimeout(this.recordTimer);
+    this.forgetPosted();
     this.timer = null;
     this.recordTimer = null;
   }
@@ -1644,9 +1731,13 @@ export class DraftSession {
       // Back from the page a Save left: edits made since then are sent again.
       this.posted = false;
       this.startTimers();
-      await this.refreshRecord();
-      await this.flush();
-      this.connect();
+      try {
+        await this.refreshRecord();
+        await this.flush();
+      } finally {
+        // With the grant just renewed when it could be, and whatever failed: the page follows the draft again.
+        this.connect();
+      }
     })()
       .catch((error) => this.failed(error))
       .finally(() => {

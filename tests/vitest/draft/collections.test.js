@@ -47,8 +47,7 @@ function fixture(existing = true) {
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     ensureField(name) {
       this.state.fields[name] ||= { type: 'member', initial: { alive: false, order: 0, recordId: null } };
       return this.state.fields[name];
@@ -194,8 +193,7 @@ test('without a bridge, projects a peer row into the widget the extension marks 
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     ensureField(name) {
       this.state.fields[name] ||= { type: 'member', initial: { alive: false, order: 0, recordId: null } };
       return this.state.fields[name];
@@ -369,8 +367,8 @@ test.each([
   session.state.fields['Other[@entry]'] = { type: 'member', value: { alive: true, order: 1 } };
   session.state.fields['Record[title]'] = { type: 'text', value: 'unchanged' };
   document.dispatchEvent(new Event('ea.collection.item-added'));
-  if (kind !== 'parent') expect(session.setStatus).toHaveBeenCalledWith('incompatible');
-  if (kind !== 'parent') expect(session.report).toHaveBeenCalledWith('prototype', 'Record[items]');
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'Record[items]', 'entry remote');
+  expect(session.adapters.get('Record[items][@remote]').next()).toBeNull();
   stop();
 });
 
@@ -464,8 +462,7 @@ function positioned(positions, values = {}) {
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     ensureField(name) {
       return this.state.fields[name];
     },
@@ -545,7 +542,7 @@ test('adds no row for a peer entry when the prototype renders no element', () =>
   session.scanCollections();
   expect(form.querySelectorAll('.field-collection-item')).toHaveLength(1);
   expect(container.querySelector('.accordion').textContent).toBe('');
-  expect(session.setStatus).not.toHaveBeenCalled();
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'Record[items]', 'entry remote');
   stop();
 });
 
@@ -624,8 +621,7 @@ test('projects the memberships a reopened page replays only once every member ha
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     ensureField(name) {
       return this.state.fields[name];
     },
@@ -671,8 +667,7 @@ function stockSession(form) {
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     ensureField(name) {
       this.state.fields[name] ||= { type: 'member', initial: { alive: false, order: 0, recordId: null } };
       return this.state.fields[name];
@@ -718,7 +713,7 @@ test.each([
   expect(added.querySelector('input').name).toBe('Record[items][remote][title]');
   session.adapters.get('Record[items][@i1]').receive({ id: 'gone', version: 0, value: { alive: false, order: 1 } });
   expect(form.querySelectorAll('[data-collaborate-entry]')).toHaveLength(1);
-  expect(session.setStatus).not.toHaveBeenCalled();
+  expect(session.incompatible).not.toHaveBeenCalled();
   stop();
 });
 

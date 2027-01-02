@@ -120,8 +120,9 @@ PostgreSQL 13+ or SQLite 3.35+. Where their SQL differs, it speaks each one's:
   cause (`refused`: the server refused a batch, with its HTTP status and
   field; `version`: an editor initialized from another model version than
   the draft stored; `replay`: an event the page could not apply; `schema`:
-  a field's schema changed; `prototype`: a collection entry arrived with no
-  prototype to render it), and the page's console names it too. A refused
+  a field's schema changed; `prototype`: a collection entry arrived that
+  the page has no prototype or place to render, which would otherwise read as
+  its removal), and the page's console names it too. A refused
   batch also leaves the request's own error, which names a field outside
   the form's grant.
 - **WebSocket hub.** Run `collaborate:hub:serve` as one supervised

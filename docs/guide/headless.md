@@ -121,7 +121,8 @@ session.adapter.transact([{start: 0, end: 0, text: 'x'}]);
 Local edits are sent on the next task. Otherwise the session replays every `interval` milliseconds,
 or when the host calls `wake()`, for example on a private hub notice that the journal changed.
 `remote(apply)` wraps the reception of peers' edits so that the host can track its selection
-across it. `pause()` and `resume()` hold the loop during an input method's composition.
+across it. `pause()` and `resume()` hold the loop during an input method's composition,
+a replay already under way included.
 `onStatus` reports `saving`, `saved`, `offline` (a failure, retried at the next replay) or
 `stopped`. A refused or expired grant, a new journal generation, or a Discard of the field stops
 the session; the host then reopens it through its own endpoint. Call `destroy()` when the

@@ -8,6 +8,7 @@ function setup(html, initial, text = false) {
   const form = document.querySelector('form');
   const session = {
     removers: [],
+    adapters: new Map(),
     applying: false,
     addRemover(remove) {
       this.removers.push(remove);
@@ -92,6 +93,32 @@ test('adds an unknown remote association to the native select and its TomSelect 
   expect(control.options[1].textContent).toBe('Widget');
   expect(control.tomselect.addOption).toHaveBeenCalledWith({ entityId: '42', entityAsString: 'Widget' });
   expect(control.tomselect.setValue).toHaveBeenCalledWith('42', true);
+});
+
+test.each([
+  ['a label', '7', { 7: '<img src=x onerror=alert(1)><b>Tom</b> &amp; Co' }, 'Tom &amp; Co'],
+  ['a label escaped twice', '7', { 7: '&lt;img src=x onerror=alert(1)&gt;' }, '&lt;img src=x onerror=alert(1)&gt;'],
+  ['an id without a label', '<img src=x onerror=alert(1)>7', {}, '7'],
+  ['the id of a label without text', '7', { 7: '<img src="flag.png" alt="France"> ' }, '7'],
+  ['the id of a label cut within its markup', '7', { 7: '<i class="flag' }, '7'],
+  ['an id that reads as markup alone', '<hr>', { '<hr>': '' }, '&lt;hr&gt;'],
+])("shows %s a peer sent as text in an autocomplete that renders its items' HTML", (_, value, labels, shown) => {
+  const { control, adapter } = setup(
+    '<select name="field" data-ea-autocomplete-render-items-as-html="true"><option value="">None</option></select>',
+    ''
+  );
+  control.tomselect = {
+    addOption: vi.fn(),
+    setValue: vi.fn(),
+    settings: { valueField: 'entityId', labelField: 'entityAsString' },
+  };
+  adapter.receive({ id: 'remote', version: 0, value, labels });
+  // The item EasyAdmin's template inserts as is, and the option another widget built on the select would read.
+  expect(control.tomselect.addOption).toHaveBeenCalledWith({ entityId: value, entityAsString: shown });
+  expect(control.options[1].textContent).toBe(shown);
+  const item = document.createElement('div');
+  item.innerHTML = shown;
+  expect(item.children).toHaveLength(0);
 });
 
 test('names an unknown remote choice by its id when the event has no label for it', () => {

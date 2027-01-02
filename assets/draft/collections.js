@@ -141,14 +141,23 @@ export function initializeCollections(session) {
     }
 
     /**
+     * The fields of removed entries, and the editors still starting: nothing sends or waits for them.
+     *
+     * @param {string[]} keys
+     */
+    function forget(keys) {
+      const prefixes = keys.map((key) => `${path}[${key}]`);
+      for (const name of new Set([...session.adapters.keys(), ...session.editorWaiters.keys()])) {
+        const field = session.formName(name);
+        if (prefixes.some((prefix) => field.startsWith(prefix))) session.detachField(name);
+      }
+    }
+
+    /**
      * @param {string} key
      * @param {HTMLElement} node
      */
     function detach(key, node) {
-      // Its editors, and those still starting: nothing waits for them.
-      for (const name of new Set([...session.adapters.keys(), ...session.editorWaiters.keys()])) {
-        if (session.formName(name).startsWith(`${path}[${key}]`)) session.detachField(name);
-      }
       for (const root of node.querySelectorAll('.ck-editor__editable')) root.ckeditorInstance?.destroy();
       const { remove } = bridge().collections;
       if (remove) {
@@ -160,14 +169,14 @@ export function initializeCollections(session) {
     }
 
     /**
-     * The host could not add an entry: the page cannot follow the collection.
+     * The page cannot show an entry of the draft, which its next scan would read as removed here, for everyone: the
+     * page stops following the draft, and its Save stays blocked.
      *
      * @param {string} key
      */
     function unrenderable(key) {
       failed.add(key);
-      session.setStatus('incompatible');
-      session.report('prototype', path);
+      if (!session.stopped) session.incompatible('prototype', path, `entry ${key}`);
     }
 
     /**
@@ -194,18 +203,22 @@ export function initializeCollections(session) {
         if (!made) unrenderable(key);
         return made;
       }
+      // One removed while the host tried to add it is missed by no one.
+      const missing = () => {
+        if (members.get(key)?.value.alive) unrenderable(key);
+      };
       creating.add(key);
       made
         .then((node) => {
           if (!node) {
-            unrenderable(key);
+            missing();
             return;
           }
           node.dataset.collaborateItem = key;
           nodes.set(key, node);
           arrived.push(node);
         })
-        .catch(() => unrenderable(key))
+        .catch(missing)
         .finally(() => {
           creating.delete(key);
           if (!session.stopped) render();
@@ -218,6 +231,9 @@ export function initializeCollections(session) {
       const ordered = Array.from(members.entries())
         .filter(([, value]) => value.value.alive)
         .sort(([a, x], [b, y]) => x.value.order - y.value.order || a.localeCompare(b));
+      // A row a host left out of its own rendering is in no node, and its fields are forgotten too.
+      const gone = [...new Set([...members.keys(), ...nodes.keys()])].filter((key) => !members.get(key)?.value.alive);
+      if (gone.length) forget(gone);
       for (const [key, node] of nodes) {
         if (!members.get(key)?.value.alive) detach(key, node);
       }
@@ -228,7 +244,13 @@ export function initializeCollections(session) {
         bridge()
           .collections.containers.map((selector) => container.querySelector(selector))
           .find(Boolean);
-      if (!parent) return;
+      if (!parent) {
+        // A host that adds the entries itself brings their place with the first one (Drupal renders no table body
+        // without a row).
+        const host = bridge().collections.create;
+        for (const [key] of ordered) if (!nodes.has(key) && (!host || create(key))) unrenderable(key);
+        return;
+      }
       const added = arrived.splice(0).filter((node) => node.isConnected);
       let prototype;
       let placeholder;
@@ -246,14 +268,12 @@ export function initializeCollections(session) {
         }
         if (!node) {
           prototype ??= prototypeOf(container);
-          if (!prototype) {
-            session.setStatus('incompatible');
-            session.report('prototype', path);
+          placeholder ??= placeholderOf(container);
+          node = prototype ? parseEntry(prototype.replaceAll(placeholder, key)) : null;
+          if (!node) {
+            unrenderable(key);
             continue;
           }
-          placeholder ??= placeholderOf(container);
-          node = parseEntry(prototype.replaceAll(placeholder, key));
-          if (!node) continue;
           node.dataset.collaborateItem = key;
           parent.append(node);
           nodes.set(key, node);

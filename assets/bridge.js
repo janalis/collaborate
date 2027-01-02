@@ -46,6 +46,7 @@ import { parseSettings } from './settings.js';
  * @property {string} overlays an open overlay a refresh would close
  * @property {Collections} collections
  * @property {string | null} slug a field a widget writes without an event, from the form's other fields
+ * @property {string | null} htmlOptions a select whose widget inserts its options' text as HTML
  * @property {string[]} submitters the values of the save buttons the bar's Save stands for, in preference
  */
 
@@ -76,6 +77,7 @@ export const NONE = {
   overlays: 'dialog[open], .modal.show, [aria-expanded="true"][aria-haspopup]',
   collections: { containers: [], added: null, changed: [] },
   slug: null,
+  htmlOptions: null,
   submitters: [],
 };
 

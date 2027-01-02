@@ -11,6 +11,7 @@ import { Model } from 'ckeditor5';
 import { OperationBuffer } from '../../../assets/ckeditor5/operation-buffer.js';
 import { confirmAction } from '../../../assets/draft/bar.js';
 import { DraftSession, sessionFor } from '../../../assets/draft/session.js';
+import { TextAdapter } from '../../../assets/draft/text-adapter.js';
 import { HttpError, NetworkError } from '../../../assets/http.js';
 
 const live = [];
@@ -30,6 +31,15 @@ function fakeHub() {
     }),
   };
   return hub;
+}
+
+/** The batch of a peer who typed `text` at the start of a field holding `initial`. */
+function peerInsert(initial, text) {
+  const peer = new TextAdapter(initial, () => {});
+  peer.transact([{ start: 0, end: 0, text }]);
+  const batch = { ...peer.next(), kind: 'operations', field: 'Record[name]' };
+  peer.destroy();
+  return batch;
 }
 const message = (member, data) => member.receive({ data: JSON.stringify(data) }, data);
 
@@ -2700,6 +2710,449 @@ test('stops when the saved record is gone or the session redirects to sign-in', 
   expect(form.dataset.collaborateState).toBe('denied');
 });
 
+/** The draft busy (a peer's Save holds it): every append answers 503 until `free()`. */
+function busyAppends(fetcher) {
+  const answer = fetcher.getMockImplementation();
+  let busy = true;
+  fetcher.mockImplementation(async (url, options) =>
+    busy && url === '/append' ? new Response('{}', { status: 503 }) : answer(url, options)
+  );
+  return () => {
+    busy = false;
+  };
+}
+
+test('a text control a host renders again keeps what was typed and not sent, and a Save waits for no one', async () => {
+  const { session, form, state, fetcher } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'saved' },
+  });
+  await session.ready;
+  const free = busyAppends(fetcher);
+  const first = form.querySelector('input');
+  first.value = 'saved, typed';
+  first.dispatchEvent(new Event('input'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+  // The host's rebuild (Drupal's "Add another item"): the field's control is another one.
+  first.outerHTML = '<input name="Record[name]" value="saved, typed">';
+  await new Promise((resolve) => setTimeout(resolve));
+  const second = form.querySelector('input');
+  expect(second).not.toBe(first);
+  expect(second.value).toBe('saved, typed');
+  expect(session.replaced).toEqual([]);
+  // The control gone follows the draft no more.
+  first.value = 'late';
+  first.dispatchEvent(new Event('input'));
+  free();
+  const started = Date.now();
+  await session.flush();
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(session.sent()).toBe(true);
+  expect(second.value).toBe('saved, typed');
+  expect(state.events).toHaveLength(1);
+  second.value = 'saved, typed again';
+  second.dispatchEvent(new Event('input'));
+  await session.flush();
+  expect(state.events).toHaveLength(2);
+});
+
+test('a text control rendered again while its batch is under way takes the acknowledgement as its own', async () => {
+  const { session, form, state, fetcher } = fixture();
+  await session.ready;
+  const answer = fetcher.getMockImplementation();
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  fetcher.mockImplementation(async (url, options) => {
+    if (url === '/append') await held;
+    return answer(url, options);
+  });
+  const first = form.querySelector('input');
+  first.value = 'typed';
+  first.dispatchEvent(new Event('input'));
+  const sending = session.flush();
+  await vi.waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/append')).toBe(true));
+  first.outerHTML = '<input name="Record[name]">';
+  await new Promise((resolve) => setTimeout(resolve));
+  release();
+  await sending;
+  expect(form.querySelector('input').value).toBe('typed');
+  expect(state.events).toHaveLength(1);
+  expect(session.sent()).toBe(true);
+});
+
+test('a choice a host renders again keeps the value picked and not sent, its label with it', async () => {
+  const options = '<option value="a">A</option>';
+  const { session, form, state, fetcher } = fixture(
+    `<select name="Record[type]">${options}<option value="b">Bee</option></select>`,
+    { 'Record[type]': { type: 'value', initial: 'a' } }
+  );
+  await session.ready;
+  const free = busyAppends(fetcher);
+  const first = form.querySelector('select');
+  first.value = 'b';
+  first.dispatchEvent(new Event('change'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 503 });
+  first.outerHTML = `<select name="Record[type]">${options}</select>`;
+  await new Promise((resolve) => setTimeout(resolve));
+  const second = form.querySelector('select');
+  expect(second.value).toBe('b');
+  expect(second.selectedOptions[0].textContent).toBe('Bee');
+  free();
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'value', value: 'b', labels: { b: 'Bee' } }]);
+  expect(session.sent()).toBe(true);
+});
+
+test('a control a host puts back after another took its place is followed again', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  const first = form.querySelector('input');
+  const placeholder = first.cloneNode();
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  // What was typed in the one between, not sent yet, goes to the one put back.
+  placeholder.value = 'between';
+  placeholder.dispatchEvent(new Event('input'));
+  placeholder.replaceWith(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(first.value).toBe('between');
+  first.value = 'between, then back';
+  first.dispatchEvent(new Event('input'));
+  // Said to be sent, it would be lost to a page that reloads once the draft was compacted.
+  expect(session.sent()).toBe(false);
+  await session.flush();
+  expect(session.sent()).toBe(true);
+  expect(session.adapters.get('Record[name]').value).toBe('between, then back');
+  expect(state.events).toHaveLength(2);
+});
+
+test('a choice a host puts back after another took its place is followed again, and once', async () => {
+  const { session, form, state } = fixture(
+    '<select name="Record[type]"><option>a</option><option>b</option><option>c</option></select>',
+    { 'Record[type]': { type: 'value', initial: 'a' } }
+  );
+  await session.ready;
+  const first = form.querySelector('select');
+  const placeholder = first.cloneNode(true);
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  const between = session.adapters.get('Record[type]');
+  placeholder.replaceWith(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  const schedule = vi.spyOn(session, 'schedule');
+  first.value = 'b';
+  first.dispatchEvent(new Event('change'));
+  // Its listeners of before are gone with what they fed.
+  expect(schedule).toHaveBeenCalledOnce();
+  expect(session.sent()).toBe(false);
+  placeholder.value = 'c';
+  placeholder.dispatchEvent(new Event('change'));
+  expect(between.next()).toBeNull();
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'value', value: 'b' }]);
+});
+
+test('a text control put back beside the one that took its place is followed as text', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  const first = form.querySelector('input');
+  const placeholder = first.cloneNode();
+  first.replaceWith(placeholder);
+  await new Promise((resolve) => setTimeout(resolve));
+  placeholder.before(first);
+  await new Promise((resolve) => setTimeout(resolve));
+  first.value = 'typed';
+  first.dispatchEvent(new Event('input'));
+  await session.flush();
+  expect(state.events).toMatchObject([{ kind: 'operations' }]);
+  expect(session.stopped).toBeFalsy();
+});
+
+test('a batch refused again with nothing new to read waits before it is sent again', async () => {
+  const { session, form, fetcher } = fixture();
+  await session.ready;
+  const answer = fetcher.getMockImplementation();
+  let refusing = true;
+  let appends = 0;
+  fetcher.mockImplementation(async (url, options) => {
+    if (url !== '/append') return answer(url, options);
+    // Enough refusals to tell a loop from a retry, without one that never ends.
+    if (++appends > 20) throw new Error('looping');
+    return refusing ? new Response('{}', { status: 409 }) : answer(url, options);
+  });
+  const control = form.querySelector('input');
+  control.value = 'typed';
+  control.dispatchEvent(new Event('input'));
+  await expect(session.flush()).rejects.toMatchObject({ status: 409 });
+  expect(appends).toBe(1);
+  await vi.waitFor(() => expect(form.dataset.collaborateState).toBe('changed'));
+  refusing = false;
+  await vi.waitFor(() => expect(session.sent()).toBe(true), 3000);
+  expect(form.dataset.collaborateState).toBe('draft');
+});
+
+test('a batch refused while an older replay is under way is rebased on the next one, and sent', async () => {
+  const { session, form, state, fetcher } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'ab' },
+  });
+  await session.ready;
+  clearInterval(session.poll);
+  const control = form.querySelector('input');
+  control.value = 'abX';
+  control.dispatchEvent(new Event('input'));
+  const answer = fetcher.getMockImplementation();
+  let release;
+  const read = new Promise((resolve) => {
+    release = resolve;
+  });
+  const actions = [];
+  fetcher.mockImplementation(async (url, options) => {
+    actions.push(url);
+    if (url !== '/append' || actions.filter((action) => action === url).length > 1) return answer(url, options);
+    // A record saved elsewhere has the page replay, which reads the draft before a peer's edit is in it.
+    const before = Response.json({ ...state, events: [] });
+    fetcher.mockImplementationOnce(async (older) => {
+      actions.push(older);
+      await read;
+      return before;
+    });
+    session.pull();
+    const batch = peerInsert('ab', 'P');
+    state.events.push({ ...batch, id: 'peer', revision: ++state.revision });
+    Object.assign(state.fields['Record[name]'], {
+      version: batch.version + batch.operations.length,
+      initialVersion: batch.version,
+    });
+    setTimeout(release, 20);
+    return answer(url, options);
+  });
+  await session.flush();
+  expect(control.value).toBe('PabX');
+  expect(session.sent()).toBe(true);
+  expect(actions).toEqual(['/replay', '/append', '/replay', '/replay', '/append', '/replay']);
+});
+
+const COLLECTION = (prototype) =>
+  `<div data-collaborate-collection="Record[items]" data-prototype='${prototype}'><div class="ea-form-collection-items"><div class="accordion"></div></div></div>`;
+const PEER_ENTRY = { type: 'member', initial: { alive: false, order: 0, recordId: null } };
+
+test.each([
+  ['without a prototype', COLLECTION('')],
+  ['whose prototype renders no entry', COLLECTION('text only')],
+  ['with no place for its entries', '<div data-collaborate-collection="Record[items]" data-prototype="x"></div>'],
+])('a page %s stops instead of deleting the entry a peer added for everyone, and blocks Save', async (_, html) => {
+  const schema = { 'Record[items][@n1]': PEER_ENTRY };
+  const { session, form, state, fetcher } = fixture(html, schema);
+  // A draft the page follows before the peer adds the entry.
+  delete state.fields['Record[items][@n1]'];
+  await session.ready;
+  state.fields['Record[items][@n1]'] = { ...PEER_ENTRY, value: { alive: true, order: 1, recordId: null }, version: 1 };
+  state.revision = 1;
+  await expect(session.pull()).rejects.toThrow('stopped');
+  expect(form.dataset.collaborateState).toBe('incompatible');
+  expect(session.stopped).toBe(true);
+  session.scanCollections();
+  expect(session.adapters.get('Record[items][@n1]').next()).toBeNull();
+  const submitted = new Event('submit', { bubbles: true, cancelable: true });
+  form.dispatchEvent(submitted);
+  expect(submitted.defaultPrevented).toBe(true);
+  await vi.waitFor(() =>
+    expect(reports(fetcher)).toEqual([expect.objectContaining({ cause: 'prototype', field: 'Record[items]' })])
+  );
+  expect(form.dataset.collaborateState).toBe('incompatible');
+});
+
+test('a page that joins a draft with an entry it cannot render keeps saying so', async () => {
+  const initial = { alive: true, order: 1, recordId: null };
+  const { session, form, hub } = fixture(COLLECTION(''), { 'Record[items][@n1]': { ...PEER_ENTRY, initial } });
+  await session.ready;
+  expect(form.dataset.collaborateState).toBe('incompatible');
+  expect(hub.join).not.toHaveBeenCalled();
+});
+
+/** A Save pressed: the form's submissions are dispatched as the browser does, and lead nowhere. */
+async function save(session, form) {
+  const submitter = form.querySelector('button');
+  const submit = (button) =>
+    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button }));
+  vi.spyOn(form, 'requestSubmit').mockImplementation(submit);
+  vi.spyOn(session, 'refreshRecord').mockResolvedValue();
+  submit(submitter);
+  await vi.waitFor(() => expect(form.requestSubmit).toHaveBeenCalledOnce());
+}
+const type = async (session, form, value) => {
+  const control = form.querySelector('input');
+  control.value = value;
+  control.dispatchEvent(new Event('input'));
+  await session.flush();
+};
+
+test.each([
+  ['the form', (form) => form.setAttribute('target', '_blank')],
+  ['its button', (form) => form.querySelector('button').setAttribute('formtarget', 'preview')],
+  ['the page', () => document.head.insertAdjacentHTML('beforeend', '<base target="_blank">')],
+])('a Save %s sends to another window leaves this page sharing what is typed', async (_, aim) => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  aim(form);
+  try {
+    await save(session, form);
+    expect(session.posted).toBe(false);
+    await type(session, form, 'after');
+    expect(state.events).toHaveLength(1);
+  } finally {
+    document.querySelector('base')?.remove();
+  }
+});
+
+test.each([
+  '_self',
+  '_TOP',
+  '_parent',
+  'here',
+])('a Save sent to this very page (%s) sends nothing typed after it, until the page is found to have stayed', async (target) => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  window.name = 'here';
+  form.target = target;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  try {
+    await save(session, form);
+    expect(session.posted).toBe(true);
+    const control = form.querySelector('input');
+    control.value = 'after';
+    control.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(state.events).toHaveLength(0);
+    // A download, or a prompt answered by staying: the page is still there.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(session.posted).toBe(false);
+    expect(state.events).toHaveLength(1);
+  } finally {
+    window.name = '';
+  }
+});
+
+test('a second Save of a page its first one left where it was sends what was typed in between before it posts', async () => {
+  const { session, form, state } = fixture();
+  await session.ready;
+  await save(session, form);
+  expect(session.posted).toBe(true);
+  const control = form.querySelector('input');
+  control.value = 'typed';
+  control.dispatchEvent(new Event('input'));
+  // Until then, the page may still be leaving: nothing is sent.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(state.events).toHaveLength(0);
+  const posted = [];
+  form.requestSubmit.mockClear();
+  form.addEventListener('submit', () => posted.push({ revision: session.revision, events: state.events.length }));
+  form.dispatchEvent(new SubmitEvent('submit', { cancelable: true, submitter: form.querySelector('button') }));
+  await vi.waitFor(() => expect(form.requestSubmit).toHaveBeenCalledOnce());
+  // Posted without it, the server would journal the difference as its own edit, and the page send it again.
+  expect(posted).toEqual([{ revision: 1, events: 1 }]);
+  expect(session.sent()).toBe(true);
+  // This Save leaves the page in its turn.
+  expect(session.posted).toBe(true);
+  expect(session.postedTimer).not.toBeNull();
+});
+
+test.each(['suspend', 'halt'])('a page left by its Save forgets how long it waits to be left (%s)', async (leave) => {
+  const { session, form } = fixture();
+  await session.ready;
+  await save(session, form);
+  expect(session.posted).toBe(true);
+  expect(session.postedTimer).not.toBeNull();
+  session[leave]();
+  expect(session.postedTimer).toBeNull();
+});
+
+test('a value a script wrote longer than the draft, its field focused, does not stop the draft', async () => {
+  const { session, form, state } = fixture('<input name="Record[name]">', {
+    'Record[name]': { type: 'text', initial: 'ab' },
+  });
+  await session.ready;
+  const control = form.querySelector('input');
+  control.focus();
+  // Longer than the draft's, its caret past the draft's end.
+  control.value = 'written by a script';
+  control.setSelectionRange(12, 19);
+  state.events.push({ ...peerInsert('ab', 'P'), revision: ++state.revision });
+  await session.pull();
+  expect(form.dataset.collaborateState).toBe('draft');
+  expect(control.value).toBe('Pab');
+  expect([control.selectionStart, control.selectionEnd]).toEqual([3, 3]);
+});
+
+test('a caret a script left inside a pair of the draft is kept before it', async () => {
+  const { session, form, state } = fixture();
+  state.fields['Record[name]'].initial = 'a😀';
+  await session.ready;
+  const control = form.querySelector('input');
+  control.focus();
+  control.value = 'abcd';
+  control.setSelectionRange(2, 2);
+  state.events.push({ ...peerInsert('a😀', 'P'), revision: ++state.revision });
+  await session.pull();
+  expect(form.dataset.collaborateState).toBe('draft');
+  expect(control.value).toBe('Pa😀');
+  expect(control.selectionStart).toBe(2);
+});
+
+test('a server failing again and again is asked less and less often, up to every 5 s, until it answers', async () => {
+  const { session, form, fetcher } = fixture();
+  await session.ready;
+  vi.spyOn(Math, 'random').mockReturnValue(1);
+  vi.useFakeTimers();
+  const answer = fetcher.getMockImplementation();
+  let failing = true;
+  const asked = [];
+  fetcher.mockImplementation(async (url, options) => {
+    asked.push(Date.now());
+    return failing ? new Response('{}', { status: 500 }) : answer(url, options);
+  });
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(20_000);
+  const waits = asked.slice(1).map((time, index) => time - asked[index]);
+  expect(waits).toEqual([150, 300, 600, 1200, 2400, 4800, 5000, 5000]);
+  expect(form.dataset.collaborateState).toBe('offline');
+  failing = false;
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(form.dataset.collaborateState).toBe('saved');
+  // Back on its feet: the next failure is retried at once again.
+  failing = true;
+  asked.length = 0;
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(301);
+  expect(asked).toHaveLength(2);
+});
+
+test('pages that lost the same server do not ask it again together', async () => {
+  const { session, fetcher } = fixture();
+  await session.ready;
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  vi.useFakeTimers();
+  fetcher.mockImplementation(async () => new Response('{}', { status: 500 }));
+  session.schedule();
+  await vi.advanceTimersByTimeAsync(150);
+  fetcher.mockClear();
+  await vi.advanceTimersByTimeAsync(74);
+  expect(fetcher).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+test('a page back from the cache joins the hub again even when its refresh fails', async () => {
+  const { session, hub } = fixture();
+  await session.ready;
+  session.suspend();
+  expect(hub.members).toHaveLength(0);
+  vi.spyOn(session, 'refreshRecord').mockRejectedValue(new HttpError('busy', 503));
+  await session.resume();
+  expect(hub.members).toHaveLength(1);
+});
+
 test('reports retryable network errors without discarding the local draft', async () => {
   vi.useFakeTimers();
   const { session, form, fetcher } = fixture();
@@ -3384,6 +3837,10 @@ test('names the other editor whose Save the draft holds, never this account', as
   await session.ready;
   expect(form.dataset.collaborateState).toBe('saved');
   expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved by Alice');
+  // Written as it is, whatever a replacement would read in it.
+  session.state.savedBy = { userId: 8, label: 'A$&B $$' };
+  session.settled();
+  expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved by A$&B $$');
   session.state.savedBy = { userId: 7, label: 'Me' };
   session.settled();
   expect(form.querySelector('[data-collaborate-status]').textContent).toBe('Saved');
@@ -3633,12 +4090,13 @@ test('keeps the changed status when the replay a refusal asks for fails', async 
 test('sends a peer-refused edit again on the revision the replay brings', async () => {
   const { session, form, state, fetcher } = fixture();
   await session.ready;
-  // A peer's edit of the field lands first: the server refuses this page's batch for its stale version.
+  // A peer's edit lands first: the server refuses this page's batch, and the replay brings that edit.
   const transport = fetcher.getMockImplementation();
   let refused = false;
   fetcher.mockImplementation(async (url, options) => {
     if (url === '/append' && !refused) {
       refused = true;
+      state.events.push({ field: 'Record[other]', kind: 'value', value: 'x', version: 0, revision: ++state.revision });
       return new Response('{}', { status: 409 });
     }
     return transport(url, options);
@@ -3648,7 +4106,7 @@ test('sends a peer-refused edit again on the revision the replay brings', async 
   control.dispatchEvent(new Event('input'));
   await session.flush();
   expect(fetcher.mock.calls.filter(([url]) => url === '/append')).toHaveLength(2);
-  expect(state.events).toHaveLength(1);
+  expect(state.events).toHaveLength(2);
   expect(form.dataset.collaborateState).toBe('draft');
 });
 

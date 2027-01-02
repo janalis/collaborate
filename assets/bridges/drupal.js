@@ -13,8 +13,8 @@ import { registerBridge } from '../bridge.js';
 /** An empty row's key: the module names its controls by its delta. */
 const EMPTY = /^t\d+$/;
 
-/** How long a field's rebuild may take before the page stops waiting for it. */
-const TIMEOUT = 15000;
+/** How long Drupal's rebuild of a field may take before the page stops waiting for it: then it stops the draft. */
+const TIMEOUT = 60000;
 
 /**
  * Drupal's AJAX, as the page it runs in has it: its instances, one per bound element, and jQuery to trigger them.
@@ -75,6 +75,31 @@ function serially(operation) {
   return next;
 }
 
+/** Drupal's AJAX instances, one per element bound. */
+const instances = () => /** @type {DrupalGlobals} */ (globalThis).Drupal?.ajax?.instances ?? [];
+
+/**
+ * Waits until a condition no longer holds, and answers whether it came to that in time.
+ *
+ * @param {() => boolean} condition
+ */
+async function past(condition) {
+  const started = Date.now();
+  while (condition()) {
+    if (Date.now() - started > TIMEOUT) return false;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return true;
+}
+
+/**
+ * Waits for the requests of the form already sent, the user's own click on "Add another item" say: Drupal takes no
+ * other press of its button meanwhile, and its answer replaces the markup.
+ *
+ * @param {HTMLFormElement} form
+ */
+const idle = (form) => past(() => instances().some((instance) => instance?.ajaxing && form.contains(instance.element)));
+
 /**
  * Presses one of Form API's AJAX buttons, as Drupal binds them (on their event, submitting the form with them),
  * and waits until Drupal has applied its response.
@@ -82,18 +107,11 @@ function serially(operation) {
  * @param {Element} button
  */
 async function press(button) {
-  const ajax = /** @type {DrupalGlobals} */ (globalThis).Drupal?.ajax?.instances.find(
-    (instance) => instance?.element === button
-  );
+  const ajax = instances().find((instance) => instance?.element === button);
   const jquery = /** @type {DrupalGlobals} */ (globalThis).jQuery;
-  if (!ajax || !jquery || ajax.ajaxing) return false;
+  if (!ajax || !jquery) return false;
   jquery(button).trigger(ajax.event);
-  const started = Date.now();
-  while (ajax.ajaxing) {
-    if (Date.now() - started > TIMEOUT) return false;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return true;
+  return past(() => ajax.ajaxing);
 }
 
 /**
@@ -166,9 +184,10 @@ export const DRUPAL = registerBridge({
       }
       const form = container.closest('form');
       return serially(async () => {
-        const current = form && collectionOf(form, path);
+        if (!form || !(await idle(form))) return null;
+        const current = collectionOf(form, path);
         const button = current && addButton(current, type);
-        if (!form || !button) return null;
+        if (!button) return null;
         // The server gives the row it adds the key asked for.
         const asked = document.createElement('input');
         Object.assign(asked, { type: 'hidden', name: '_collaborate_add', value: key });
@@ -190,6 +209,7 @@ export const DRUPAL = registerBridge({
       const key = keyOf(node, path);
       const form = container.closest('form');
       serially(async () => {
+        if (form) await idle(form);
         // The row as Drupal rendered it last: an earlier rebuild replaced the one the page removed.
         const current = form && collectionOf(form, path);
         const row = current ? rowsOf(current).find((candidate) => keyOf(candidate, path) === key) : null;

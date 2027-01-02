@@ -2,9 +2,33 @@
 import { bridge } from '../bridge.js';
 import { textChange } from '../ckeditor5/text-change.js';
 import { TextAdapter } from './text-adapter.js';
+import { splitsPair } from './text-utils.js';
 
 // The journal's label length (`config.labelLength`), in code points: a split surrogate pair is not valid JSON for PHP.
 const LABEL_LENGTH = 255;
+
+/**
+ * The adapters of the form's own text controls: one whose control a host rendered again is gone at once, and what it
+ * held goes to the next. (An editor replaced may still be typed in until it goes.)
+ *
+ * @type {WeakSet<object>}
+ */
+export const controlAdapters = new WeakSet();
+
+/**
+ * A peer's label as an autocomplete that inserts its items' HTML may show it: its text, escaped, or the id of a
+ * choice whose label has none (an image alone, markup cut at the label's length). The server checks a label's
+ * length, not its markup, so the markup of an option this page never rendered itself is not taken.
+ *
+ * @param {string} label
+ * @param {string} id
+ */
+function escapedText(label, id) {
+  const element = document.createElement('span');
+  // Parsed in a document of its own, which loads and runs nothing.
+  element.textContent = new DOMParser().parseFromString(label, 'text/html').body.textContent.trim() || id;
+  return element.innerHTML;
+}
 
 /** @typedef {import('./session.js').DraftSession} DraftSession */
 /** @typedef {import('./session.js').DraftEvent} DraftEvent */
@@ -25,6 +49,7 @@ const LABEL_LENGTH = 255;
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
  * @property {(value: any) => void} [adopt]
+ * @property {() => void} [destroy] stops listening to the field's control
  */
 
 /**
@@ -36,12 +61,18 @@ const LABEL_LENGTH = 255;
 export function initializeText(session, control, name, state) {
   const buffer = new TextAdapter(state.initial || '', () => session.schedule());
   const value = () => buffer.value;
+  // A script may have written the control without an event: its selection is of another text than the draft's.
+  /** @param {number} offset */
+  const within = (offset) => {
+    const inside = Math.min(offset, buffer.value.length);
+    return splitsPair(buffer.value, inside) ? inside - 1 : inside;
+  };
   const receive = buffer.receive.bind(buffer);
   buffer.receive = (event) => {
     const focused = document.activeElement === control;
     const start = control.selectionStart;
     const end = control.selectionEnd;
-    const range = focused && start !== null && end !== null ? buffer.track(start, end) : null;
+    const range = focused && start !== null && end !== null ? buffer.track(within(start), within(end)) : null;
     try {
       receive(event);
       // Tagify dispatches change while it reloads the value; that is not a local edit.
@@ -56,6 +87,7 @@ export function initializeText(session, control, name, state) {
       range?.detach();
     }
   };
+  controlAdapters.add(buffer);
   session.register(name, buffer);
   control.value = value();
   const input = () => {
@@ -83,13 +115,15 @@ export function initializeText(session, control, name, state) {
   };
   owner?.addEventListener('input', follow);
   owner?.addEventListener('click', follow);
-  session.addRemover(() => {
+  const destroy = buffer.destroy.bind(buffer);
+  buffer.destroy = () => {
     control.removeEventListener('input', input);
     control.removeEventListener('change', input);
     owner?.removeEventListener('input', follow);
     owner?.removeEventListener('click', follow);
-    buffer.destroy();
-  });
+    destroy();
+  };
+  session.addRemover(() => buffer.destroy());
 }
 
 /**
@@ -177,7 +211,9 @@ export function initializeValue(session, control, name, state) {
       const { valueField = 'value', labelField = 'text' } = control.tomselect?.settings || {};
       for (const id of values) {
         if (id && !Array.from(control.options).some((option) => option.value === String(id))) {
-          const label = names[id] ?? String(id);
+          const { htmlOptions } = bridge();
+          const named = names[id] ?? String(id);
+          const label = htmlOptions && control.matches(htmlOptions) ? escapedText(named, String(id)) : named;
           control.add(new Option(label, String(id)));
           control.tomselect?.addOption({ [valueField]: String(id), [labelField]: label });
         }
@@ -199,7 +235,18 @@ export function initializeValue(session, control, name, state) {
     controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
   });
   render(state.initial);
+  // A control a host rendered again: what was picked in the one before and not sent yet.
+  const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
+    session.adapters.get(name)?.next()
+  );
+  session.adapters.get(name)?.destroy?.();
   session.register(name, adapter);
+  if (unsent) {
+    const { id, value, labels: names } = unsent;
+    render(value, names);
+    // Under its own id: the batch may be under way.
+    adapter.send(value, { id, ...(names && { labels: names }) });
+  }
   /** @param {unknown} value */
   adapter.adopt = (value) => {
     render(value);
@@ -216,9 +263,12 @@ export function initializeValue(session, control, name, state) {
   for (const element of controls) {
     element.addEventListener('input', changed);
     element.addEventListener('change', changed);
-    session.addRemover(() => {
+  }
+  adapter.destroy = () => {
+    for (const element of controls) {
       element.removeEventListener('input', changed);
       element.removeEventListener('change', changed);
-    });
-  }
+    }
+  };
+  session.addRemover(adapter.destroy);
 }

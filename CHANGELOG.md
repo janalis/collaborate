@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer
+  picked shows as plain text: the label their browser sent was inserted as
+  markup, and could run a script in the pages of the other editors.
+
 ### Fixed
 
 - **Data loss.** A form collection edited by reference (`by_reference: true`,
@@ -147,6 +153,43 @@ versions follow [Semantic Versioning](https://semver.org/).
 - On the page of all notifications, the older ones loaded while scrolling show as read,
   or leave, when they are read or cleared on another page. They stayed as they were
   until the page was loaded again.
+- A form control a host renders again (Drupal's "Add another item") keeps what
+  was typed or picked in it and not sent yet. It was replaced with the draft's
+  value, and every later Save waited 10 seconds for the control gone.
+- A batch the server refuses again on the draft the page has already read waits
+  before it is sent again, and the fields of a removed collection entry are
+  forgotten even when the host rendered the collection without it. An edit
+  pending in such an entry was sent without pause.
+- A page that cannot show an entry a peer added (its collection has no
+  prototype, one that renders no entry, or no place for its entries) stops
+  following the draft and blocks Save. It deleted the entry for everyone.
+- `HeadlessSession.pause()` holds the peers' edits of a replay already under way.
+- A Save whose answer opens in another window or a frame, or that leaves the
+  page where it is (a download), no longer ends the page's sharing. A page
+  still there 60 seconds after its Save shares its edits again.
+- A field a script wrote without an event while it had the focus no longer stops
+  the draft when a peer's edit arrives.
+- While the server fails, a page asks it less and less often, up to every
+  `drafts.replay.disconnected` seconds (5). It asked about seven times a second.
+- A page back through the back/forward cache follows the draft's stream again
+  even when the server fails as it refreshes. It stayed without one.
+- A second Save within 60 seconds of one that left the page where it is sends first what
+  was typed in between. It was posted without reaching the draft, and then shown twice.
+- The first paragraph added to an empty Drupal Paragraphs field shows on the other
+  editors' pages. The field has no table body until then, and their pages had no place
+  for the entry.
+- A Save refused because a peer's edit came while the page was already reading the draft
+  reads it again and goes on, instead of asking to save again.
+- In an EasyAdmin autocomplete that renders its items as HTML, a choice a peer picked whose
+  label holds no text (an image alone, or markup longer than the label may be) shows its
+  id instead of nothing.
+- A form control a host takes out of the page and puts back later is followed again. What
+  was typed in it was not sent, and was lost when the page reloaded on its own.
+- A name holding `$&` or `$$` is written as it is where the bar says who saved, created or
+  discarded a draft.
+- On Drupal, an item or a paragraph a colleague adds while the page waits for an
+  answer of Drupal's own ("Add another item" just pressed, say) is added once that
+  answer is there, and so is a removal. The page stopped following the draft.
 
 ### Removed
 

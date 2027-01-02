@@ -49,8 +49,7 @@ function fixture(rows = [row('p0', 'First'), row('t1')], members = { p0: { alive
     asked: new Map(),
     initializeControls: vi.fn(),
     schedule: vi.fn(),
-    setStatus: vi.fn(),
-    report: vi.fn(),
+    incompatible: vi.fn(),
     stopped: false,
     ensureField(name) {
       this.state.fields[name] ||= { type: 'member', initial: { alive: false, order: 0, recordId: null } };
@@ -161,6 +160,63 @@ test("waits for the row the host adds for a peer's entry, keeping the entry aliv
   stop();
 });
 
+/** A widget without an item, as Drupal renders a table without rows: no body to put one in. */
+const EMPTY_WIDGET = '<div data-collaborate-collection="notes"><table></table></div>';
+
+test('has the host add the first entries of a collection it renders without a place for them', async () => {
+  const { session, form, stop } = fixture([], {});
+  form.innerHTML = EMPTY_WIDGET;
+  session.scanCollections();
+  hooks.create.mockImplementation(async (_container, key) => {
+    await flush();
+    const before = [...form.querySelectorAll('tr.item input')].map((input) => input.name.slice(6).split(']')[0]);
+    form.innerHTML = widget([...before, key].map((name) => row(name)));
+    return form.querySelector(`[name="notes[${key}][value]"]`).closest('tr');
+  });
+  peerAdds(session, 'nPeer', 1);
+  // Another scan while the host adds it asks for it no second time, and does not take it for removed.
+  session.scanCollections();
+  expect(hooks.create).toHaveBeenCalledOnce();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  await vi.waitFor(() => expect(form.querySelectorAll('tr.item')).toHaveLength(1));
+  await flush();
+  expect(form.querySelector('tr.item').dataset.collaborateItem).toBe('nPeer');
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  expect(session.incompatible).not.toHaveBeenCalled();
+  stop();
+});
+
+test('cannot follow a collection without a place for the entry its host made in the page', () => {
+  const { session, form, stop } = fixture([], {});
+  form.innerHTML = EMPTY_WIDGET;
+  session.scanCollections();
+  hooks.create.mockImplementation(() => document.createElement('tr'));
+  peerAdds(session, 'nPeer', 1);
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'notes', 'entry nPeer');
+  session.scanCollections();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  stop();
+});
+
+test('detaches the fields of an entry removed while the host rendered its whole widget again', () => {
+  const { session, form, stop } = fixture([row('p0', 'First'), row('p1', 'Second')], {
+    p0: { alive: true, order: 1 },
+    p1: { alive: true, order: 2 },
+  });
+  const field = { next: () => ({ id: 'typed' }), destroy: vi.fn() };
+  session.adapters.set('notes[p1][title]', field);
+  // The host's answer to "Remove": the widget without the row.
+  form.innerHTML = widget([row('p0', 'First')]);
+  session.scanCollections();
+  const member = session.adapters.get('notes[@p1]');
+  const sent = member.next();
+  expect(sent).toMatchObject({ value: { alive: false } });
+  member.receive({ ...sent, revision: 1 });
+  expect(session.adapters.has('notes[p1][title]')).toBe(false);
+  expect(field.destroy).toHaveBeenCalledOnce();
+  stop();
+});
+
 test.each([
   ['gives no row', () => null],
   ['adds no row', () => Promise.resolve(null)],
@@ -170,8 +226,30 @@ test.each([
   hooks.create.mockImplementation(create);
   peerAdds(session, 'nPeer');
   await flush();
-  expect(session.setStatus).toHaveBeenCalledWith('incompatible');
-  expect(session.report).toHaveBeenCalledWith('prototype', 'notes');
+  expect(session.incompatible).toHaveBeenCalledWith('prototype', 'notes', 'entry nPeer');
+  session.scanCollections();
+  expect(session.adapters.get('notes[@nPeer]').next()).toBeNull();
+  stop();
+});
+
+test.each([
+  ['adds no row', () => null],
+  [
+    'fails',
+    () => {
+      throw new Error('rebuild failed');
+    },
+  ],
+])('follows the collection when the host %s for an entry removed meanwhile', async (_, answer) => {
+  const { session, form, stop } = fixture([row('p0', 'First')]);
+  let resolve;
+  hooks.create.mockImplementation(() => new Promise((done) => (resolve = done)).then(answer));
+  peerAdds(session, 'nPeer');
+  session.adapters.get('notes[@nPeer]').receive({ id: 'peer', version: 0, value: { alive: false, order: 2 } });
+  resolve();
+  await flush();
+  expect(session.incompatible).not.toHaveBeenCalled();
+  expect(form.querySelectorAll('tr')).toHaveLength(1);
   stop();
 });
 
@@ -183,7 +261,7 @@ test('renders nothing more once the session stopped while the host was adding a 
   session.stopped = true;
   resolve(null);
   await flush();
-  expect(session.setStatus).toHaveBeenCalledTimes(1);
+  expect(session.incompatible).not.toHaveBeenCalled();
   stop();
 });
 

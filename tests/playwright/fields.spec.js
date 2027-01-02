@@ -62,6 +62,48 @@ test.describe('the fields of a shared form', () => {
     await expect.poll(() => alice.categoryLabel()).toBe('History');
   });
 
+  test('keep what was typed and picked when the page renders their controls again before it is sent', async ({
+    article,
+    editor,
+  }) => {
+    const id = await article({ title: 'Saved' });
+    const alice = await editor('alice');
+    const bob = await editor('bob');
+    await alice.edit(id);
+    await bob.edit(id);
+
+    // The draft is busy: nothing Bob changes is stored meanwhile.
+    let busy = true;
+    await bob.page.route('**/append', (route) =>
+      busy ? route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }) : route.fallback()
+    );
+    const refused = bob.page.waitForResponse((response) => response.url().endsWith('/append'));
+    await bob.control('title').fill('Saved, then typed');
+    await bob.control('status').selectOption('review');
+    await refused;
+    // As a host's answer to "Add another item" does: the same fields, in new controls, as the server knows them.
+    for (const field of ['title', 'status']) {
+      await bob.control(field).evaluate((control) => {
+        const again = control.cloneNode(true);
+        if (again.matches('select')) again.value = 'draft';
+        else again.value = control.defaultValue;
+        control.replaceWith(again);
+      });
+    }
+    await expect(bob.control('title')).toHaveValue('Saved, then typed');
+    await expect(bob.control('status')).toHaveValue('review');
+    busy = false;
+    await expect(alice.control('title')).toHaveValue('Saved, then typed');
+    await expect(alice.control('status')).toHaveValue('review');
+
+    await bob.control('title').focus();
+    await bob
+      .control('title')
+      .evaluate((control) => control.setSelectionRange(control.value.length, control.value.length));
+    await bob.page.keyboard.type(', and more');
+    await expect(alice.control('title')).toHaveValue('Saved, then typed, and more');
+  });
+
   test('take the last value written to a choice, everywhere', async ({ article, editor }) => {
     const id = await article();
     const alice = await editor('alice');

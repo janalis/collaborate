@@ -95,7 +95,10 @@ test('reads a checkbox as Yes or No and a radio by its label', () => {
   expect(describeValue(current, 'Record[public]', 'false')).toBe('No');
   expect(draftValue(current, 'Record[public]')).toBe(true);
   expect(describeValue(current, 'Record[kind]', 'b')).toBe('Highlight');
-  expect(describeValue(current, 'Record[kind]', 'z')).toBe('');
+  expect(describeValue(current, 'Record[kind]', '')).toBe('');
+  expect(describeValue(current, 'Record[kind]', 'z')).toBe('#z');
+  current.history.set('Record[kind]', [{ value: 'z', labels: { z: 'Zine' } }]);
+  expect(describeValue(current, 'Record[kind]', 'z')).toBe('Zine');
   expect(draftValue(current, 'Record[kind]')).toBe('a');
 });
 

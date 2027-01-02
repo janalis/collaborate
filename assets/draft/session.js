@@ -219,8 +219,6 @@ export class DraftSession {
     /** @type {Map<string, () => void>} */
     this.sources = new Map();
     this.revision = 0;
-    // The draft's as this page joined it.
-    this.joined = 0;
     // The fields a Save was held for: others' choices its user is not offered.
     /** @type {string[]} */
     this.undoing = [];
@@ -450,7 +448,6 @@ export class DraftSession {
       }
       this.generation = this.state.generation;
       this.revision = this.state.revision;
-      this.joined = this.revision;
       this.digest = this.state.digest;
       this.stamp = this.state.stamp;
       for (const event of this.state.events) this.remember(event);
@@ -1322,13 +1319,20 @@ export class DraftSession {
     }
     this.configuration = configuration;
     this.schema = after.fields;
-    for (const [name, adapter] of this.adapters) if (adapter.reshow && this.holds(name)) adapter.reshow();
+    this.sync();
     // The conflicts compare the draft with this grant's record: the next replay reads them again.
     this.stamp = null;
     if (!pull) return;
     // A replay already running answers for the previous grant: read again once it is done.
     await this.pulling?.catch(() => {});
     await this.pull();
+  }
+
+  /** Gives each choice the draft's state of it: its events tell all of it but what the grant lets its user see now. */
+  sync() {
+    // Asked without leaving the draft, which is for what is written to come to.
+    for (const [name, adapter] of this.adapters)
+      if (adapter.sync && !this.left.has(name) && !this.keeps(name)) adapter.sync(this.state.fields[name]);
   }
 
   /** @param {string} grant */
@@ -1414,18 +1418,9 @@ export class DraftSession {
     return this.left.size > 0 || Array.from(this.adapters.values()).some((adapter) => adapter.withheld?.());
   }
 
-  /**
-   * The fields whose draft holds a choice this page's user is not offered, and did not choose over: unsaved, or made
-   * since the page opened. One the record held then is the form's, as the server built it.
-   */
+  /** The fields of which the form, saved, would undo a choice of the draft's that its user is not offered. */
   overtaken() {
-    return Array.from(this.adapters.keys()).filter((name) => {
-      const { version = null, savedVersion = null } = this.state.fields[name];
-      return (
-        this.adapters.get(name)?.skipped?.() &&
-        ((this.history.events(name).at(-1)?.revision ?? 0) > this.joined || version !== savedVersion)
-      );
-    });
+    return Array.from(this.adapters.keys()).filter((name) => this.adapters.get(name)?.undoes?.());
   }
 
   /** Whether this page shows exactly the saved draft: nothing unsaved, nothing unsent. */
@@ -1597,6 +1592,7 @@ export class DraftSession {
       }
       this.remember(event);
     }
+    this.sync();
     this.revision = state.revision;
     this.digest = state.digest;
     // Conflicts read with a grant replaced meanwhile compare the previous record: keep reading them.

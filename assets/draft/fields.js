@@ -51,7 +51,10 @@ function escapedText(label, id) {
  * @property {() => boolean} withheld whether it holds a value its grant does not let the field have
  * @property {() => PendingValue | null | undefined} unsent its user's value, the draft given it or not
  * @property {() => boolean} [skipped] whether the draft's value is not shown, its user not offered it
- * @property {() => void} [reshow] shows it once a renewed grant offers it
+ * @property {() => unknown} [made] the value its control was made from, or showed last
+ * @property {() => boolean} [undoes] whether the form, saved, would undo the draft's value, which it does not show
+ * @property {(state: { value?: any, version?: number | null }) => void} [sync] takes the draft's state of it, and shows
+ *   what a renewed grant offers
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
@@ -239,9 +242,12 @@ export function initializeValue(session, control, name, state) {
     } else control.value = value ?? '';
     observed = JSON.stringify(read());
   };
+  /** @param {unknown} a @param {unknown} b */
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   /**
    * Whether the grant lets this field hold a value: one of the options its control was built with, when it names
-   * them. A field a renewed grant leaves out holds none. Another is refused by the server, and is not this user's to choose, nor to show as theirs.
+   * them. A field a renewed grant leaves out holds none. Another is refused by the server, and is not this user's to
+   * choose, nor to show as theirs.
    *
    * @param {any} value
    */
@@ -251,43 +257,44 @@ export function initializeValue(session, control, name, state) {
     const { options } = definition;
     return !options || [value ?? []].flat().every((choice) => options.includes(String(choice)));
   };
-  /** @type {Pick<DraftEvent, 'value' | 'labels'> | null} the draft's value, its user not offered it */
-  let skipped = null;
-  /**
-   * A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code that
-   * derives one field from others listens for `collaborate:applied` instead.
-   *
-   * @param {Pick<DraftEvent, 'value' | 'labels'>} event
-   */
-  const receive = (event) => {
-    render(event.value, event.labels);
-    controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
+  const rendered = read();
+  const prior = /** @type {ValueAdapter | undefined} */ (session.adapters.get(name));
+  // The draft's value, whether its control shows it, and the one its control was made from: the record's, as the grant
+  // tells it, then each the page showed. A Save that would undo another's choice is one where the last two differ.
+  /** @type {Pick<DraftEvent, 'value' | 'labels'>} */
+  let latest = { value: state.initial };
+  let shown = false;
+  let made = prior?.made ? prior.made() : session.definition(name)?.initial;
+  const follow = () => {
+    if (adapter.unsent()) return;
+    // What its user is not offered stays out of the control, which is as the server built it, or as they left it.
+    shown = offered(latest.value) || same(latest.value, read());
+    if (!shown) return;
+    made = latest.value;
+    if (offered(latest.value)) render(latest.value, latest.labels);
   };
   const adapter = valueAdapter(
     session,
     (event, pending) => {
-      skipped = offered(event.value) || JSON.stringify(event.value) === JSON.stringify(read()) ? null : event;
-      if (pending || skipped) return;
-      receive(event);
+      latest = event;
+      shown = false;
+      follow();
+      // A received value fires no input or change: EasyAdmin's widgets would take it for the user's edit. Code that
+      // derives one field from others listens for `collaborate:applied` instead.
+      if (!pending && shown) controls[0].dispatchEvent(new Event('collaborate:applied', { bubbles: true }));
     },
     undefined,
     offered
   );
-  const rendered = JSON.stringify(read());
-  // What a draft started with may be another's to choose: the control stays as the server built it.
-  if (offered(state.initial)) render(state.initial);
-  else {
-    observed = rendered;
-    if (JSON.stringify(state.initial) !== rendered) skipped = { value: state.initial };
-  }
+  observed = JSON.stringify(rendered);
+  if (!session.history?.get(name)) follow();
   // A control a host rendered again: what was picked in the one before and not sent yet. One the grant does not name
   // stays the page's while the host renders it chosen.
-  const prior = /** @type {ValueAdapter | undefined} */ (session.adapters.get(name));
   const held = prior?.withheld?.() ? prior.unsent() : null;
   const unsent = /** @type {PendingValue & { labels?: Record<string, string> } | null | undefined} */ (
-    JSON.stringify(held?.value) === rendered ? held : prior?.next()
+    held && same(held.value, rendered) ? held : prior?.next()
   );
-  session.adapters.get(name)?.destroy?.();
+  prior?.destroy?.();
   session.register(name, adapter);
   if (unsent) {
     const { id, value, labels: names } = unsent;
@@ -295,11 +302,13 @@ export function initializeValue(session, control, name, state) {
     // Under its own id: the batch may be under way.
     adapter.send(value, { id, ...(names && { labels: names }) });
   }
-  adapter.skipped = () => Boolean(skipped) && !adapter.unsent();
-  adapter.reshow = () => {
-    if (!skipped || !offered(skipped.value)) return;
-    if (!adapter.unsent()) receive(skipped);
-    skipped = null;
+  adapter.made = () => made;
+  adapter.skipped = () => !shown && !adapter.unsent();
+  adapter.undoes = () => Boolean(adapter.skipped?.()) && !same(latest.value, made);
+  adapter.sync = ({ value, version }) => {
+    // No event tells what was made of a field while the grant left it out. One as old as the adapter's is ignored.
+    if (version) adapter.receive(/** @type {DraftEvent & { version: number }} */ ({ value, version: version - 1 }));
+    if (!shown) follow();
   };
   /** @param {unknown} value */
   adapter.adopt = (value) => {

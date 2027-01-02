@@ -144,22 +144,15 @@ export function describe(session, name, value) {
   if (type === 'rich') return richText(value);
   const found = control(session, name);
   const element = first(found);
-  if (found instanceof RadioNodeList)
-    return (
-      Array.from(found)
-        .find((radio) => radio.value === String(value))
-        ?.labels?.[0]?.textContent.trim() ?? ''
-    );
-  if (element instanceof HTMLSelectElement) {
+  const choices =
+    found instanceof RadioNodeList
+      ? Array.from(found, (radio) => ({ value: radio.value, text: radio.labels?.[0]?.textContent }))
+      : element instanceof HTMLSelectElement && Array.from(element.options);
+  if (choices) {
     // A peer's pick may not be among this page's options: the event that chose it carries its label.
     const labels = (session.history?.get(name) || []).at(-1)?.labels || {};
     /** @param {string | number} id */
-    const label = (id) =>
-      Array.from(element.options)
-        .find((option) => option.value === String(id))
-        ?.text.trim() ||
-      labels[id] ||
-      `#${id}`;
+    const label = (id) => choices.find((choice) => choice.value === String(id))?.text?.trim() || labels[id] || `#${id}`;
     return (Array.isArray(value) ? value : [value])
       .filter((id) => id !== '' && id !== null && id !== undefined)
       .map(label)

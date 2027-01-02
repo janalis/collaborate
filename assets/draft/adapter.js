@@ -18,7 +18,9 @@
  * @property {() => boolean} [hasPending]
  * @property {() => boolean} [withheld] whether it holds a value its grant does not let the field have
  * @property {() => boolean} [skipped] whether the draft's value is not shown, its user not offered it
- * @property {() => void} [reshow] shows it once a renewed grant offers it
+ * @property {() => boolean} [undoes] whether the form, saved, would undo the draft's value, which it does not show
+ * @property {(state: { value?: any, version?: number | null }) => void} [sync] takes the draft's state of it, and shows
+ *   what a renewed grant offers
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy]
  */

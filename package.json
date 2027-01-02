@@ -17,7 +17,7 @@
     "@playwright/test": "1.59.1",
     "@vitest/coverage-v8": "^5.0.4",
     "bootstrap": "5.3.8",
-    "ckeditor5": "48.5.3",
+    "ckeditor5": "49.3.2",
     "jsdom": "^29.1.1",
     "sass": "1.107.1",
     "typescript": "6.0.3",

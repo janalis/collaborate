@@ -6,6 +6,8 @@ namespace Drupal\collaborate\Bridge;
 
 use Drupal\Core\Access\AccessResultInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\Display\EntityFormDisplayInterface;
+use Drupal\Core\Entity\Entity\EntityFormDisplay;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\Field\FieldConfigInterface;
@@ -60,17 +62,16 @@ final class ItemAccess
         return (
             null !== $stored
             && self::takes($items->getFieldDefinition(), $widget)
-            && array_all([...$stored, $items], static fn(FieldItemListInterface $list): bool => self::holds(
-                $list,
-                $widget,
-            ))
+            && array_all($stored, static fn(FieldItemListInterface $list): bool => self::holds($list, $widget, $widget))
+            && self::holds($items, $widget, null)
         );
     }
 
     /**
      * The controls a form withholds from its user in a list's items, each named below its item; null when the form
-     * holds what closes the list: a list of another's, texts of formats not all the user's, or a list within an item
-     * that withholds any control. Of the latter's own items no name is compared, as each page keys them.
+     * holds what closes the list: a list of another's, texts of formats not all the user's, a choice the user is not
+     * offered, or a list within an item that withholds any control. Of the latter's own items no name is compared, as
+     * each page keys them.
      *
      * @param int $depth the segments of the items' names, their key included
      *
@@ -90,7 +91,8 @@ final class ItemAccess
             $closed =
                 'inline_entity_form' === $type && true !== ($child[ItemKeys::INLINE] ?? false)
                 || true === ($child[ItemKeys::WIDGET] ?? false) && true !== ($child[ItemKeys::WHOLE] ?? false)
-                || 'text_format' === $type && !self::allowed($child['#allowed_formats'] ?? []);
+                || 'text_format' === $type && !self::allowed($child['#allowed_formats'] ?? [])
+                || !Choices::offered($child);
             if ('text_format' === $type) {
                 // Drupal leaves the choice out when there is but one.
                 unset($child['format']);
@@ -203,7 +205,7 @@ final class ItemAccess
      *
      * @return list<FieldItemListInterface>|null
      */
-    private static function stored(FieldItemListInterface $items): ?array
+    public static function stored(FieldItemListInterface $items): ?array
     {
         $host = $items->getEntity();
         if (!$host instanceof ContentEntityInterface) {
@@ -261,9 +263,21 @@ final class ItemAccess
         return true;
     }
 
-    /** Whether its user may edit every item there is: each in a format of theirs, or an entity of a type it takes. */
-    private static function holds(FieldItemListInterface $items, ?WidgetInterface $widget): bool
-    {
+    /**
+     * Whether its user may edit every item there is: each in a format of theirs, a choice they are offered, or an
+     * entity of a type it takes.
+     *
+     * @param WidgetInterface|null $shown the one a form shows the field with, to ask for its options; null for the
+     *                                    items of the form itself, whose controls tell theirs
+     */
+    private static function holds(
+        FieldItemListInterface $items,
+        ?WidgetInterface $widget,
+        ?WidgetInterface $shown,
+    ): bool {
+        if (!Choices::gives($items, $shown)) {
+            return false;
+        }
         $field = $items->getFieldDefinition();
         $formatted = self::formatted($field);
         $bundles = self::bundles($field, $widget);
@@ -285,13 +299,18 @@ final class ItemAccess
                 return false;
             }
             $named ??= self::named(self::blanks($field, $bundles));
+            $display = null === $shown ? null : EntityFormDisplay::collectRenderDisplay($entity, self::mode($shown));
             foreach ($entity->getTranslationLanguages() as $language) {
                 $translation = $entity->getTranslation($language->getId());
                 if (
                     !self::edits($translation, $named)
                     || !array_all(
                         $translation->getFields(false),
-                        static fn(FieldItemListInterface $nested): bool => self::holds($nested, self::nested($widget)),
+                        static fn(FieldItemListInterface $nested): bool => self::holds(
+                            $nested,
+                            self::nested($widget),
+                            self::renderer($display, $nested),
+                        ),
                     )
                 ) {
                     return false;
@@ -402,6 +421,30 @@ final class ItemAccess
             strval(...),
             \is_array($taken) && [] !== $taken ? array_intersect($bundles, $taken) : $bundles,
         ));
+    }
+
+    /** The form mode of a list's entities: their widget's setting. */
+    private static function mode(WidgetInterface $widget): string
+    {
+        // @mago-expect analysis:mixed-assignment a setting, checked right below
+        $mode = $widget->getSetting($widget instanceof InlineEntityFormSimple ? 'form_mode' : 'form_display_mode');
+
+        return \is_string($mode) && '' !== $mode ? $mode : 'default';
+    }
+
+    /** The widget that shows a field; none for one its translations share, but in the original. */
+    private static function renderer(
+        ?EntityFormDisplayInterface $display,
+        FieldItemListInterface $items,
+    ): ?WidgetInterface {
+        $entity = $items->getEntity();
+        $translated = $entity instanceof ContentEntityInterface && !$entity->isDefaultTranslation();
+        if ($translated && !$items->getFieldDefinition()->isTranslatable()) {
+            return null;
+        }
+        $widget = $display?->getRenderer((string) $items->getName());
+
+        return $widget instanceof WidgetInterface ? $widget : null;
     }
 
     /** The widget a list's entities may have for their own paragraphs; their other lists' forms tell of themselves. */

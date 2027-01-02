@@ -713,6 +713,7 @@ final class EntityForms
             if (
                 !\is_array($child)
                 || !ItemAccess::given($child)
+                || !Choices::offered($child)
                 || \is_string($key) && str_starts_with($key, '_collaborate_')
                 // A paragraph's or an inline entity's field too, with all it holds. An option's key is a value.
                 || !$options && $this->sensitive((string) $key)

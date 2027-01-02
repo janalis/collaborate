@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\collaborate_test_access\Hook;
 
+use Drupal\Component\Utility\NestedArray;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Access\AccessResultInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -66,6 +67,23 @@ final class Access
                 continue;
             }
             unset($options[$key]);
+        }
+    }
+
+    /**
+     * Takes an option out of the built "field_choice", as the state says: its value stays the control's.
+     *
+     * @param array<array-key, mixed> $form
+     * @param array<string, mixed>    $context
+     */
+    #[Hook('field_widget_complete_form_alter')]
+    public function choice(array &$form, FormStateInterface $state, array $context): void
+    {
+        /** @var string|null $option */
+        $option = \Drupal::state()->get('collaborate_test_access.unoffered');
+        $items = ($context['items'] ?? null) instanceof FieldItemListInterface ? $context['items'] : null;
+        if (null !== $option && null !== $items && 'field_choice' === $items->getName()) {
+            NestedArray::unsetValue($form, ['widget', '#options', $option]);
         }
     }
 

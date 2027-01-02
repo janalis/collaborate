@@ -20,6 +20,7 @@ use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
 use Janalis\Collaborate\Draft\DraftJournal;
 use Janalis\Collaborate\Draft\FieldNames;
+use PHPUnit\Framework\Attributes\IgnoreDeprecations;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\BrowserKit\AbstractBrowser;
 
@@ -672,6 +673,55 @@ final class TextFormatAccessTest extends SharedFormTestBase
                 self::assertSame(['one' => $is, 'many' => $is], $shared(), $widget . ' ' . $choice . ', rebuilt');
             }
         }
+    }
+
+    /** What Drupal shows and saves: a control's access is TRUE alone, what is around it is withheld by FALSE alone. */
+    #[IgnoreDeprecations]
+    public function testAFieldIsSharedWhenDrupalShowsItAndSavesIt(): void
+    {
+        $this->articleField('field_note', 'string', 'string_textfield');
+        $this->rebuildAll();
+        $this->drupalLogin($this->drupalCreateUser(self::WRITER));
+        $shared = [];
+        foreach ([true, false, null, 0, 1, 2, '', '1'] as $value) {
+            foreach (['#access', '#disabled'] as $property) {
+                foreach (['widget', 'control'] as $on) {
+                    \Drupal::state()->set('collaborate_test_access.note', compact('on', 'property', 'value'));
+                    $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Shared', 'field_note' => 'Old']);
+                    $this->open($node);
+                    $case = $on . ' ' . $property . ' ' . var_export($value, true);
+                    $granted = [] !== $this->named('field_note', $this->grantScope()['fields']);
+                    $shown = null !== $this->getSession()->getPage()->findField('field_note[0][value]');
+                    $this->saveOpened($this->openedPage(), $shown ? ['field_note[0][value]' => 'New'] : []);
+                    self::assertSame('New' === $this->stored($node)->get('field_note')->getString(), $granted, $case);
+                    if ($granted) {
+                        $shared[] = $case;
+                    }
+                }
+            }
+        }
+        self::assertSame(
+            [
+                'widget #access true',
+                'control #access true',
+                'widget #disabled false',
+                'control #disabled false',
+                'widget #access NULL',
+                'control #access NULL',
+                'widget #disabled NULL',
+                'control #disabled NULL',
+                'widget #access 0',
+                'widget #disabled 0',
+                'control #disabled 0',
+                'widget #access 1',
+                'widget #access 2',
+                "widget #access ''",
+                "widget #disabled ''",
+                "control #disabled ''",
+                "widget #access '1'",
+            ],
+            $shared,
+        );
     }
 
     private function sharesParts(NodeInterface $node): bool

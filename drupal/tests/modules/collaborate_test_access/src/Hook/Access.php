@@ -88,6 +88,28 @@ final class Access
     }
 
     /**
+     * Gives "field_note", or its control alone, a property, as the state says: `{on: 'widget' or 'control', property, value}`.
+     *
+     * @param array<array-key, mixed> $form
+     * @param array<string, mixed>    $context
+     */
+    #[Hook('field_widget_complete_form_alter')]
+    public function note(array &$form, FormStateInterface $state, array $context): void
+    {
+        /** @var array{on: string, property: string, value: mixed}|null $given */
+        $given = \Drupal::state()->get('collaborate_test_access.note');
+        $items = ($context['items'] ?? null) instanceof FieldItemListInterface ? $context['items'] : null;
+        if (null === $given || null === $items || 'field_note' !== $items->getName()) {
+            return;
+        }
+        NestedArray::setValue(
+            $form,
+            'control' === $given['on'] ? ['widget', 0, 'value', $given['property']] : ['widget', $given['property']],
+            $given['value'],
+        );
+    }
+
+    /**
      * Withholds a control of the paragraphs whose text says so ("Marked"), or of the new "other" ones, from who may not use the
      * "full" format, as the state says: `{widget: its field, property: '#access' or '#disabled', new: bool}`.
      *

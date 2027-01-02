@@ -41,16 +41,20 @@ final class ItemAccess
     /** What an item holds that is no content of it: its buttons, and values the page does not show. */
     private const array NO_CONTENT = ['submit', 'button', 'image_button', 'hidden', 'value', 'token'];
 
-    /** Whether a form gives its user an element, to read and to change. */
+    /**
+     * Whether a form gives its user an element, to read and to change, as core tells: it shows all but what FALSE or a
+     * result withholds, and takes the input of a control whose access is TRUE alone. Whatever is not empty disables.
+     */
     public static function given(array $element): bool
     {
         // @mago-expect analysis:mixed-assignment a render array's value, checked right below
         $access = $element['#access'] ?? true;
 
-        return (
-            (true === $access || $access instanceof AccessResultInterface && $access->isAllowed())
-            && false === ($element['#disabled'] ?? false)
-        );
+        return match (true) {
+            $access instanceof AccessResultInterface => $access->isAllowed(),
+            true === ($element['#input'] ?? false) => true === $access,
+            default => false !== $access,
+        } && !($element['#disabled'] ?? false);
     }
 
     /** Whether a list is its user's whole, whatever its form shows. */

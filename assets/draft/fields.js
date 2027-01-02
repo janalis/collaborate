@@ -48,7 +48,7 @@ function escapedText(label, id) {
  * @property {() => object | null} next
  * @property {(event: DraftEvent & { version: number }) => void} receive a value event names the version it was made on
  * @property {(value: unknown, extra?: object) => void} send
- * @property {() => void} withhold
+ * @property {() => boolean} withheld whether it holds a value its grant does not let the field have
  * @property {(value: any) => boolean | void} [adopt]
  * @property {() => void} [destroy] stops listening to the field's control
  */
@@ -141,24 +141,19 @@ export function initializeText(session, control, name, state) {
  */
 export function valueAdapter(session, show, drops = () => false, offered = () => true) {
   let version = 0;
-  /** @type {string | undefined} */
-  let withheld;
   /** @type {PendingValue | null | undefined} */
   let pending;
+  // The server would refuse it, and stop the draft: the page's own until the record holds it.
+  const withheld = () => Boolean(pending) && !offered(pending?.value);
   return {
-    // A grant renewed since may offer it no more: the server would refuse it, and stop the draft.
-    next: () => (pending && offered(pending.value) ? { ...pending, version } : null),
+    next: () => (pending && !withheld() ? { ...pending, version } : null),
+    withheld,
     receive(event) {
       if (event.version < version) return;
       version = event.version + 1;
-      if (pending?.id === event.id || drops(event)) pending = null;
-      // Sent before its user chose what stays on their page.
-      if (event.id !== withheld) show(event, pending);
-    },
-    /** Sends no more what was not sent yet: its user chose since what the grant does not name. */
-    withhold() {
-      withheld = pending?.id ?? withheld;
-      pending = null;
+      const saved = withheld() && JSON.stringify(event.value) === JSON.stringify(pending?.value);
+      if (pending?.id === event.id || saved || drops(event)) pending = null;
+      show(event, pending);
     },
     /**
      * @param {unknown} value
@@ -290,8 +285,7 @@ export function initializeValue(session, control, name, state) {
     const identity = JSON.stringify(value);
     if (identity === observed) return;
     observed = identity;
-    if (offered(value)) adapter.send(value, labels());
-    else adapter.withhold();
+    adapter.send(value, labels());
   };
   for (const element of controls) {
     element.addEventListener('input', changed);

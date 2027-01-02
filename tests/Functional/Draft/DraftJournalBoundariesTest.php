@@ -912,7 +912,8 @@ final class DraftJournalBoundariesTest extends TestCase
         yield 'another among offered ones' => [['draft', 'published'], false];
         yield 'a near one' => ['draft ', false];
         yield 'a number loosely equal' => ['2.0', false];
-        yield 'null' => [null, false];
+        yield 'no choice' => [null, true];
+        yield 'null among choices' => [['draft', null], false];
         yield 'a nested one' => [[['draft']], false];
     }
 

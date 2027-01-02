@@ -273,6 +273,7 @@ final class EntityForms
         }
         $form['#attributes']['data-collaborate'] = json_encode($configuration, \JSON_THROW_ON_ERROR);
         self::mark($form, $scope['fields']);
+        TextFormats::mark($form, $this->shared);
         if ($scope['new'] && \is_string($scope['draft'])) {
             $action = \is_string($form['#action'] ?? null) ? $form['#action'] : '';
             // The page's own address, which Drupal writes into the form last: its query would follow the draft's.
@@ -347,7 +348,7 @@ final class EntityForms
         if (null !== ($stored['entity'] ?? null)) {
             // What the page's draft could not show it is no part of what it followed: a select its grant has no room for,
             // a text whose format it changed.
-            $followed = TextFormats::followed(Choices::bounded($record), $submitted);
+            $followed = TextFormats::followed(Choices::bounded($record), $submitted, TextFormats::names($form));
             $this->loaded->resume($object, $state, $stored['entity'], $stored['form'], $followed);
         }
     }
@@ -986,7 +987,7 @@ final class EntityForms
             }
             $withheld = [...$withheld, ...$closed];
             $blank = $blank && ItemAccess::blank($built);
-            $prototypes += $this->fields($built);
+            $prototypes = Choices::merged($prototypes, $this->fields($built));
         }
 
         return [] === $prototypes && !$blank || ItemAccess::grants($withheld, $prototypes, $depth) ? null : $prototypes;

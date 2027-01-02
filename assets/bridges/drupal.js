@@ -170,6 +170,8 @@ function otherFormat(control, key, name) {
   const text = name.slice(0, name.lastIndexOf('['));
   const value = elements.namedItem(`${text}[value]`);
   const select = elements.namedItem(`${text}[format]`);
+  // Chosen before the form was shown again, which its server says: the field an added item would start as is not its.
+  if (value instanceof Element && value.hasAttribute('data-collaborate-kept')) return true;
   const shown = [
     value instanceof Element ? value.getAttribute('data-editor-active-text-format') : null,
     select instanceof HTMLSelectElement ? select.value : null,

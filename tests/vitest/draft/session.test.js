@@ -2835,7 +2835,7 @@ describe('a select whose grant names its options', () => {
     const { session, form, fetcher } = await renewed();
     await session.flush();
     expect(appended(fetcher)).toEqual([]);
-    expect(session.sent()).toBe(true);
+    expect(session.sent()).toBe(false);
     expect(session.stopped).toBeFalsy();
     pick(form.querySelector('select'), 'c');
     await session.flush();
@@ -2862,17 +2862,30 @@ describe('a select whose grant names its options', () => {
     expect(appended(fetcher)).toEqual([]);
     expect(select.value).toBe('added');
     expect(session.stopped).toBeFalsy();
-    // What a colleague picks later replaces it, as any value.
-    state.events.push({
-      id: 'peer-1',
+    // Neither saved nor given up: a page reloaded on its own would lose it.
+    expect(form.dataset.collaborateState).toBe('draft');
+    expect(session.clean()).toBe(false);
+    const peer = (value) => ({
+      id: `peer-${state.revision + 1}`,
       field: 'Record[type]',
       kind: 'value',
-      version: 0,
+      version: state.revision,
       revision: ++state.revision,
-      value: 'b',
+      value,
     });
+    state.events.push(peer('b'));
     await session.pull();
-    expect(select.value).toBe('b');
+    expect(select.value).toBe('added');
+    // Nor replaced by the record's as its user keeps the draft.
+    session.conflicts = { 'Record[type]': 'a' };
+    await session.reconcile(true);
+    expect(select.value).toBe('added');
+    // The record saved with it, by this page's form.
+    state.events.push(peer('added'));
+    state.savedRevision = state.revision;
+    await session.pull();
+    expect(session.clean()).toBe(true);
+    expect(form.dataset.collaborateState).toBe('saved');
   });
 
   test('keeps that option when the pick before it was under way', async () => {
@@ -4536,6 +4549,55 @@ describe('a control holding what its field does not', () => {
     const { 'a:Record[note]': note, ...others } = fields;
     await session.refreshConfiguration({ ...configuration, grant: grant({ ...others, 'b:Record[note]': note }) });
     expect(form.dataset.collaborateState).toBe('incompatible');
+  });
+
+  describe('of several its entry may have', () => {
+    const kinds = Object.fromEntries(
+      ['a', 'b'].map((kind) => [
+        `${kind}:Record[rows][__name__][note]`,
+        { type: 'text', initial: '', formName: 'Record[rows][__name__][note]' },
+      ])
+    );
+    const row = (kind) => `<input name="Record[rows][n1][note]" data-kind="${kind}">`;
+    const kept = (control, key) => !key.startsWith(`${control.dataset.kind}:`);
+
+    test('follows the one it shows, for good', async () => {
+      registerBridge({ ...host, kept });
+      const { session, form, state, configuration } = fixture(row('b'), kinds);
+      await session.ready;
+      const note = form.elements.namedItem('Record[rows][n1][note]');
+      expect(session.fieldKey(note.name)).toBe('b:Record[rows][n1][note]');
+      state.fields['b:Record[rows][n1][note]'] = { version: null };
+      note.value = 'Typed';
+      note.dispatchEvent(new Event('input'));
+      await session.flush();
+      expect(state.events).toMatchObject([{ field: 'b:Record[rows][n1][note]' }]);
+      await session.refreshConfiguration({ ...configuration, grant: grant(kinds) });
+      expect(session.stopped).toBeFalsy();
+      // Switched, it takes nothing of the other's.
+      note.dataset.kind = 'a';
+      session.reconsider();
+      session.initializeControls();
+      expect(note.value).toBe('Typed');
+      expect([...session.left.keys()]).toEqual(['b:Record[rows][n1][note]']);
+    });
+
+    // Drupal: a text whose format was chosen before its form was shown again, among the items of a list.
+    test('keeps its content when its page keeps it, as an added one starts empty', async () => {
+      registerBridge({ ...host, kept });
+      const { session, form } = fixture(row('c').replace('<input', '<input value="Chosen"'), kinds);
+      await session.ready;
+      expect(form.elements.namedItem('Record[rows][n1][note]').value).toBe('Chosen');
+      expect(session.local()).toBe(true);
+    });
+
+    test('is its page’s when it shows none of them', async () => {
+      registerBridge({ ...host, kept });
+      const { session } = fixture(row('c'), kinds);
+      await session.ready;
+      expect(session.follow(session.fieldKey('Record[rows][n1][note]'))).toBe(false);
+      expect(session.fieldKey('Record[rows][n2][note]')).toBe('a:Record[rows][n2][note]');
+    });
   });
 
   test('a field naming the control of another binds nothing', async () => {

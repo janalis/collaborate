@@ -90,7 +90,7 @@ final class ItemAccess
             $closed =
                 'inline_entity_form' === $type && true !== ($child[ItemKeys::INLINE] ?? false)
                 || true === ($child[ItemKeys::WIDGET] ?? false) && true !== ($child[ItemKeys::WHOLE] ?? false)
-                || 'text_format' === $type && !self::formats($child['#allowed_formats'] ?? []);
+                || 'text_format' === $type && !self::allowed($child['#allowed_formats'] ?? []);
             if ('text_format' === $type) {
                 // Drupal leaves the choice out when there is but one.
                 unset($child['format']);
@@ -232,7 +232,7 @@ final class ItemAccess
      */
     private static function takes(FieldDefinitionInterface $field, ?WidgetInterface $widget, array $within = []): bool
     {
-        if ([] !== self::formatted($field) && !self::formats($field->getSetting('allowed_formats'))) {
+        if ([] !== self::formatted($field) && !self::allowed($field->getSetting('allowed_formats'))) {
             return false;
         }
         $bundles = self::bundles($field, $widget);
@@ -428,11 +428,23 @@ final class ItemAccess
         return \Drupal::entityTypeManager()->getStorage('filter_format')->loadByProperties(['status' => true]);
     }
 
-    /** Whether its user may use each of these formats, or each there is when none is named. */
-    private static function formats(mixed $ids): bool
+    /** Whether its user may use each format a text may take: the enabled ones of those named, or each when none is. */
+    private static function allowed(mixed $ids): bool
+    {
+        $formats = array_map(strval(...), array_keys(self::enabled()));
+        $taken = \is_array($ids) && [] !== $ids ? array_values(array_intersect($formats, $ids)) : $formats;
+
+        return [] !== $taken && self::formats($taken);
+    }
+
+    /**
+     * Whether its user may use each of these formats, none of which is disabled.
+     *
+     * @param array<array-key, mixed> $ids
+     */
+    private static function formats(array $ids): bool
     {
         $formats = self::enabled();
-        $ids = \is_array($ids) && [] !== $ids ? $ids : array_keys($formats);
 
         return array_all(
             $ids,

@@ -338,10 +338,7 @@ describe('a field whose grant names the options its user is offered', () => {
     `<select name="field">${values.map((value) => `<option value="${value}">${value}</option>`).join('')}</select>`;
 
   test('shows and sends those, and no other', () => {
-    const { control, adapter, session } = setup(select('draft', 'review', 'added'), 'draft', false, [
-      'draft',
-      'review',
-    ]);
+    const { control, adapter } = setup(select('draft', 'review', 'added'), 'draft', false, ['draft', 'review']);
     adapter.receive({ id: 'peer', version: 0, value: 'published', labels: { published: 'Published' } });
     expect(control.value).toBe('draft');
     expect(control.options).toHaveLength(3);
@@ -350,14 +347,14 @@ describe('a field whose grant names the options its user is offered', () => {
     control.dispatchEvent(new Event('change'));
     expect(adapter.next()).toMatchObject({ value: 'review', version: 1 });
     // An option a script added since: the server would refuse it.
-    session.schedule.mockClear();
     control.value = 'added';
     control.dispatchEvent(new Event('change'));
-    expect(session.schedule).not.toHaveBeenCalled();
+    expect(adapter.next()).toBeNull();
+    expect(adapter.withheld()).toBe(true);
     // Nor is a conflict settled by one.
-    adapter.adopt('published');
+    expect(adapter.adopt('published')).toBe(false);
     expect(control.value).toBe('added');
-    expect(session.schedule).not.toHaveBeenCalled();
+    expect(adapter.next()).toBeNull();
   });
 
   test('takes a list whose every item is offered', () => {

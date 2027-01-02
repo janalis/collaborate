@@ -786,7 +786,9 @@ class DraftJournal implements ResetInterface
     {
         $options = $definition['options'] ?? null;
 
+        // None is no choice: an editor may leave it, and their form says whether it must be one.
         return null === $options
+        || null === $value
         || array_all(
             \is_array($value) ? $value : [$value],
             static fn(mixed $choice): bool => \is_scalar($choice) && \in_array((string) $choice, $options, true),

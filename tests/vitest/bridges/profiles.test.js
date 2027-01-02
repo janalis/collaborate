@@ -95,6 +95,11 @@ describe("Drupal's formatted texts", () => {
       `<textarea name="body[0][value]" data-editor-active-text-format="full"></textarea>${select('full')}`,
       true,
     ],
+    [
+      'switched before its form was shown again',
+      `<textarea name="body[0][value]" data-collaborate-kept></textarea>${select('basic')}`,
+      true,
+    ],
     ['of the one format there is', '<textarea name="body[0][value]"></textarea>', false],
   ])('one %s', (_, html, expected) => {
     expect(kept(html)).toBe(expected);

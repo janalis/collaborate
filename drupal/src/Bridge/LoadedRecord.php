@@ -155,8 +155,13 @@ final readonly class LoadedRecord
     private function digest(ContentEntityInterface $entity, array $form, array $fields): string
     {
         $drafted = [];
-        foreach ($fields as $field) {
-            $drafted[$field['formName'] ?? ''] = true;
+        foreach ($fields as $key => $field) {
+            $name = $field['formName'] ?? '';
+            $drafted[$name] = true;
+            // A formatted text's key names its format.
+            if ($key !== $name) {
+                $drafted[TextFormats::within($name) . '[format]'] = true;
+            }
         }
         $controls = new LoadedControls();
         $this->controls($form, $drafted, $controls);

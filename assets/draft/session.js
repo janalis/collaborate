@@ -160,21 +160,26 @@ const matcher = (schema) => {
 };
 
 /**
- * The field of a schema a control follows: its own name, or the key of the definition whose form name matches it.
+ * The fields of a schema a control may follow: its own name, or the keys of the definitions whose form name matches
+ * it. Several for an entry a page adds, whose kinds may each have a field of that name (Drupal: paragraph types whose
+ * texts start in formats of their own).
  *
  * @param {Record<string, any>} schema
  * @param {string} name
- * @returns {string}
+ * @returns {string[]}
  */
-const keyIn = (schema, name) => {
-  if (schema[name]) return name;
+const keysIn = (schema, name) => {
+  if (schema[name]) return [name];
   const { keys, fieldKeys } = matcher(schema);
   if (!fieldKeys.has(name)) {
-    const match = keys.find(
-      /** @param {[string, string, RegExp]} key the logical key, its form name, and the pattern of that name */
+    /** @type {[string, string, RegExp][]} the logical key, its form name, and the pattern of that name */
+    const matches = keys.filter(
+      /** @param {[string, string, RegExp]} key */
       ([, , expression]) => expression.test(name)
     );
-    fieldKeys.set(name, match ? match[0].slice(0, match[0].length - match[1].length) + name : name);
+    const own = matches.find(([, form]) => form === name);
+    const names = (own ? [own] : matches).map(([key, form]) => key.slice(0, key.length - form.length) + name);
+    fieldKeys.set(name, names.length ? names : [name]);
   }
   return fieldKeys.get(name);
 };
@@ -372,7 +377,7 @@ export class DraftSession {
   /** Saved or unsaved, naming the other editor whose Save the draft holds. */
   settled() {
     // What a field kept to this page holds is unsaved, whatever the draft says of it.
-    if (this.revision === this.state.savedRevision && !this.left.size)
+    if (this.revision === this.state.savedRevision && !this.local())
       this.setStatus('saved', this.peerName(this.state.savedBy));
     else this.setStatus('draft');
   }
@@ -1293,7 +1298,8 @@ export class DraftSession {
       // another format), or a new value of one this page kept to itself: saving the page would put its own back.
       const form = this.formName(name);
       const control = this.control(form);
-      const key = keyIn(after.fields, form);
+      const keys = keysIn(after.fields, form);
+      const key = keys.includes(name) ? name : keys[0];
       const left = this.left.get(name);
       if (
         control &&
@@ -1337,7 +1343,15 @@ export class DraftSession {
    * @returns {string}
    */
   fieldKey(name) {
-    return keyIn(this.schema, name);
+    const keys = keysIn(this.schema, name);
+    if (keys.length === 1) return keys[0];
+    // The one the draft has, else the one its control shows.
+    const control = this.control(name);
+    return (
+      keys.find((key) => this.state?.fields[key]) ??
+      keys.find((key) => control && !bridge().kept(control, key, name)) ??
+      keys[0]
+    );
   }
 
   schedule(delay = 150) {
@@ -1385,6 +1399,11 @@ export class DraftSession {
     }, 1000);
   }
 
+  /** Whether the page holds what its draft is not given: a field it keeps, a value its grant does not name. */
+  local() {
+    return this.left.size > 0 || Array.from(this.adapters.values()).some((adapter) => adapter.withheld?.());
+  }
+
   /** Whether this page shows exactly the saved draft: nothing unsaved, nothing unsent. */
   clean() {
     return this.revision === this.state.savedRevision && this.sent();
@@ -1407,7 +1426,7 @@ export class DraftSession {
   /** Every edit made on this page reached the journal: none of a field it keeps to itself does. */
   sent() {
     return (
-      !this.left.size &&
+      !this.local() &&
       !this.retiring.length &&
       !this.owing() &&
       Array.from(this.adapters.values()).every((adapter) =>
@@ -1605,7 +1624,14 @@ export class DraftSession {
           const state = this.state.fields[name];
           const adapter = this.adapters.get(name);
           const held = this.retiring.some((retired) => retired.field === name) || this.owing(name);
-          if (state && state.version === (state.savedVersion ?? null) && !adapter?.next() && !held && this.holds(name))
+          if (
+            state &&
+            state.version === (state.savedVersion ?? null) &&
+            !adapter?.next() &&
+            !adapter?.withheld?.() &&
+            !held &&
+            this.holds(name)
+          )
             refused = adapter?.adopt?.(value) === false || refused;
         }
         // A saved value its user is not offered: kept, the draft's would undo it. The conflict stays.

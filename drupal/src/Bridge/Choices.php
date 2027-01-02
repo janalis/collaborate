@@ -94,6 +94,30 @@ final class Choices
     }
 
     /**
+     * Adds a kind of item's fields to those of others: a control two kinds have offers the options of each, as what
+     * tells a new item's kind is its key. Its form refuses another kind's.
+     *
+     * @param array<string, SchemaField> $fields
+     * @param array<string, SchemaField> $others
+     *
+     * @return array<string, SchemaField>
+     */
+    public static function merged(array $fields, array $others): array
+    {
+        foreach ($others as $name => $field) {
+            if (!isset($fields[$name]['options'], $field['options'])) {
+                continue;
+            }
+            $fields[$name]['options'] = array_values(array_unique([
+                ...$fields[$name]['options'],
+                ...$field['options'],
+            ]));
+        }
+
+        return $fields + $others;
+    }
+
+    /**
      * Leaves out of a draft the selects whose options its grant, which each request carries, has no room for: a list
      * goes whole, as an item whose select were missing would be saved with another choice.
      *

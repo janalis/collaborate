@@ -18,7 +18,7 @@
     "@vitest/coverage-v8": "^5.0.4",
     "bootstrap": "5.3.8",
     "ckeditor5": "48.5.3",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.3.0",
     "sass": "1.107.1",
     "typescript": "6.0.3",
     "vitest": "^5.0.4"

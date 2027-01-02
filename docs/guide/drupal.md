@@ -184,9 +184,12 @@ as without a draft.
 - Limit the formats a field of texts takes (its **Allowed text formats**) to
   ones its editors may use: a field that takes them all is shared only with
   those who may use them all.
-- A list whose form disables or hides a control of some item is not shared
-  either, nor is one that holds an item in a format, or of a type, its field no
-  longer takes, or a paragraph type that may contain itself.
+- A list whose form disables or hides, in some item, a control that the draft
+  would share in another is not shared either. One that the field's settings
+  hide in every item (a link's text) closes nothing.
+- A list is not shared while it holds an item in a format, or of a type, its
+  field no longer takes, or when it takes a paragraph type that may contain
+  itself.
 - A module that removes a control from an item's form (`unset()`), instead of
   denying access to it, is not noticed: use `#access`, or an access hook.
 
@@ -244,8 +247,8 @@ written in one never enters another but through the filter Drupal applies as a
 format is switched.
 
 - Switching a text's format takes it out of the page's draft until the form is
-  opened again; its other fields stay shared. The format itself is never
-  shared.
+  opened again, also when the form comes back with an error or adds an item; its
+  other fields stay shared. The format itself is never shared.
 - While Drupal asks to confirm a format, nothing is written to the text nor sent
   from it. When a colleague wrote in it meanwhile and the change is cancelled,
   the page's draft stops, and its form saves the ordinary way.
@@ -262,12 +265,22 @@ format is switched.
   was typed on, as the others' do not show it.
 - A paragraph added, removed or reordered by a colleague counts as changed out
   of the draft: the pages opened before are to be reloaded before they save.
+- The server orders the edits of a rich text without knowing its editor's
+  elements: an edit naming one the page's editor does not have stops that page's
+  draft, its content kept, rather than dropping it. The pages of one format have
+  the same editor, so only a module that changes it by user, or a forged request,
+  leads there.
+- Access that depends on what an item says (a hook reading its text) is known
+  once the item is saved: until then, and until an open page takes the saved
+  record, a list shared with an editor shares it.
 - A select or radios share the options each editor is offered: one that a
   colleague chose and this editor is not offered is not shown, and their Save
   keeps what their own form holds. One whose options a script changed in the page
   shares those its form was built with.
 - A form whose selects hold more than 256 KiB of options keeps those past it out
-  of its draft.
+  of its draft, and the whole list of one that is in a list.
+- A list of paragraphs whose types hold nothing the draft shares (an image alone)
+  is not shared; one of a type without any field (a divider) is.
 - Comment forms are not shared, nor are front-end forms.
 - Inline Entity Form's **complex** widget is not shared: the forms it opens
   over AJAX are the editor's own, and the field holds what the last save

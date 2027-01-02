@@ -15,10 +15,10 @@ use Drupal\Core\Field\WidgetInterface;
 use Drupal\Core\Language\LanguageInterface;
 use Drupal\Core\Render\Element;
 use Drupal\Core\TypedData\DataDefinitionInterface;
+use Drupal\filter\Entity\FilterFormat;
 use Drupal\filter\FilterFormatInterface;
 use Drupal\inline_entity_form\Plugin\Field\FieldWidget\InlineEntityFormSimple;
 use Drupal\paragraphs\Plugin\Field\FieldWidget\ParagraphsWidget;
-use Janalis\Collaborate\Draft\FieldDefinitions;
 use Janalis\Collaborate\Draft\FieldNames;
 
 /**
@@ -27,8 +27,10 @@ use Janalis\Collaborate\Draft\FieldNames;
  *
  * What decides is the site's configuration, the entities as stored and the user's access to them, which hold whatever
  * a page submits or a draft holds: the user may use every text format, create every type of entity and edit
- * every field that an item of the list may have, and may edit each item stored. A form that withholds a control of the list
- * besides, or a list nothing here tells of, closes it too.
+ * every field that an item of the list may have, and may edit each item stored. A form that withholds besides, in an
+ * item, a control the draft would name, or a list nothing here tells of, closes it too.
+ *
+ * @phpstan-import-type SchemaField from \Janalis\Collaborate\Draft\DraftJournal
  */
 final class ItemAccess
 {
@@ -67,72 +69,137 @@ final class ItemAccess
     }
 
     /**
-     * Whether a form withholds from its user a control it shows of a list.
+     * The controls a form withholds from its user in a list's items, each named below its item whichever that is; null
+     * when the form holds what closes the list: a list of another's, or texts of formats not all the user's.
      *
-     * A field the forms of all its inline entities leave out (who wrote a page, its language on a site of one) closes
-     * nothing: the draft names it for none.
+     * @param int $depth the segments of the items' names, their key included
+     *
+     * @return list<string>|null
      */
-    public static function withholds(array $list): bool
+    public static function withheld(array $element, int $depth, bool $given = true): ?array
     {
-        $hidden = [];
-        foreach (self::elements($list) as $item) {
-            $form = \is_array($item['inline_entity_form'] ?? null) ? $item['inline_entity_form'] : [];
-            if ([] === $form) {
-                continue;
-            }
-            $hidden[] = array_keys(array_filter(
-                self::elements($form),
-                static fn(array $field): bool => !self::given($field),
-            ));
-        }
-
-        /** @var list<array-key> $everywhere */
-        $everywhere = [] === $hidden ? [] : array_values(array_intersect(...$hidden));
-
-        return self::closes($list, true, $everywhere);
-    }
-
-    /**
-     * @param bool            $given  whether what holds the element is the user's
-     * @param list<array-key> $hidden the fields every inline entity's form leaves out
-     */
-    private static function closes(array $element, bool $given, array $hidden, bool $form = false): bool
-    {
+        $withheld = [];
         foreach (self::elements($element) as $key => $child) {
             // A removed item has no control; the order is the list's.
-            if (
-                true === ($child[ItemKeys::REMOVED] ?? false)
-                || '_weight' === $key
-                || $form && \in_array($key, $hidden, true)
-            ) {
+            if (true === ($child[ItemKeys::REMOVED] ?? false) || '_weight' === $key) {
                 continue;
             }
             // @mago-expect analysis:mixed-assignment a render array's value, checked right below
             $type = $child['#type'] ?? null;
             // An entity's form, or a list, within one: a list's tells whether it is its user's.
-            if ('inline_entity_form' === $type && true !== ($child[ItemKeys::INLINE] ?? false)) {
-                return true;
-            }
-            if (true === ($child[ItemKeys::WIDGET] ?? false) && true !== ($child[ItemKeys::WHOLE] ?? false)) {
-                return true;
-            }
+            $closed =
+                'inline_entity_form' === $type && true !== ($child[ItemKeys::INLINE] ?? false)
+                || true === ($child[ItemKeys::WIDGET] ?? false) && true !== ($child[ItemKeys::WHOLE] ?? false)
+                || 'text_format' === $type && !self::formats($child['#allowed_formats'] ?? []);
             if ('text_format' === $type) {
                 // Drupal leaves the choice out when there is but one.
                 unset($child['format']);
-                if (!self::formats($child['#allowed_formats'] ?? [])) {
-                    return true;
-                }
             }
             $own = $given && self::given($child);
-            if (!$own && true === ($child['#input'] ?? false) && !\in_array($type, self::NO_CONTENT, true)) {
-                return true;
+            $below = $closed ? null : self::withheld($child, $depth, $own);
+            if (null === $below) {
+                return null;
             }
-            if (self::closes($child, $own, $hidden, 'inline_entity_form' === $type)) {
-                return true;
+            $withheld = [...$withheld, ...$below];
+            if (!$own && true === ($child['#input'] ?? false) && !\in_array($type, self::NO_CONTENT, true)) {
+                /** @var list<int|string> $parents */
+                $parents = $child['#parents'] ?? [];
+                $withheld[] = self::below($parents, $depth);
             }
         }
 
-        return false;
+        return $withheld;
+    }
+
+    /**
+     * Whether a draft would name, in an item added later, a control withheld in one there is: its prototypes match any
+     * item's. One that no item gives (a link's text, its field having none) is named by nothing.
+     *
+     * @param list<string>               $withheld
+     * @param array<string, SchemaField> $prototypes
+     */
+    public static function grants(array $withheld, array $prototypes, int $depth): bool
+    {
+        return (
+            [] !== array_intersect($withheld, array_map(
+                static fn(string $key, array $field): string => self::below(
+                    ItemKeys::segments($field['formName'] ?? $key),
+                    $depth,
+                ),
+                array_keys($prototypes),
+                $prototypes,
+            ))
+        );
+    }
+
+    /** Whether an element has nothing to fill in, whoever it is for: a paragraph that is a divider. */
+    public static function blank(array $element): bool
+    {
+        return array_all(
+            self::elements($element),
+            static fn(array $child): bool => (
+                (true !== ($child['#input'] ?? false) || \in_array($child['#type'] ?? null, self::NO_CONTENT, true))
+                && self::blank($child)
+            ),
+        );
+    }
+
+    /** An item's element as a new one's: its texts in the format those start in. */
+    public static function started(array $element): array
+    {
+        foreach (self::elements($element) as $key => $child) {
+            $child = self::started($child);
+            if ('text_format' === ($child['#type'] ?? null)) {
+                /** @var array<string> $allowed */
+                $allowed = $child['#allowed_formats'] ?? [];
+                $format = self::startingFormat(array_values($allowed));
+                $child['#format'] = $format;
+                // What the format's select shows, which names the text's fields.
+                $child['format'] = ['format' => ['#value' => $format, '#default_value' => $format]];
+            }
+            $element[$key] = $child;
+        }
+
+        return $element;
+    }
+
+    /**
+     * A control's name below its item, the items within it alike.
+     *
+     * @param list<int|string> $segments
+     */
+    private static function below(array $segments, int $depth): string
+    {
+        return ItemKeys::name(array_map(
+            static fn(int|string $segment): string => \is_int($segment)
+                || ctype_digit($segment)
+                || FieldNames::PLACEHOLDER === $segment
+                    ? '*'
+                    : $segment,
+            \array_slice($segments, $depth),
+        ));
+    }
+
+    /**
+     * The format a new text starts in: the first the user may use.
+     *
+     * @param list<string> $allowed each there is when none
+     */
+    private static function startingFormat(array $allowed): ?string
+    {
+        $formats = self::enabled();
+        uasort(
+            $formats,
+            static fn(FilterFormatInterface $a, FilterFormatInterface $b): int => (int) FilterFormat::sort($a, $b),
+        );
+
+        return array_find_key(
+            $formats,
+            static fn(FilterFormatInterface $format, string $id): bool => (
+                ([] === $allowed || \in_array($id, $allowed, true))
+                && $format->access('use')
+            ),
+        );
     }
 
     /**
@@ -287,8 +354,8 @@ final class ItemAccess
     }
 
     /**
-     * The fields of the site's code, of those forms show, that a new entity of some type gives its user: others (who wrote it, whether it is
-     * promoted) are rarely theirs, and no form names them.
+     * The fields of the site's code, of those forms show, that a new entity of some type gives its user: others (who
+     * wrote it, whether it is promoted) are rarely theirs, and no form names them.
      *
      * @param array<string, ContentEntityInterface> $blanks
      *
@@ -358,11 +425,17 @@ final class ItemAccess
         return array_map(strval(...), array_keys($properties));
     }
 
+    /** @return array<string, FilterFormatInterface> */
+    private static function enabled(): array
+    {
+        /** @var array<string, FilterFormatInterface> */
+        return \Drupal::entityTypeManager()->getStorage('filter_format')->loadByProperties(['status' => true]);
+    }
+
     /** Whether its user may use each of these formats, or each there is when none is named. */
     private static function formats(mixed $ids): bool
     {
-        /** @var array<string, FilterFormatInterface> $formats */
-        $formats = \Drupal::entityTypeManager()->getStorage('filter_format')->loadByProperties(['status' => true]);
+        $formats = self::enabled();
         $ids = \is_array($ids) && [] !== $ids ? $ids : array_keys($formats);
 
         return array_all(

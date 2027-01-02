@@ -175,4 +175,35 @@ test.describe('a text whose editors have different formats', () => {
     await expect(dora.form).toHaveAttribute('data-collaborate-state', 'unavailable');
     await expect(dora.form.locator('[name="body[0][value]"]')).toHaveValue('Before');
   });
+
+  test('saves a text switched to another format after its form came back with an error', async ({ editor }) => {
+    const id = Number(
+      drush(`$n = \\Drupal\\node\\Entity\\Node::create(['type' => 'article', 'title' => 'Refused', 'body' =>
+        ['value' => '<img src="x" alt="x" onerror="window.executed = true">', 'format' => 'plain_text']]);
+        $n->save(); echo $n->id();`)
+    );
+    const dora = await editor('dora');
+    await dora.edit(id);
+    await format(dora).selectOption('full_html');
+    const confirm = dora.page.locator('.ui-dialog button', { hasText: 'Continue' });
+    await confirm
+      .waitFor({ timeout: 3000 })
+      .then(() => confirm.click())
+      .catch(() => {});
+    await expect(dora.body).toBeVisible();
+    await dora.title.evaluate((title) => title.removeAttribute('required'));
+    await dora.title.fill('');
+    await Promise.all([
+      dora.page.waitForEvent('load'),
+      dora.form.locator('[data-drupal-selector="edit-submit"]').first().click(),
+    ]);
+    await expect(format(dora)).toHaveValue('full_html');
+    await expect(dora.body).toBeVisible();
+    expect(await executed(dora)).toBe(false);
+    await dora.title.fill('Accepted');
+    await dora.save(id);
+    const [stored, value] = saved(id);
+    expect(stored).toBe('full_html');
+    expect(value).not.toContain('onerror');
+  });
 });

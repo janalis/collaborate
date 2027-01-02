@@ -19,7 +19,6 @@ use Drupal\Core\EventSubscriber\MainContentViewSubscriber;
 use Drupal\Core\Form\FormBuilderInterface;
 use Drupal\Core\Form\FormState;
 use Drupal\Core\Form\FormStateInterface;
-use Drupal\Core\Form\OptGroup;
 use Drupal\Core\Render\Element;
 use Drupal\Core\Routing\RouteObjectInterface;
 use Drupal\Core\TypedData\TranslatableInterface;
@@ -67,9 +66,6 @@ final class EntityForms
     /** Form API's controls a draft edits as plain text. */
     private const array TEXT = ['textfield', 'textarea', 'email', 'url', 'tel', 'search', 'machine_name'];
 
-    /** The bytes a grant holds of its controls' options, of the 2 MiB a request may have. */
-    private const int MAX_OPTIONS = 262_144;
-
     /** Form API's controls a draft edits by value. */
     private const array VALUE = [
         'number',
@@ -92,14 +88,8 @@ final class EntityForms
     /** A date's controls: a draft kept from before they had a value of their own takes the record's. */
     private const string DATE_SCHEMA = 'drupal-date:1';
 
-    /** A select's or radios' choice, as its control tells it: a clean draft kept from before takes the record's. */
-    private const string CHOICE_SCHEMA = 'drupal-choice:1';
-
     /** A number's text: a clean draft kept from before takes the record's. */
     private const string NUMBER_SCHEMA = 'drupal-number:1';
-
-    /** The option core's widgets add for no choice. */
-    private const string NONE = '_none';
 
     /** The form state value naming the controls that started at the present second, which a rebuild submits. */
     private const string PRESENT = 'collaborate_present';
@@ -605,7 +595,7 @@ final class EntityForms
             $sharing['record'],
             $sharing['permission'],
             $sharing['request'],
-            self::bounded(array_diff_key($this->fields($form), $except)),
+            Choices::bounded(TextFormats::unkept(array_diff_key($this->fields($form), $except), $this->shared)),
         );
 
         return $scope['new'] ? ['fields' => $this->started($scope)] + $scope : $scope;
@@ -728,12 +718,18 @@ final class EntityForms
             $type = \is_string($child['#type'] ?? null) ? $child['#type'] : null;
             $name = \is_string($child['#name'] ?? null) ? $child['#name'] : null;
             if ('text_format' === $type) {
-                $format = self::format($child);
+                $format = TextFormats::shown($child);
                 // Without a format there is nothing to tell a peer's content by.
                 if (null === $format) {
                     continue;
                 }
-                $editor = self::editor($format);
+                // Shown again in a format chosen since the page opened: what it holds is no longer the record's text,
+                // which Drupal filtered on the way, and the page keeps it until it is opened again.
+                if (!$fresh && $format !== ($child['#format'] ?? $format)) {
+                    $this->shared[TextFormats::text($child)] = false;
+                    continue;
+                }
+                $editor = TextFormats::editor($format);
                 $shared = 'ckeditor5' === $editor && \in_array('text_format', $this->rich, true);
                 // A format edited in an editor the draft does not follow (another than CKEditor 5, or CKEditor 5 with
                 // rich text not shared) hides the value's textarea: what is typed there would not be shared, and a
@@ -848,10 +844,12 @@ final class EntityForms
         if (!\is_string($path)) {
             return [];
         }
+        $depth = \count(ItemKeys::segments($path)) + 1;
+        $withheld = ItemAccess::withheld($widget, $depth);
         if (
-            false === ($this->shared[$path] ?? true)
+            null === $withheld
+            || false === ($this->shared[$path] ?? true)
             || true !== ($widget[ItemKeys::WHOLE] ?? false)
-            || ItemAccess::withholds($widget)
         ) {
             return $this->unshared($path);
         }
@@ -889,9 +887,9 @@ final class EntityForms
         if (\is_array($paragraphs)) {
             // A paragraph of any type a peer adds: each type's subform.
             /** @var array{types: list<string>, mode: string} $paragraphs */
-            $prototype = $this->paragraphPrototypes($paragraphs, $path);
+            $prototype = $this->paragraphPrototypes($paragraphs, $path, $withheld);
 
-            return [] === $prototype ? $this->unshared($path) : $fields + $prototype;
+            return null === $prototype ? $this->unshared($path) : $fields + $prototype;
         }
         [$source, $from] = $empty ?? ([] === $entries ? [null, null] : [$entries[0][2], $entries[0][0]]);
         if (null === $source) {
@@ -899,7 +897,9 @@ final class EntityForms
         }
         $prefix = $path . '[' . $from . ']';
         $prototype = [];
-        foreach (self::unweighted($this->fields([$widget[$source]]), $path, (string) $from) as $name => $field) {
+        // An item a peer adds starts in the default format, whichever the one it is made after is in.
+        $item = null === $empty ? ItemAccess::started([$widget[$source]]) : [$widget[$source]];
+        foreach (self::unweighted($this->fields($item), $path, (string) $from) as $name => $field) {
             // A formatted text's field is its format's, then the control's name.
             $control = $field['formName'] ?? $name;
             if (!str_starts_with($control, $prefix)) {
@@ -921,7 +921,9 @@ final class EntityForms
             $prototype[$lead . FieldNames::entryPrototype($path) . substr($control, \strlen($prefix))] = $field;
         }
 
-        return [] === $prototype ? $this->unshared($path) : $fields + $prototype;
+        return [] === $prototype || ItemAccess::grants($withheld, $prototype, $depth)
+            ? $this->unshared($path)
+            : $fields + $prototype;
     }
 
     /**
@@ -938,15 +940,19 @@ final class EntityForms
 
     /**
      * The fields of a new paragraph of each type, under the placeholder of its key: its subform, as Paragraphs
-     * builds it, on a form of its own. None when a type's form withholds a control of it.
+     * builds it, on a form of its own. Null when a paragraph, or a type's form, withholds a control of them, and when
+     * none of what the types hold is shared: a paragraph a peer adds would be an empty one.
      *
      * @param array{types: list<string>, mode: string} $paragraphs
+     * @param list<string>                             $withheld  what the paragraphs there are withhold
      *
-     * @return array<string, SchemaField>
+     * @return array<string, SchemaField>|null
      */
-    private function paragraphPrototypes(array $paragraphs, string $path): array
+    private function paragraphPrototypes(array $paragraphs, string $path, array $withheld): ?array
     {
         $prototypes = [];
+        $blank = true;
+        $depth = \count(ItemKeys::segments($path)) + 1;
         $storage = $this->entities->getStorage('paragraph');
         foreach ($paragraphs['types'] as $type) {
             $paragraph = $storage->create(['type' => $type]);
@@ -967,13 +973,16 @@ final class EntityForms
             );
             $built = $this->builder->doBuildForm('collaborate_paragraph_' . $type, $subform, $state);
             ItemKeys::rename($built);
-            if (ItemAccess::withholds($built)) {
-                return [];
+            $closed = ItemAccess::withheld($built, $depth);
+            if (null === $closed) {
+                return null;
             }
+            $withheld = [...$withheld, ...$closed];
+            $blank = $blank && ItemAccess::blank($built);
             $prototypes += $this->fields($built);
         }
 
-        return $prototypes;
+        return [] === $prototypes && !$blank || ItemAccess::grants($withheld, $prototypes, $depth) ? null : $prototypes;
     }
 
     /**
@@ -1017,22 +1026,10 @@ final class EntityForms
         }
         if ('radio' === $type || !\in_array($type, self::VALUE, true)) {
             // A radio is its group's: the radios element names the value.
-            return (
-                'radios' === $type
-                    ? [$name => [
-                        'type' => 'value',
-                        'initial' => \is_scalar($value) && !\in_array((string) $value, ['', self::NONE], true)
-                            ? (string) $value
-                            : null,
-                        'formName' => $name,
-                        'schema' => self::CHOICE_SCHEMA,
-                        'options' => self::options($control),
-                    ]]
-                    : []
-            );
+            return 'radios' === $type ? Choices::radios($control, $name, $value) : [];
         }
         if ('select' === $type) {
-            return self::select($control, $name, $value);
+            return Choices::select($control, $name, $value);
         }
 
         if ('number' === $type) {
@@ -1055,7 +1052,7 @@ final class EntityForms
             'formName' => $name,
         ];
 
-        return [$name => 'language_select' === $type ? $field + ['options' => self::options($control)] : $field];
+        return [$name => 'language_select' === $type ? $field + ['options' => Choices::of($control)] : $field];
     }
 
     /**
@@ -1070,66 +1067,6 @@ final class EntityForms
         $text = trim((string) $value);
 
         return 1 === preg_match('/^-?\d+\.\d+$/D', $text) ? rtrim(rtrim($text, '0'), '.') : $text;
-    }
-
-    /**
-     * A select's choice as its control tells it, whatever the form's default is made of: option keys, as text; the
-     * first option when a single one has none, as browsers show it.
-     *
-     * @return array<string, SchemaField>
-     */
-    private static function select(array $control, string $name, mixed $value): array
-    {
-        $chosen = array_map(
-            strval(...),
-            array_values(array_filter(\is_array($value) ? $value : [$value], \is_scalar(...))),
-        );
-        $multiple = true === ($control['#multiple'] ?? false);
-        $options = self::options($control);
-        $key = $multiple ? $name . '[]' : $name;
-
-        return [$key => [
-            'type' => 'value',
-            'initial' => $multiple ? array_values(array_diff($chosen, [self::NONE])) : $chosen[0] ?? $options[0] ?? '',
-            'formName' => $key,
-            'schema' => self::CHOICE_SCHEMA,
-            'options' => $options,
-        ]];
-    }
-
-    /**
-     * What a control offers its user, which the draft takes nothing else for: a workflow's transitions, say, are
-     * those of who chooses.
-     *
-     * @return list<string>
-     */
-    private static function options(array $control): array
-    {
-        $options = \is_array($control['#options'] ?? null) ? $control['#options'] : [];
-
-        return array_map(strval(...), array_keys(OptGroup::flattenOptions($options)));
-    }
-
-    /**
-     * Leaves out of a draft the selects whose options its grant, which each request carries, has no room for.
-     *
-     * @param array<string, SchemaField> $fields
-     *
-     * @return array<string, SchemaField>
-     */
-    private static function bounded(array $fields): array
-    {
-        $size = 0;
-        foreach ($fields as $name => $field) {
-            $length = \strlen(json_encode($field['options'] ?? [], \JSON_THROW_ON_ERROR));
-            if (($size + $length) > self::MAX_OPTIONS) {
-                unset($fields[$name]);
-                continue;
-            }
-            $size += $length;
-        }
-
-        return $fields;
     }
 
     /** What an entity autocomplete shows: its entities as "label (id), label (id)", none as empty text. */
@@ -1167,37 +1104,6 @@ final class EntityForms
     private function sensitive(string $name): bool
     {
         return \in_array(strtolower(str_replace(['_', '-'], '', $name)), $this->sensitive, true);
-    }
-
-    /**
-     * The format a formatted text shows (chosen anew in a rebuilt form) when it is one the field offers, else its own.
-     */
-    private static function format(array $element): ?string
-    {
-        // @mago-expect analysis:mixed-assignment a render array's element, checked right below
-        $select = $element['format']['format'] ?? [];
-        // @mago-expect analysis:mixed-assignment a submitted value, checked right below
-        $shown = \is_array($select) ? $select['#value'] ?? null : null;
-        // @mago-expect analysis:mixed-assignment a render array's value, checked right below
-        $format = \is_string($shown) && \is_array($select['#options'] ?? null) && isset($select['#options'][$shown])
-            ? $shown
-            : $element['format']['format']['#default_value'] ?? $element['#format'] ?? null;
-
-        return \is_string($format) && '' !== $format ? $format : null;
-    }
-
-    /** The editor a format is edited with (`ckeditor5`), or null for a plain textarea. */
-    private static function editor(string $format): ?string
-    {
-        $entities = \Drupal::entityTypeManager();
-        // A site without the Editor module edits every format in a plain textarea.
-        if (!$entities->hasDefinition('editor')) {
-            return null;
-        }
-        // @mago-expect analysis:mixed-assignment a config entity's value: checked right below
-        $editor = $entities->getStorage('editor')->load($format)?->get('editor');
-
-        return \is_string($editor) ? $editor : null;
     }
 
     /**

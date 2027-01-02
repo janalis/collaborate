@@ -225,6 +225,70 @@ final class TextFormatAccessTest extends SharedFormTestBase
             $shared[$may] = [] !== $this->named('field_pages', $this->grantScope()['fields']);
         }
         self::assertSame(['all' => true, 'own' => false, 'create' => false, 'edit' => false], $shared);
+
+        // One added starts in the editor's default format, whichever the first one is in.
+        $limited = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_pages' => [
+                $this->drupalCreateNode([
+                    'type' => 'page',
+                    'title' => 'Inline',
+                    'body' => ['value' => 'Body', 'format' => 'limited'],
+                ]),
+            ],
+        ]);
+        $this->open($limited, $this->drupalCreateUser($all));
+        $fields = $this->grantScope()['fields'];
+        self::assertArrayHasKey('limited:field_pages[p0][inline_entity_form][body][0][value]', $fields);
+        $added = $fields['basic:field_pages[__name__][inline_entity_form][body][0][value]'] ?? null;
+        self::assertSame(['rich', ''], [$added['type'] ?? null, $added['initial'] ?? null]);
+    }
+
+    /** What a widget's own settings leave out of every item is withheld from no one: a link without a text. */
+    public function testAListWhoseSettingsHideAControlIsShared(): void
+    {
+        $installer = \Drupal::service('module_installer');
+        self::assertInstanceOf(ModuleInstallerInterface::class, $installer);
+        $installer->install(['link']);
+        $this->rebuildAll();
+        $this->articleField('field_links', 'link', 'link_default', ['cardinality' => -1]);
+        $field = FieldConfig::loadByName('node', 'article', 'field_links');
+        self::assertInstanceOf(FieldConfig::class, $field);
+        $field->setSetting('title', 0)->save();
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_links' => [
+                ['uri' => 'https://example.com'],
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertArrayHasKey('field_links[__name__][uri]', $this->grantScope()['fields']);
+    }
+
+    /** A type without a field (a divider) is added, removed and moved as the others. */
+    public function testParagraphsWithoutAFieldAreShared(): void
+    {
+        $this->paragraphs();
+        ParagraphsType::create(['id' => 'divider', 'label' => 'Divider'])->save();
+        $this
+            ->config('field.field.node.article.field_parts')
+            ->set('settings', [
+                'handler' => 'default:paragraph',
+                'handler_settings' => ['negate' => 0, 'target_bundles' => ['divider' => 'divider']],
+            ])
+            ->save();
+        $this->rebuildAll();
+        $node = $this->drupalCreateNode([
+            'type' => 'article',
+            'title' => 'Shared',
+            'field_parts' => [
+                Paragraph::create(['type' => 'divider']),
+            ],
+        ]);
+        $this->open($node, $this->drupalCreateUser(self::WRITER));
+        self::assertSame(['p0'], $this->initial(FieldNames::collection('field_parts')));
     }
 
     /** One of its texts being the same, each paragraph an editor may edit is shared with them. */

@@ -102,12 +102,48 @@ final class FormattedTextTest extends BrowserTestBase
         self::assertSame('text', $this->fields($this->article('plain'))['plain:body[0][value]']['type'] ?? null);
     }
 
-    public function testARebuiltFormSharesItsValueAsTheFormatItShows(): void
+    /** The form shown again after an error holds what was submitted, and the record is in another format. */
+    public function testATextShownAgainInAnotherFormatThanStoredIsNotShared(): void
     {
-        // A format chosen anew, the form rebuilt by a validation error: shared as that format's.
         $this->drupalGet($this->article('plain')->toUrl('edit-form'));
-        $this->submitForm(['title[0][value]' => '', 'body[0][format]' => 'full'], 'Save');
-        self::assertSame('rich', $this->shown()['full:body[0][value]']['type'] ?? null);
+        $this->submitForm([
+            'title[0][value]' => '',
+            'body[0][value]' => 'Filtered',
+            'body[0][format]' => 'full',
+        ], 'Save');
+        $this->assertSession()->fieldValueEquals('body[0][value]', 'Filtered');
+        $fields = $this->shown();
+        self::assertArrayHasKey('title[0][value]', $fields);
+        self::assertSame([], array_filter(array_keys($fields), static fn(int|string $name): bool => str_contains(
+            (string) $name,
+            'body',
+        )));
+    }
+
+    /** As does one rebuilt by "Add another item", whose defaults are what was submitted. */
+    public function testATextRebuiltInAnotherFormatThanStoredIsNotShared(): void
+    {
+        FieldStorageConfig::create([
+            'field_name' => 'field_notes',
+            'entity_type' => 'node',
+            'type' => 'string',
+            'cardinality' => -1,
+        ])->save();
+        FieldConfig::create(['field_name' => 'field_notes', 'entity_type' => 'node', 'bundle' => 'article'])->save();
+        $displays = \Drupal::service('entity_display.repository');
+        self::assertInstanceOf(EntityDisplayRepositoryInterface::class, $displays);
+        $displays
+            ->getFormDisplay('node', 'article')
+            ->setComponent('field_notes', ['type' => 'string_textfield'])
+            ->save();
+        $this->drupalGet($this->article('plain')->toUrl('edit-form'));
+        $this->submitForm(['body[0][format]' => 'full'], 'Add another item');
+        $fields = $this->shown();
+        self::assertArrayHasKey('field_notes[__collection__]', $fields);
+        self::assertSame([], array_filter(array_keys($fields), static fn(int|string $name): bool => str_contains(
+            (string) $name,
+            'body',
+        )));
     }
 
     private function article(string $format): NodeInterface

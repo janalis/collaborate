@@ -29,13 +29,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   that text to itself until it is opened again, and its save stops the draft of
   the pages that still show the former one. Save or discard the open drafts before
   updating: the formatted texts they hold unsaved are not taken over.
-- Drupal: a select or radios take from the draft only the options their editor is
-  offered, and a page shows no other. An editor could send a value their form does
-  not offer, such as a moderation state whose transition is not theirs: it was
-  selected on the page of a colleague who has it, whose Save then applied it.
-  Affected: sites that offer different options to different editors. A draft's
-  field may now name its `options` (`DraftJournal`), which another integration may
-  sign too; a field without them takes any value, as before.
+- A select, radios or checkboxes take from the draft only the choices their editor
+  is offered, and a page shows no other. An editor could send a value their form
+  does not offer, such as a state whose transition is not theirs: it was selected
+  on the page of a colleague who has it, whose Save then applied it. Affected:
+  applications and sites that offer different choices to different editors. A
+  Symfony form names those its page lists, without a query of its own, and a
+  Drupal form its options; a field that lists a part of them alone (an EasyAdmin
+  autocomplete, `choice_lazy`) takes any value, as before. An option a script of
+  your page adds stays on that page until it is saved: set
+  [`collaborate_open_choices`](https://janalis.github.io/collaborate/guide/shared-drafts#choices) on its field
+  to share it. Another integration may sign a field's `options` (`DraftJournal`).
 
 ### Fixed
 

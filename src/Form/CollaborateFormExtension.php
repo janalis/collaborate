@@ -99,6 +99,8 @@ final class CollaborateFormExtension extends AbstractTypeExtension
 
     public function configureOptions(OptionsResolver $resolver): void
     {
+        $resolver->setDefault(OfferedChoices::OPEN, false);
+        $resolver->setAllowedTypes(OfferedChoices::OPEN, 'bool');
         if (!$this->access->enabled || null === $this->context) {
             return;
         }
@@ -273,6 +275,8 @@ final class CollaborateFormExtension extends AbstractTypeExtension
         }
         ['user' => $user, 'request' => $request, 'context' => $context] = $sharing;
         $scope = $this->scope($form, $sharing);
+        // Of this page, the one shown again after an error too, whose scope is the submission's.
+        $scope['fields'] = OfferedChoices::sign($scope['fields'], $form, $view, $this->drafts->room($scope['fields']));
         $configuration = $this->drafts->configuration($scope, $user, $request, $context->editUrl());
         if (null === $configuration) {
             return;

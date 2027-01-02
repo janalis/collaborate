@@ -98,6 +98,28 @@ in `sessionStorage` under `collaborate-notice:<draft id>`.
   renews its subscription, refreshes its grant and saved baseline and sends
   what was kept.
 
+## Choices
+
+A select, radios or checkboxes share the choices their editor's own form lists.
+One a colleague picked that this editor is not offered is not shown, and the
+server refuses a value an editor is not offered.
+
+- The choices are read from the page as it is rendered, those of an `EntityType`
+  included: nothing is loaded for the draft.
+- A field whose page lists a part of its choices takes any value from the draft:
+  EasyAdmin's autocompletes, Symfony UX's with a URL, and `choice_lazy`. What an
+  editor may choose there is checked when the form is saved, by the form of the
+  one who saves: a `query_builder` that depends on the user does not keep a
+  colleague from sending another id.
+- An option a script adds to the page (a list that depends on another field) is
+  kept on that page, and shared once saved. To share it as it is picked, set the
+  field's `collaborate_open_choices` form option to `true`: the field then takes
+  any value from the draft.
+- A form names 256 KiB of choices at most, its shortest lists first, and fewer
+  when its grant would not fit
+  [`drafts.max_request_bytes`](./configuration#drafts). The fields left take any
+  value.
+
 ## Saving
 
 Save submits the form through the application's normal path (EasyAdmin's,

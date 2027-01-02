@@ -264,6 +264,11 @@ format is switched.
 - On a new entity, editors whose default formats differ each write a text of
   their own: the first save keeps its author's.
 
+::: warning Updating from a version that shared the formats
+Save or discard the open drafts before you update the module: the formatted texts
+they hold unsaved are not taken over.
+:::
+
 ## Limits
 
 - A field whose name is in
